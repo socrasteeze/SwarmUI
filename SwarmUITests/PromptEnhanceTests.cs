@@ -1291,6 +1291,66 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Not.Contain("1.5 times"));
     }
 
+    /// <summary>Endpoint defaults and overrides select the keep-alive sent in Ollama chat.</summary>
+    [TestCase("ollama", "desktop", null, "0")]
+    [TestCase("ollama", " DeSkToP ", null, "0")]
+    [TestCase("ollama", "laptop", null, "5m")]
+    [TestCase("ollama", "remote", null, "5m")]
+    [TestCase("ollama", null, null, "5m")]
+    [TestCase("ollama", "desktop", false, "5m")]
+    [TestCase("ollama", "laptop", true, "0")]
+    [TestCase("openai", "desktop", true, "5m")]
+    public void Init_ResolvesEnhanceKeepAlive(string kind, string machine, bool? unloadAfter, string expected)
+    {
+        List<PromptEnhanceEndpoint> prior = PromptEnhanceEndpoints.Endpoints;
+        string previousDataDir = Program.DataDir;
+        DirectoryInfo tempDir = Directory.CreateTempSubdirectory("swarmui-promptenhance-");
+        Program.DataDir = tempDir.FullName;
+        string configPath = PromptEnhanceEndpoints.ConfigPath;
+        string configDir = Path.GetDirectoryName(configPath);
+        try
+        {
+            JObject entry = new()
+            {
+                ["kind"] = kind,
+                ["url"] = "http://127.0.0.1:11434",
+                ["model"] = "writer",
+                ["keep_alive"] = "30m"
+            };
+            if (machine is not null)
+            {
+                entry["machine"] = machine;
+            }
+            if (unloadAfter.HasValue)
+            {
+                entry["unload_after"] = unloadAfter.Value;
+            }
+            Directory.CreateDirectory(configDir);
+            File.WriteAllText(configPath, new JObject { ["endpoints"] = new JArray(entry) }.ToString());
+            PromptEnhanceEndpoints.Init();
+            Assert.That(PromptEnhanceEndpoints.Endpoints.Count, Is.EqualTo(1));
+            PromptEnhanceEndpoint endpoint = PromptEnhanceEndpoints.Endpoints[0];
+            string keepAlive = PromptEnhanceClient.KeepAliveFor(endpoint);
+            Assert.That(keepAlive, Is.EqualTo(expected));
+            if (kind == "ollama")
+            {
+                PromptEnhanceRequest request = new(endpoint.Url, endpoint.Kind, endpoint.Model, keepAlive, endpoint.TimeoutSeconds, "system", "user");
+                Assert.That(PromptEnhanceClient.BuildOllamaBody(request).Value<string>("keep_alive"), Is.EqualTo(expected));
+            }
+        }
+        finally
+        {
+            Program.DataDir = previousDataDir;
+            PromptEnhanceEndpoints.Endpoints = prior;
+            if (Directory.Exists(configDir))
+            {
+                File.Delete(configPath);
+                Directory.Delete(configDir);
+            }
+            tempDir.Delete();
+        }
+    }
+
     /// <summary>Endpoint config loads an optional integer <c>num_ctx</c>, and a missing key stays null.</summary>
     [Test]
     public void Init_LoadsOptionalNumCtx()

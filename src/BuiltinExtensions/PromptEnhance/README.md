@@ -55,10 +55,10 @@ owned here.
    (OpenAI-compatible), streamed, and reads it back with `StreamReader.ReadLineAsync` against a linked
    cancellation token that carries both the per-request timeout and the session's own interrupt/shutdown
    token. Sampling matches the profile pack's own grading harness: `temperature 0.7`, `seed 7`,
-   `num_predict`/`max_tokens 2048`, `think false`. A normal enhance request sends Ollama `keep_alive` `5m`.
-   A generation unloads that model separately (see "Unload on generate" below) and does not change this
-   value. A reply is capped at 32,000 characters (a runaway stream aborts rather than buffering forever);
-   a submitted prompt over 20,000 characters is rejected outright, before any shielding or caching work.
+   `num_predict`/`max_tokens 2048`, `think false`. Desktop Ollama unloads the writer as soon as the
+   rewrite stream ends by default. See [Endpoints](#endpoints) for overrides. The client stops a reply
+   that exceeds 32,000 characters. The server rejects prompts over 20,000 characters before shielding
+   or caching.
 4. **Routing and cache.** The server scopes writer selection to the generation's Exact Backend ID and
    probes the selected writer before looking up a cached reply. The cache key includes the directed
    prompt, profile and version, writer host and model, strength, resolved mode, and reference-image
@@ -262,7 +262,8 @@ It never blocks, delays, or fails the generation, and every exception is logged 
 The check uses the last Ollama endpoint that completed an Enhance request for that session and generation
 backend scope. It GETs `<base>/api/ps` on that endpoint with a 2 second timeout. If the writer model is
 loaded, it POSTs `<base>/api/generate` with `{"model": "<endpoint model>", "keep_alive": 0}`.
-The check runs at most once per writer every 5 seconds. Normal Enhance requests send `keep_alive` `5m`.
+The check runs at most once per writer every 5 seconds. It also serves as a safety net for writers
+that are still loaded after Enhance.
 
 ## Endpoints
 
@@ -295,11 +296,18 @@ and worker IDs together, such as `[18, -2]`, and set `url` to that machine's Oll
 address before any alternate address for the same machine. Use `machine` to name the machine in UI errors.
 Restart Swarm to load the file after editing it. Configuration changes require no rebuild.
 
-Enhance chat requests send `keep_alive` `5m`. `kind` is `ollama` (`POST /api/chat`) or `openai` (an
-OpenAI-compatible server such as LM Studio, `POST /v1/chat/completions`); it is lowercased on load, and an
-entry with any other kind is skipped with a logged error rather than crashing extension init. `id` defaults
-to `endpoint<index>` when absent and is deduplicated (a repeated ID is renamed and a warning logged) so it
-always has a stable API override value. The health probe checks the status code of `GET /api/tags` (ollama)
+Use the optional boolean `unload_after` to control Ollama writer residency after a rewrite. When the
+flag is omitted, it defaults to `true` if `machine` is `desktop` (case-insensitive) and `false` for
+every other machine, including laptop entries. A value of `true` sends `keep_alive` `"0"` on the
+chat request, so Ollama unloads the writer when the stream ends. You can set `true` on a non-desktop
+entry or set `false` on a desktop entry. A value of `false` sends `keep_alive` `"5m"`. The
+legacy `keep_alive` config field has no effect on Enhance. Cache hits skip the chat request.
+
+`kind` is `ollama` (`POST /api/chat`) or `openai` (an OpenAI-compatible server such as LM Studio,
+`POST /v1/chat/completions`). The server lowercases this value on load and skips unsupported kinds
+with a logged error. `id` defaults to `endpoint<index>` when absent and is deduplicated (a repeated ID
+is renamed and a warning logged) so it always has a stable API override value. The health probe checks
+the status code of `GET /api/tags` (ollama)
 or `GET /v1/models` (openai) with a 5 second timeout. Status can reuse a result for 5 seconds. With a single
 eligible endpoint, status reports `healthy: null` when there is no recent result. Its endpoint fields are
 `id`, `kind`, `model`, `label`, `enabled`, and `healthy`. When all eligible writers are known to be down or

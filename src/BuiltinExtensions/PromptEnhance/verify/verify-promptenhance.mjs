@@ -922,6 +922,7 @@ function check(name, pass, detail) {
     let root = `${REPO}/src/BuiltinExtensions/PromptEnhance`;
     let profiles = readFileSync(`${root}/PromptEnhanceProfiles.cs`, 'utf8');
     let client = readFileSync(`${root}/PromptEnhanceClient.cs`, 'utf8');
+    let api = readFileSync(`${root}/PromptEnhanceAPI.cs`, 'utf8');
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
@@ -931,7 +932,8 @@ function check(name, pass, detail) {
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
     check('the three edit profiles are registered as edit profiles', profiles.includes('"flux2-klein-9b.edit"') && profiles.includes('"qwen-image-2.1.edit"') && profiles.includes('"krea-2.reference"'), '');
     check('a non-video base profile without an edit file gets the generic edit appendix', profiles.includes('profile.Text + GenericEditAppendix'), '');
-    check('enhance requests keep keep_alive at 5m', client.includes('EnhanceKeepAlive = "5m"'), '');
+    check('enhance keeps the 5m fallback and selects 0 for Ollama unload', client.includes('EnhanceKeepAlive = "5m"') && client.includes('endpoint.Kind == "ollama" && unloadAfter ? "0" : EnhanceKeepAlive'), '');
+    check('enhance dispatch sends the selected keep_alive in Ollama chat', api.includes('PromptEnhanceClient.KeepAliveFor(target)') && client.includes('["keep_alive"] = request.KeepAlive'), '');
     check('reference images are capped at 4 and 768px', client.includes('MaxReferenceImages = 4') && client.includes('MaxReferenceSide = 768'), '');
     check('ollama messages carry an images field', client.includes('user["images"] = images'), '');
     check('generation hooks the unload on PreGenerateEvent', extension.includes('PreGenerateEvent += PromptEnhanceUnload.OnPreGenerate'), '');

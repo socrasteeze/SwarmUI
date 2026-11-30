@@ -15,9 +15,7 @@ namespace SwarmUI.Builtin_PromptEnhanceExtension;
 /// <param name="Kind">Either <c>ollama</c> (<c>POST /api/chat</c>) or <c>openai</c> (an OpenAI-compatible
 /// server such as LM Studio, <c>POST /v1/chat/completions</c>).</param>
 /// <param name="Model">Writer model name to request.</param>
-/// <param name="KeepAlive">Ollama <c>keep_alive</c> value stored in the endpoint file. Enhance chat requests
-/// send <c>5m</c> regardless (see <see cref="PromptEnhanceClient.EnhanceKeepAlive"/>). Ignored for the
-/// <c>openai</c> kind.</param>
+/// <param name="KeepAlive">Legacy <c>keep_alive</c> value from the endpoint file. Enhance chat ignores it.</param>
 /// <param name="TimeoutSeconds">Request timeout in seconds.</param>
 /// <param name="Enabled">Whether this endpoint should be considered at all.</param>
 /// <param name="NumCtx">Optional Ollama <c>num_ctx</c>. Null omits the option so Ollama keeps its default
@@ -25,7 +23,8 @@ namespace SwarmUI.Builtin_PromptEnhanceExtension;
 /// <param name="Label">Optional display name from the endpoint file. Blank falls back to the model, then the id.</param>
 /// <param name="Backends">Exact generation backend IDs served by this endpoint. Null allows only loopback for the desktop.</param>
 /// <param name="Machine">Optional machine name shown when the writer is unavailable.</param>
-public record class PromptEnhanceEndpoint(string ID, string Url, string Kind, string Model, string KeepAlive, int TimeoutSeconds, bool Enabled, int? NumCtx = null, string Label = null, int[] Backends = null, string Machine = null)
+/// <param name="UnloadAfter">Optional override for Ollama writer unload after Enhance. Null defaults to true for desktop.</param>
+public record class PromptEnhanceEndpoint(string ID, string Url, string Kind, string Model, string KeepAlive, int TimeoutSeconds, bool Enabled, int? NumCtx = null, string Label = null, int[] Backends = null, string Machine = null, bool? UnloadAfter = null)
 {
     /// <summary>Whether the endpoint serves this backend, including legacy desktop loopback entries.</summary>
     public bool ServesBackend(int backendId)
@@ -117,7 +116,8 @@ public static class PromptEnhanceEndpoints
                         entry.Value<int?>("num_ctx"),
                         string.IsNullOrWhiteSpace(label) ? null : label,
                         backendIds?.ToObject<int[]>(),
-                        entry.Value<string>("machine")?.Trim()));
+                        entry.Value<string>("machine")?.Trim(),
+                        entry.Value<bool?>("unload_after")));
                 }
             }
             Endpoints = loaded;
@@ -135,7 +135,7 @@ public static class PromptEnhanceEndpoints
     {
         return new JObject()
         {
-            ["_comment"] = "Ordered writer endpoints. List the Exact Backend IDs served by each endpoint in backends (0 is desktop or unpinned). Optional machine names the host in UI errors. kind is 'ollama' or 'openai'. Optional num_ctx caps Ollama context length.",
+            ["_comment"] = "Ordered writer endpoints. List the Exact Backend IDs served by each endpoint in backends (0 is desktop or unpinned). Optional machine names the host in UI errors. kind is 'ollama' or 'openai'. Optional num_ctx caps Ollama context length. Optional unload_after (true or false) controls whether Ollama unloads the writer after Enhance. It defaults to true when machine is 'desktop' (case-insensitive) and false otherwise. Enhance ignores the legacy keep_alive field.",
             ["endpoints"] = new JArray()
             {
                 new JObject()

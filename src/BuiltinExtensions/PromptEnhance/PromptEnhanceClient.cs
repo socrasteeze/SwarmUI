@@ -20,8 +20,7 @@ namespace SwarmUI.Builtin_PromptEnhanceExtension;
 /// <param name="Url">Base URL of the writer endpoint, eg <c>http://127.0.0.1:11434</c>. No trailing slash.</param>
 /// <param name="Kind">Transport kind: <c>ollama</c> or <c>openai</c>.</param>
 /// <param name="Model">Writer model name to request.</param>
-/// <param name="KeepAlive">Ollama <c>keep_alive</c> value. Enhance requests use <see cref="PromptEnhanceClient.EnhanceKeepAlive"/>
-/// (<c>5m</c>). Ignored for the openai transport.</param>
+/// <param name="KeepAlive">Ollama <c>keep_alive</c> value selected by <see cref="PromptEnhanceClient.KeepAliveFor"/>. Ignored for the openai transport.</param>
 /// <param name="TimeoutSeconds">Overall request timeout, enforced independently of the shared client's connect timeout.</param>
 /// <param name="SystemPrompt">The selected non-interactive profile text, verbatim.</param>
 /// <param name="UserPrompt">The user's raw idea (already shielded by the caller).</param>
@@ -41,9 +40,15 @@ public static class PromptEnhanceClient
     /// unbounded reply.</summary>
     public const int MaxReplyLength = 32000;
 
-    /// <summary>Ollama <c>keep_alive</c> sent on a normal enhance request. Short enough that an unused writer
-    /// drops on its own. Generation unload sends <c>0</c> separately and does not change this value.</summary>
+    /// <summary>Default Enhance residency when the endpoint does not request immediate unload.</summary>
     public const string EnhanceKeepAlive = "5m";
+
+    /// <summary>Chooses the Ollama residency for an Enhance request. Desktop writers unload by default.</summary>
+    public static string KeepAliveFor(PromptEnhanceEndpoint endpoint)
+    {
+        bool unloadAfter = endpoint.UnloadAfter ?? string.Equals(endpoint.Machine, "desktop", StringComparison.OrdinalIgnoreCase);
+        return endpoint.Kind == "ollama" && unloadAfter ? "0" : EnhanceKeepAlive;
+    }
 
     /// <summary>Most reference images attached to one writer request. Init image, then video end image, then prompt images.</summary>
     public const int MaxReferenceImages = 4;
