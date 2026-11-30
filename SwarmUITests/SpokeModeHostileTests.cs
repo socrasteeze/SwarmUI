@@ -124,7 +124,7 @@ public class SpokeModeHostileTests : SwarmUITest
         T2IParamInput input = new(session);
         using (Session.GenClaim claim = session.Claim())
         {
-            claim.LocalClaimInterrupt.Cancel();
+            claim.Cancel();
             await T2IEngine.CreateImageTask(input, "spoke-gate-test", claim, _ => outputCount++,
                 message => error = message, false, 0.01f, (_, _) => saveCount++, false);
         }
@@ -137,7 +137,7 @@ public class SpokeModeHostileTests : SwarmUITest
         input = new T2IParamInput(session);
         using (Session.GenClaim claim = session.Claim())
         {
-            claim.LocalClaimInterrupt.Cancel();
+            claim.Cancel();
             await T2IEngine.CreateImageTask(input, "spoke-gate-test", claim, _ => outputCount++,
                 message => error = message, false, 0.01f, (_, _) => saveCount++, false);
         }
@@ -151,7 +151,7 @@ public class SpokeModeHostileTests : SwarmUITest
             input = new T2IParamInput(session);
             input.InternalSet.ValuesInput[workflowParameter] = "{}";
             using Session.GenClaim claim = session.Claim();
-            claim.LocalClaimInterrupt.Cancel();
+            claim.Cancel();
             await T2IEngine.CreateImageTask(input, "spoke-workflow-gate-test", claim, _ => outputCount++,
                 message => error = message, false, 0.01f, (_, _) => saveCount++, false);
             Assert.That(error, Is.EqualTo("Spoke mode does not accept custom Comfy workflows. Use standard hub generation parameters."),

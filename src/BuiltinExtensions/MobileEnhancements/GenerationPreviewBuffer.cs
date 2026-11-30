@@ -89,8 +89,15 @@ internal sealed class GenerationPreviewBuffer
             if (Closed)
             {
                 // A claim can finish between lookup and the first read. Still send a snapshot first.
-                return new() { ["job_id"] = jobId, ["sequence"] = Sequence, ["snapshot"] = since < 0,
-                    ["active_tiles"] = new JArray(), ["gen_progress"] = new JArray(), ["complete"] = true };
+                return new()
+                {
+                    ["job_id"] = jobId,
+                    ["sequence"] = Sequence,
+                    ["snapshot"] = since < 0,
+                    ["active_tiles"] = new JArray(),
+                    ["gen_progress"] = new JArray(),
+                    ["complete"] = true
+                };
             }
             if (since == Sequence && !heartbeat)
             {
@@ -109,8 +116,14 @@ internal sealed class GenerationPreviewBuffer
                     updates.Add(progress);
                 }
             }
-            return new() { ["job_id"] = jobId, ["sequence"] = Sequence, ["snapshot"] = since < 0,
-                ["active_tiles"] = new JArray(Tiles.Keys), ["gen_progress"] = updates };
+            return new()
+            {
+                ["job_id"] = jobId,
+                ["sequence"] = Sequence,
+                ["snapshot"] = since < 0,
+                ["active_tiles"] = new JArray(Tiles.Keys),
+                ["gen_progress"] = updates
+            };
         }
     }
 
