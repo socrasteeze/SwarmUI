@@ -48,6 +48,7 @@ public static class PromptEnhanceProfiles
     public static readonly HashSet<string> KnownEditProfileIDs = new(StringComparer.OrdinalIgnoreCase)
     {
         "qwen-image-edit-2511",
+        "qwen-image.edit",
         "flux2-klein-9b.edit",
         "qwen-image-2.1.edit",
         "krea-2.reference"
@@ -59,6 +60,7 @@ public static class PromptEnhanceProfiles
     public static readonly Dictionary<string, string> EditVariantForBase = new(StringComparer.OrdinalIgnoreCase)
     {
         ["flux2-klein-9b"] = "flux2-klein-9b.edit",
+        ["qwen-image"] = "qwen-image.edit",
         ["qwen-image-2.1"] = "qwen-image-2.1.edit",
         ["krea-2"] = "krea-2.reference"
     };
@@ -89,6 +91,7 @@ public static class PromptEnhanceProfiles
         ["qwen-image-2.1"] = "Qwen Image 2.1",
         ["qwen-image-edit-2511"] = "Qwen Image Edit 2511",
         ["flux2-klein-9b.edit"] = "FLUX.2 klein 9B edit",
+        ["qwen-image.edit"] = "Qwen Image edit",
         ["qwen-image-2.1.edit"] = "Qwen Image 2.1 edit",
         ["krea-2.reference"] = "Krea 2 reference"
     };
@@ -106,6 +109,7 @@ public static class PromptEnhanceProfiles
         ["qwen-image-2.1"] = "Qwen-Image-2.1",
         ["qwen-image-edit-2511"] = "Qwen-Image-Edit-2511",
         ["flux2-klein-9b.edit"] = "FLUX.2-klein-9B",
+        ["qwen-image.edit"] = "Qwen-Image",
         ["qwen-image-2.1.edit"] = "Qwen-Image-2.1",
         ["krea-2.reference"] = "Krea-2"
     };

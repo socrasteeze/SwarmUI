@@ -110,9 +110,9 @@ Rules `PromptEnhanceClient.ApplyStrength` applies, in order:
    `Mode:` (case-insensitive), the user is already talking to the writer directly - no directive is added,
    and the effective strength reports as `user`.
 2. **Blank/unrecognized falls back to `full`**, the feature default. The value is lowercased on input.
-3. **Edit-profile cap.** `full` is not allowed on an edit profile (currently `qwen-image-edit-2511` -
-   see `PromptEnhanceProfiles.KnownEditProfileIDs`/`PromptEnhanceProfile.IsEdit`): it invents a new setting
-   and contradicts the edit, so it is capped down to `expand` instead, and the terminal frame carries a
+3. **Edit-profile cap.** Profiles with `PromptEnhanceProfile.IsEdit` cap `full` at `expand` to keep
+   the rewrite focused on the edit. `PromptEnhanceProfiles.KnownEditProfileIDs` includes
+   `qwen-image.edit`. The terminal frame carries a
    `strength_note` explaining the cap (eg "Full scene is not available for edit profiles; used Expand.").
    `ListPromptEnhanceStatus`'s `resolved.strengths` reflects the cap too (`["faithful", "expand"]` for an
    edit profile, `["faithful", "expand", "full"]` otherwise, or when no profile has resolved yet). The
@@ -236,12 +236,12 @@ Edit mode looks up a dedicated profile file for the base profile:
 | Base profile | Edit profile |
 |---|---|
 | `flux2-klein-9b` | `flux2-klein-9b.edit` — a short imperative FLUX edit instruction. Natural sentences, the change, what stays, and each image by number. |
+| `qwen-image` | `qwen-image.edit` follows the official Qwen-Image edit guide. It gives a direct instruction, preserves unmentioned identity and composition, keeps quoted text exact, and names each image's role. |
 | `qwen-image-2.1` | `qwen-image-2.1.edit` — one concise instruction. The edit is add, remove, replace, text, style, or pose. Unmentioned elements stay. Text to render stays in its original language, in quotes. |
 | `krea-2` | `krea-2.reference` — Krea 2 is not a true edit model, so this is a full descriptive scene that names each reference image's role. |
 
-`qwen-image-edit-2511` is already an edit profile and is used as-is. Any other image base profile is sent with a
-short generic edit appendix appended, and is treated as an edit profile for the strength cap. The registered
-base text is not modified.
+`qwen-image-edit-2511` is already an edit profile and is used as-is. Image base profiles without a
+dedicated edit variant get a copy with `GenericEditAppendix` and the same edit strength cap.
 
 In edit mode, and for MiniMax H3 in T2I writer mode, the init image, video end image, then prompt images are attached to the writer request. At most 4 are used. Image profiles in explicit T2I mode do not attach images. H3 prepends a note that names each JPEG: keyframes are not `<Picture N>` slots, and Prompt Images are `<Picture 1>`, `<Picture 2>`, and so on. Informal `<Image N>` tags are rewritten to `<Picture N>` on the H3 path only.
 Each is downscaled on the server to a JPEG whose longest side is 768 pixels. Ollama receives them on the user
@@ -376,17 +376,20 @@ question. The contract they're written against (`profiles-noninteractive`, autho
 
 ## Profile pack
 
-Shipped profile-pack version: **`1.6.2+krea-expand-floor`** (`Assets/profiles/VERSION`, read at extension init and
+Shipped profile-pack version: **`1.6.3+qwen-image-edit`** (`Assets/profiles/VERSION`, read at extension init and
 folded into every cache key and provenance record, so a stale copy is detectable rather than silently
 mismatched against a newer grading run).
 
-The profiles themselves are not this extension's IP. They are authored, validated, and graded in the
-ComfyUI fork's `fork_tools/prompt_guides/` tree (`profiles/` for the interactive originals, plus
+The original profiles were authored and graded in the ComfyUI fork's
+`fork_tools/prompt_guides/` tree (`profiles/` for the interactive originals, plus
 `harness/dryrun.py`, `harness/grade.py`, `VALIDATION_CASES.md`, and `output.schema.json`), then hand-copied
-into `Assets/profiles/*.system.md` here with the version bumped to match. To refresh a profile: edit or
+into `Assets/profiles/*.system.md` here with the version bumped to match. To refresh an asset from that pack, edit or
 regrade it in the ComfyUI tree, re-run the harness, copy the finished `.system.md` over the matching file
 here, and update `VERSION`. There is no build-time or runtime dependency on that tree existing on this
 machine - the copy plus the recorded version is the whole point.
+
+The classic Qwen-Image T2I and edit rules in this pack follow the official
+Qwen-Image writer guides. Each profile lists its sources.
 
 ### Writer models measured
 

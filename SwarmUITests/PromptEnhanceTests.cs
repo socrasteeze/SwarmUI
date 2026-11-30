@@ -149,17 +149,25 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(reason, Is.Null);
     }
 
-    /// <summary>Plain Qwen Image T2I (including Rapid AIO merges classified as <c>qwen-image</c>) resolves
-    /// through <c>ModelClassMap</c> to the Qwen Image writer profile — not the edit profile.</summary>
+    /// <summary>Plain Qwen Image, including Rapid AIO merges classified as <c>qwen-image</c>, resolves to
+    /// the base writer profile. Edit mode selects the dedicated variant.</summary>
     [Test]
     public void Resolve_ModelClassMap_QwenImageT2IResolves()
     {
         PromptEnhanceProfiles.Register(new("qwen-image", "Qwen Image", "Qwen-Image", "qwen-image system text"));
+        PromptEnhanceProfiles.Register(new("qwen-image.edit", "Qwen Image edit", "Qwen-Image", "classic edit system text"));
+        PromptEnhanceProfiles.Register(new("qwen-image-2.1", "Qwen Image 2.1", "Qwen-Image-2.1", "qwen21 system text"));
         PromptEnhanceProfiles.Register(new("qwen-image-edit-2511", "Qwen Image Edit 2511", "Qwen-Image-Edit-2511", "edit system text"));
         T2IModel model = MakeModel("qwen/Qwen-Rapid-AIO-NSFW-v19.safetensors", "qwen-image", "qwen-image");
         PromptEnhanceProfile resolved = PromptEnhanceProfiles.Resolve(model, null, out string reason);
         Assert.That(resolved?.ID, Is.EqualTo("qwen-image"));
         Assert.That(reason, Is.Null);
+        PromptEnhanceProfile t2i = PromptEnhanceProfiles.ApplyWriteMode(resolved, "t2i");
+        Assert.That(t2i, Is.SameAs(resolved));
+        PromptEnhanceProfile edit = PromptEnhanceProfiles.ApplyWriteMode(resolved, "edit");
+        Assert.That(edit.ID, Is.EqualTo("qwen-image.edit"));
+        Assert.That(edit.IsEdit, Is.True);
+        Assert.That(edit.Text, Is.EqualTo("classic edit system text"));
     }
 
     /// <summary>Qwen Image Edit Plus still resolves to the edit profile even though it shares the
