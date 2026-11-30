@@ -272,6 +272,25 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.WorkflowForVideoProfile("minimax-h3", "PRISM_h3_int8", false), Is.Null);
     }
 
+    /// <summary>H3 style controls the workflow without changing the task or reference image roles.</summary>
+    [Test]
+    public void VideoWorkflow_StyleControlsH3Only()
+    {
+        string firstFrame = PromptEnhanceClient.WorkflowForVideoProfile("minimax-h3", "example", true, " FIRST_FRAME ");
+        string reference = PromptEnhanceClient.WorkflowForVideoProfile("minimax-h3", "example", false, " Reference ");
+        Assert.That(PromptEnhanceClient.BuildVideoHeader("FL2VA", 5, firstFrame), Is.EqualTo("Task: FL2VA\nDuration: 5.00\n\n"));
+        Assert.That(PromptEnhanceClient.BuildVideoHeader("I2VA", 5, reference), Is.EqualTo("Task: I2VA\nDuration: 5.00\nWorkflow: Ref2VA\n\n"));
+        Assert.That(PromptEnhanceClient.WorkflowForVideoProfile("minimax-h3", "example", true, "unknown"), Is.EqualTo("Ref2VA"));
+        Assert.That(PromptEnhanceClient.WorkflowForVideoProfile("minimax-h3", "example", false, "unknown"), Is.Null);
+        Assert.That(PromptEnhanceClient.WorkflowForVideoProfile("other-video", "example", true, "reference"), Is.Null);
+        string note = PromptEnhanceClient.BuildH3ImageOrderNote("FL2VA", "init,end,picture", true, 3);
+        Assert.That(note, Does.Contain("Image 1 is the Init Image"));
+        Assert.That(note, Does.Contain("Image 2 is the Video End Image"));
+        Assert.That(note, Does.Contain("Image 3 is Prompt Image <Picture 1>."));
+        string inferred = PromptEnhanceClient.BuildH3ImageOrderNote("I2VA", "", true, 2);
+        Assert.That(inferred, Does.Contain("Image 2 is Prompt Image <Picture 1>."));
+    }
+
     /// <summary>Informal image tags become official picture tags. Official media tags and bare prose stay put.</summary>
     [Test]
     public void NormalizeH3ImageTags_RewritesInformalTagsOnly()

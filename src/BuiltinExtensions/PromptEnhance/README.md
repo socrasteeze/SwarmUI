@@ -44,16 +44,13 @@ owned here.
    or rewriting anything else.
    For a video profile (`PromptEnhanceProfiles.KnownVideoProfileIDs`, currently `minimax-h3`), a
    `Task:` / `Duration:` header is then prepended, built by `PromptEnhanceClient.BuildVideoHeader` from the
-   request's `video_task` and `video_duration`. The frontend derives those from the current params: Init Image
-   or an Image To Video model means a start frame, Video End Image means an end frame (`T2VA`, `I2VA`, `FL2VA`,
-   `L2VA`), and duration is the last frame's timestamp on H3's 17n+5 frame grid. Image profiles never get it.
-   The optional `video_has_references` request flag defaults to false. The frontend sets it when prompt image,
-   audio, or video reference slots are populated. Init Image and Video End Image do not set it. When true, and the
-   resolved profile is `minimax-h3`, the header adds `Workflow: Ref2VA` for any checkpoint name. Without references,
-   the task header stays `Task:` / `Duration:` only, even if the filename looks like a hybrid. The header is included
-   in the cache-keyed text. Known video profiles always use T2I writer mode, even when edit is requested. They do not
-   switch to an edit profile. MiniMax H3 still attaches available Init Image, Video End Image, and Prompt Images to
-   the writer, with a short image-order note. Other profiles attach images only in edit mode.
+   request's `video_task` and `video_duration`. A populated Init Image gives `I2VA`, a populated Video End
+   Image gives `L2VA`, both give `FL2VA`, and empty frame slots give `T2VA`. Duration is the last frame's
+   timestamp on H3's 17n+5 frame grid. The header is included in the cache-keyed text.
+   For MiniMax H3, `video_style` controls the `Workflow: Ref2VA` line. `reference` adds it, `first_frame`
+   omits it, and `auto` or an omitted field uses `video_has_references`. That flag tracks populated prompt
+   image, audio, or video slots. Init and end frames are independent keyframe slots. H3 attaches available
+   Init Image, Video End Image, and Prompt Images with an image-order note. Image profiles attach images in Edit.
 3. **Transport.** `PromptEnhanceClient.ChatStream` posts to `/api/chat` (Ollama) or `/v1/chat/completions`
    (OpenAI-compatible), streamed, and reads it back with `StreamReader.ReadLineAsync` against a linked
    cancellation token that carries both the per-request timeout and the session's own interrupt/shutdown
@@ -212,7 +209,7 @@ un-enhanced; enhancing on every tick of a forever-loop would mean a writer-host 
 single image, which is a different feature than this one. Switch to `review` mode (or apply an enhancement
 once manually before starting Generate Forever) if you want a forever run to use an enhanced prompt.
 
-## Writer mode (Auto / T2I / Edit)
+## Writer mode
 
 A second control, separate from Off / Review / Auto, chooses how the rewrite is shaped. It sits in the
 Generate menu and in the result panel on the desktop, and in the `/simple` sheet. The choice is stored in
@@ -220,16 +217,24 @@ Generate menu and in the result panel on the desktop, and in the `/simple` sheet
 
 | Choice | What is sent |
 |---|---|
-| **Auto** | For image profiles, Edit when the current generation has an init image, video end image, or prompt image. Otherwise T2I. Known video profiles always use T2I. The closed control reads `Auto (Edit)` or `Auto (T2I)`. |
-| **T2I** | The base profile for the loaded model. Image profiles do not send reference images. MiniMax H3 stays on this profile and still sends keyframe and Prompt Images when they are present. |
+| **Auto** | For image profiles, Edit when the current generation has an init image, video end image, or prompt image. Otherwise T2I. The control reads `Auto (Edit)` or `Auto (T2I)`. |
+| **T2I** | The base profile for the loaded image model. |
 | **Edit** | The edit profile for that base, when one exists. |
+
+MiniMax H3 offers **Auto / First Frame / Reference**. First Frame omits `Workflow: Ref2VA`. Reference adds
+it even when the reference slots are empty. Auto uses Reference when a prompt image, audio, or video slot
+is populated, including when keyframes are also present. Auto uses First Frame when it has only keyframes.
+With all slots empty, Auto uses `T2VA` without a workflow line unless the active preset title names a style.
+An active title containing `FL2VA` prefers First Frame. A title containing `Ref2VA` prefers Reference.
+Matching is case insensitive. When both markers appear, populated slots decide. Empty slots favor Reference.
+Each profile type treats a saved choice from the other type as Auto.
 
 The request sends both `mode` (`auto`, `t2i`, or `edit`) and `resolved_mode` (`t2i` or `edit`). The server
 resolves `auto` again: images on the request force edit, and a client `resolved_mode` of `edit` is kept when
-the status call has no image bytes. An explicit `t2i` or `edit` is left as chosen for image profiles. Known
-video profiles always use `t2i`. `ListPromptEnhanceStatus` returns `resolved.is_video` to identify a known
-video profile; it is false when no profile resolves. This field describes the profile, not the model's
-reference capability.
+the status call has no image bytes. An explicit `t2i` or `edit` is left as chosen for image profiles.
+`ListPromptEnhanceStatus` returns `resolved.is_video` for a known video profile. Both clients use that
+status for the switcher. For H3, EnhancePrompt carries the selected or Auto-resolved `video_style`.
+The server resolves the writer profile mode to `t2i` for every style.
 
 Edit mode looks up a dedicated profile file for the base profile:
 
@@ -416,7 +421,7 @@ Deliberately out of scope:
 
 - A spoke-side route (rejected for the same reasons recorded in `docs/PromptEnhance-Design.md`: it would
   mint a phantom image backend and impose `VaryID` lockstep deploys for no benefit here). `/simple` has
-  its own Prompt Enhance sheet, including the Auto / T2I / Edit control.
+  its own Prompt Enhance sheet with the same writer modes as the Generate menu.
 
 ## Fork notes
 

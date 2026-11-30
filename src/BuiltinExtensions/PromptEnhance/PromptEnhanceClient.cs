@@ -662,14 +662,15 @@ public static class PromptEnhanceClient
         return IsHybridCheckpoint(modelName) ? "Ref2VA" : null;
     }
 
-    /// <summary>Returns <c>Ref2VA</c> when the profile is MiniMax H3 and the request has prompt references.
-    /// The checkpoint name is ignored, so a plain FL2VA file, <c>10Eros_Max</c>, omniref, or prism name
-    /// qualifies the same way a hybrid name does. Init and end frames do not count as references.
-    /// Any other profile returns null, even when the filename contains a hybrid marker.</summary>
-    public static string WorkflowForVideoProfile(string profileId, string modelName, bool hasReferences)
+    /// <summary>Selects the MiniMax H3 workflow from the requested style and prompt reference presence.
+    /// Auto and unrecognized styles use reference presence. The checkpoint name is ignored.
+    /// Other profiles return null.</summary>
+    public static string WorkflowForVideoProfile(string profileId, string modelName, bool hasReferences, string videoStyle = "auto")
     {
         _ = modelName;
-        if (hasReferences && string.Equals(profileId, "minimax-h3", StringComparison.OrdinalIgnoreCase))
+        string style = (videoStyle ?? "").Trim().ToLowerFast();
+        bool useReference = style == "reference" || (style != "first_frame" && hasReferences);
+        if (useReference && string.Equals(profileId, "minimax-h3", StringComparison.OrdinalIgnoreCase))
         {
             return "Ref2VA";
         }

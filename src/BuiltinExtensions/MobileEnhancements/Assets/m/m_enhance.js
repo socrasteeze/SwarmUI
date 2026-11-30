@@ -23,7 +23,6 @@ class MEnhance {
         /** Video profile status and the model and override it applies to. */
         this.statusProfileKey = null;
         this.statusIsVideo = null;
-        this.statusResolvedMode = null;
         try {
             localStorage.removeItem('promptenhance_profile_override');
         }
@@ -38,7 +37,7 @@ class MEnhance {
         this.endpointSelect = null;
         /** Enabled endpoints from the last status reply. */
         this.writerEndpoints = [];
-        /** Writer mode: 'auto', 't2i', or 'edit'. Same localStorage key as the desktop control. */
+        /** Writer mode saved under the same localStorage key as the desktop control. */
         this.writeMode = this.normalizeWriteMode(this.pref('write_mode', 'auto'));
         /** Profiles list from the last successful status reply (for the sheet select). */
         this.profiles = [];
@@ -96,13 +95,19 @@ class MEnhance {
         return resolved.id == null ? '' : `${resolved.id}`;
     }
 
-    /** 'auto', 't2i', or 'edit'. Anything else is auto. */
+    /** Normalizes a stored writer mode across both profile types. */
     normalizeWriteMode(mode) {
         let value = `${mode == null ? '' : mode}`.trim().toLowerCase();
-        if (value == 't2i' || value == 'edit' || value == 'auto') {
-            return value;
+        return ['auto', 't2i', 'edit', 'first_frame', 'reference'].includes(value) ? value : 'auto';
+    }
+
+    /** A mode saved for the other profile type acts as Auto. */
+    selectedWriteMode(isVideo) {
+        let mode = this.normalizeWriteMode(this.writeMode);
+        if (isVideo ? mode == 't2i' || mode == 'edit' : mode == 'first_frame' || mode == 'reference') {
+            return 'auto';
         }
-        return 'auto';
+        return mode;
     }
 
     /** Auto is edit when the generation already has a reference image, otherwise text-to-image. */
@@ -114,13 +119,13 @@ class MEnhance {
         return hasImages ? 'edit' : 't2i';
     }
 
-    /** Uses server status so a known video profile stays in T2I writer mode. */
-    effectiveWriteMode(hasImages) {
+    /** Uses current status, with a fallback for an explicit H3 override awaiting status. */
+    isVideoProfile() {
         let key = JSON.stringify([this.effectiveModel(), this.profileOverride]);
-        if (this.statusProfileKey != key || this.statusIsVideo == null) {
-            return null;
+        if (this.statusProfileKey == key && this.statusIsVideo != null) {
+            return this.statusIsVideo;
         }
-        return this.statusIsVideo ? this.statusResolvedMode : this.resolvedWriteMode(hasImages);
+        return this.profileOverride == 'minimax-h3';
     }
 
     /** Init image, end image, then prompt images, capped at 4. Values match what Generate would send. */
@@ -237,27 +242,23 @@ class MEnhance {
      * MiniMax H3 stays in t2i and still attaches init, end, and prompt images. */
     enhanceRequestFields() {
         let images = this.referenceImageValues();
-        let mode = this.normalizeWriteMode(this.writeMode);
-        // Until status arrives, fall back to the local resolution. A pending video status may attach
-        // images when the local mode is edit. The server uses them for MiniMax H3 and ignores them otherwise.
-        let resolved = this.effectiveWriteMode(images.length > 0) || this.resolvedWriteMode(images.length > 0);
+        let isVideo = this.isVideoProfile();
+        let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
+        let resolved = isVideo ? 't2i' : this.resolvedWriteMode(images.length > 0);
         let fields = { 'mode': mode, 'resolved_mode': resolved };
-        let profileKey = JSON.stringify([this.effectiveModel(), this.profileOverride]);
-        let knownVideo = this.statusProfileKey == profileKey && this.statusIsVideo == true;
-        let forcedH3 = `${this.profileOverride || ''}` == 'minimax-h3';
-        if (images.length > 0 && (resolved == 'edit' || knownVideo || forcedH3)) {
+        if (images.length > 0 && (resolved == 'edit' || isVideo)) {
             fields['images'] = images;
-            if (knownVideo || forcedH3) {
+            if (isVideo) {
                 fields['video_image_roles'] = this.videoImageRoles();
             }
         }
         return fields;
     }
 
-    /** Reads video task, duration, and reference presence from the next generation input. */
+    /** Reads video task, duration, references, and H3 writer style from the next generation input. */
     videoRequestFields() {
         let input = mState.buildGenInput();
-        let hasStart = !!input['initimage'] || !!input['videomodel'];
+        let hasStart = !!input['initimage'];
         let hasEnd = !!input['videoendimage'];
         let task = hasStart && hasEnd ? 'FL2VA' : hasEnd ? 'L2VA' : hasStart ? 'I2VA' : 'T2VA';
         let frames = parseInt(input[input['videomodel'] ? 'videoframes' : 'text2videoframes']);
@@ -282,38 +283,51 @@ class MEnhance {
                 hasReferences = hasReferences || !!value;
             }
         }
-        return { 'video_task': task, 'video_duration': (frames - 1) / fps, 'video_has_references': hasReferences };
+        let fields = { 'video_task': task, 'video_duration': (frames - 1) / fps, 'video_has_references': hasReferences };
+        if (this.isVideoProfile()) {
+            let style = this.selectedWriteMode(true);
+            if (style == 'auto') {
+                let titles = mState.activePresets || [];
+                let prefersFirstFrame = titles.some(title => /FL2VA/i.test(title));
+                let prefersReference = titles.some(title => /Ref2VA/i.test(title));
+                style = this.autoVideoStyle(task, hasReferences, prefersFirstFrame, prefersReference);
+            }
+            fields['video_style'] = style;
+        }
+        return fields;
     }
 
-    /** Fills a writer-mode select. The Auto option shows the resolved mode. */
+    /** Applies a single preset preference. With both preferences, actual slots decide when present. */
+    autoVideoStyle(task, hasReferences, prefersFirstFrame, prefersReference) {
+        let hasFrames = task != 'T2VA';
+        if (prefersReference && (!prefersFirstFrame || (!hasFrames && !hasReferences))) {
+            return 'reference';
+        }
+        if (prefersFirstFrame && !prefersReference) {
+            return 'first_frame';
+        }
+        return hasReferences ? 'reference' : hasFrames ? 'first_frame' : 'auto';
+    }
+
+    /** Updates the choices for the current profile and the image profile's Auto label. */
     fillWriteModeSelect(select) {
         if (!select) {
             return;
         }
-        select.innerHTML = '';
-        for (let entry of [['auto', 'Auto'], ['t2i', 'T2I'], ['edit', 'Edit']]) {
-            let option = document.createElement('option');
-            option.value = entry[0];
-            option.textContent = entry[1];
-            select.appendChild(option);
-        }
-        select.value = this.normalizeWriteMode(this.writeMode);
-        this.syncWriteModeLabel(select);
-    }
-
-    /** Sets the Auto option text to "Auto (Edit)" or "Auto (T2I)". */
-    syncWriteModeLabel(select) {
-        if (!select || !select.options) {
-            return;
-        }
-        let hasImages = this.referenceImageValues().length > 0;
-        let resolved = this.effectiveWriteMode(hasImages) || this.resolvedWriteMode(hasImages);
-        let text = resolved == 'edit' ? 'Auto (Edit)' : 'Auto (T2I)';
-        for (let i = 0; i < select.options.length; i++) {
-            if (select.options[i].value == 'auto') {
-                select.options[i].textContent = text;
+        let isVideo = this.isVideoProfile();
+        let entries = isVideo ? [['first_frame', 'First Frame'], ['reference', 'Reference']] : [['t2i', 'T2I'], ['edit', 'Edit']];
+        if (select.options[1]?.value != entries[0][0]) {
+            select.replaceChildren();
+            for (let [value, label] of [['auto', 'Auto'], ...entries]) {
+                let option = document.createElement('option');
+                option.value = value;
+                option.textContent = label;
+                select.appendChild(option);
             }
         }
+        let isEdit = !isVideo && this.resolvedWriteMode(this.referenceImageValues().length > 0) == 'edit';
+        select.options[0].textContent = isVideo ? 'Auto' : isEdit ? 'Auto (Edit)' : 'Auto (T2I)';
+        select.value = this.selectedWriteMode(isVideo);
     }
 
     /** Current prompt text from the Create box when present, else from state. */
@@ -408,8 +422,9 @@ class MEnhance {
         this.syncProfileOverride(model);
         this.statusRequestSeq += 1;
         let requestSeq = this.statusRequestSeq;
-        let mode = this.normalizeWriteMode(this.writeMode);
-        let local = this.resolvedWriteMode(this.referenceImageValues().length > 0);
+        let isVideo = this.isVideoProfile();
+        let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
+        let local = isVideo ? 't2i' : this.resolvedWriteMode(this.referenceImageValues().length > 0);
         let statusKey = JSON.stringify([model, this.profileOverride]);
         let backend = this.effectiveBackend();
         this.statusBackend = backend;
@@ -419,10 +434,9 @@ class MEnhance {
             }
             this.statusProfileKey = statusKey;
             this.statusIsVideo = data.resolved && typeof data.resolved.is_video == 'boolean' ? data.resolved.is_video : null;
-            this.statusResolvedMode = data.resolved && data.resolved.resolved_mode;
             this.applyStatusToButton(data);
             if (this.sheet && this.sheet.writeSelect) {
-                this.syncWriteModeLabel(this.sheet.writeSelect);
+                this.fillWriteModeSelect(this.sheet.writeSelect);
             }
             this.profiles = data.profiles || [];
             this.allowedStrengths = (data.resolved && data.resolved.strengths) || ['faithful', 'expand', 'full'];
@@ -792,7 +806,6 @@ class MEnhance {
         this.syncProfileOverride(model);
         this.renderPill();
         let prompt = this.currentPrompt();
-        let writeFields = this.enhanceRequestFields();
         let payload = {
             'prompt': prompt,
             'model': model,
@@ -802,12 +815,8 @@ class MEnhance {
             'strength': this.strength,
             'seed': seed,
             ...this.videoRequestFields(),
-            'mode': writeFields.mode,
-            'resolved_mode': writeFields.resolved_mode
+            ...this.enhanceRequestFields()
         };
-        if (writeFields.images) {
-            payload['images'] = writeFields.images;
-        }
         this.socket = makeWSRequest('EnhancePrompt', payload, data => {
             if (!this.sheet || !this.sheet.content.isConnected) {
                 return;

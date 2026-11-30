@@ -40,6 +40,8 @@ const SOURCE_PATH = `${REPO}/src/BuiltinExtensions/PromptEnhance/Assets/prompten
 const source = readFileSync(SOURCE_PATH, 'utf8');
 let simpleSource = readFileSync(`${REPO}/src/BuiltinExtensions/MobileEnhancements/Assets/m/m_enhance.js`, 'utf8');
 let mState = null;
+let mUI = null;
+let MState = { normalizeGenTarget: () => ({ kind: 'local' }) };
 
 // `buildHost`'s `eval` runs lexically inside this module, so any free variable an extracted method reads
 // (recordProvenance reads `document` and `triggerChangeFor` as globals, exactly like the real page does) must
@@ -125,8 +127,12 @@ function buildHost(methodNames, extraProps, methodSource = source) {
     if (methodNames.some(name => name == 'open' || name == 'runAutoEnhance') && !methodNames.includes('videoRequestFields')) {
         methodNames.push('videoRequestFields');
     }
-    if (methodNames.some(name => name == 'open' || name == 'refreshStatus' || name == 'runAutoEnhance' || name == 'enhanceRequestFields' || name == 'syncWriteModeLabel')) {
-        for (let extra of ['enhanceRequestFields', 'referenceImageValues', 'videoImageRoles', 'resolvedWriteMode', 'normalizeWriteMode', 'syncWriteModeLabel', 'effectiveWriteMode', 'effectiveModel']) {
+    if (methodNames.some(name => ['open', 'refreshStatus', 'runAutoEnhance', 'enhanceRequestFields', 'videoRequestFields', 'syncWriteModeLabel', 'fillWriteModeSelect'].includes(name))) {
+        let extras = ['enhanceRequestFields', 'referenceImageValues', 'videoImageRoles', 'resolvedWriteMode', 'normalizeWriteMode', 'fillWriteModeSelect', 'isVideoProfile', 'selectedWriteMode', 'autoVideoStyle', 'effectiveModel'];
+        if (methodSource == source) {
+            extras.push('syncWriteModeLabel');
+        }
+        for (let extra of extras) {
             if (!methodNames.includes(extra)) {
                 methodNames.push(extra);
             }
@@ -140,7 +146,7 @@ function buildHost(methodNames, extraProps, methodSource = source) {
             methodNames.push('syncProfileOverride');
         }
     }
-    if (methodNames.some(name => name == 'open' || name == 'handleFrame' || name == 'close' || name == 'runAutoEnhance') && !methodNames.includes('setEnhanceBusy')) {
+    if (methodSource == source && methodNames.some(name => name == 'open' || name == 'handleFrame' || name == 'close' || name == 'runAutoEnhance') && !methodNames.includes('setEnhanceBusy')) {
         methodNames.push('setEnhanceBusy');
     }
     if (methodNames.some(name => name == 'refreshStatus' || name == 'applyWriterEndpoints' || name == 'onWriterChanged' || name == 'fillWriterSelect')) {
@@ -172,6 +178,16 @@ function buildHost(methodNames, extraProps, methodSource = source) {
     let host = Object.assign({ statusBackend: '', writerEndpoints: [{ id: 'orca-27b' }], endpointOverride: 'orca-27b', statusRequestSeq: 0 }, extraProps);
     eval(`Object.assign(host, {${pieces.join(',')}});`);
     return host;
+}
+
+/** Fake select that keeps its options in DOM order. */
+function makeModeSelect() {
+    return {
+        ...makeFakeElement(),
+        options: [],
+        appendChild(option) { this.options.push(option); },
+        replaceChildren() { this.options = []; }
+    };
 }
 
 /** A fake classList backed by a Set, exposing the same add/remove/contains surface the real one does. */
@@ -493,7 +509,7 @@ function check(name, pass, detail) {
         resolved: { profile: 'anima', reason: '' }
     });
     check('a resolved profile with no healthy endpoint still enables the button', host3.buttonEnabled === true, `buttonEnabled=${host3.buttonEnabled}`);
-    check('...and the title explains the endpoint is not reachable', host3.button.title.includes('not reachable'), `title="${host3.button.title}"`);
+    check('...and the title explains the endpoint is not reachable', host3.button.title == 'No Prompt Enhance writer endpoint is currently reachable.', `title="${host3.button.title}"`);
 }
 
 // ====================================================================================================
@@ -653,7 +669,7 @@ function check(name, pass, detail) {
 // Part 13: refreshStatus()'s request-sequence guard against an out-of-order (or stale-error) reply
 // ====================================================================================================
 {
-    document = { createElement: () => ({}) };
+    document = { getElementById: () => null, createElement: () => ({}) };
     let fakeProfileSelect = () => ({ children: [], dataset: {}, appendChild(opt) { this.children.push(opt); } });
     let capturedCalls = [];
     genericRequest = (route, data, onSuccess, priority, onError) => {
@@ -771,7 +787,7 @@ function check(name, pass, detail) {
 // stored strength preference is never touched by this, only which options are selectable
 // ====================================================================================================
 {
-    document = { createElement: () => ({}) };
+    document = { getElementById: () => null, createElement: () => ({}) };
     let fakeProfileSelect = () => ({ children: [], dataset: {}, appendChild(opt) { this.children.push(opt); } });
     let strengthOptions = [
         { value: 'faithful', disabled: false },
@@ -891,12 +907,11 @@ function check(name, pass, detail) {
     check('auto with no images resolves to t2i', plain.mode == 'auto' && plain.resolved_mode == 't2i' && plain.images == null, JSON.stringify(plain));
     getGenInput = null;
 
-    let autoOption = { value: 'auto', innerText: 'Auto' };
-    let select = { options: [autoOption, { value: 't2i', innerText: 'T2I' }, { value: 'edit', innerText: 'Edit' }], value: 'auto' };
+    let select = makeModeSelect();
     getGenInput = () => ({ promptimages: ['only-prompt'] });
     let labelHost = buildHost(['syncWriteModeLabel'], { writeMode: 'auto', writeModeSelect: select, panelWriteModeSelect: null });
     labelHost.syncWriteModeLabel();
-    check('the Auto option shows the resolved mode', autoOption.innerText == 'Auto (Edit)', `innerText="${autoOption.innerText}"`);
+    check('the Auto option shows the resolved mode', select.options[0].textContent == 'Auto (Edit)', select.options[0].textContent);
     getGenInput = null;
 }
 
@@ -910,7 +925,7 @@ function check(name, pass, detail) {
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
-    check('pack version is 1.6.2+krea-expand-floor', version == '1.6.2+krea-expand-floor', version);
+    check('pack version is 1.6.3+qwen-image-edit', version == '1.6.3+qwen-image-edit', version);
     check('klein 9b maps to its edit profile', profiles.includes('["flux2-klein-9b"] = "flux2-klein-9b.edit"'), '');
     check('qwen image 2.1 maps to its edit profile', profiles.includes('["qwen-image-2.1"] = "qwen-image-2.1.edit"'), '');
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
@@ -932,102 +947,164 @@ function check(name, pass, detail) {
 
 
 // ====================================================================================================
-// Part 22: H3 uses server profile metadata, while clients report frame and reference facts only.
+// Part 22: both clients use profile status for the switcher and isolate the shared preference.
 // ====================================================================================================
 {
-    getRequiredElementById = () => ({ value: 'minimax_h3_fl2va_pruned_int8_convrot' });
-    currentPresets = [];
-    let input = { initimage: 'first-frame', videoendimage: 'last-frame' };
+    let input = { model: 'fixture-video-model', initimage: 'first-frame' };
+    getRequiredElementById = () => ({ value: input.model });
     getGenInput = () => ({ ...input });
-    let option = { value: 'auto', innerText: '' };
-    let host = buildHost(['enhanceRequestFields', 'videoRequestFields', 'syncWriteModeLabel'], {
-        writeMode: 'auto', profileOverride: '', statusIsVideo: true, statusResolvedMode: 't2i',
-        writeModeSelect: { options: [option] }, panelWriteModeSelect: null
-    });
-    host.statusProfileKey = JSON.stringify([host.effectiveModel(), host.profileOverride]);
-    let fields = host.enhanceRequestFields();
-    check('H3 Auto with an init image uses t2i and attaches the frames', fields.resolved_mode == 't2i' && JSON.stringify(fields.images) == JSON.stringify(['first-frame', 'last-frame']), JSON.stringify(fields));
-    check('H3 frame roles mark init then end and not pictures', fields.video_image_roles == 'init,end', fields.video_image_roles);
-    host.syncWriteModeLabel();
-    check('H3 Auto label follows the server T2I mode', option.innerText == 'Auto (T2I)', option.innerText);
-    host.writeMode = 'edit';
-    check('H3 explicit edit stays t2i and still attaches the frames', host.enhanceRequestFields().resolved_mode == 't2i' && JSON.stringify(host.enhanceRequestFields().images) == JSON.stringify(['first-frame', 'last-frame']), '');
-    host.statusIsVideo = false;
-    check('a known image profile immediately honors an edit mode change', host.enhanceRequestFields().images.length == 2, '');
-    host.writeMode = 'auto';
-    input = {};
-    check('a known image profile with no images uses t2i', host.enhanceRequestFields().resolved_mode == 't2i', '');
-    input = { initimage: 'first-frame' };
-    check('adding an image to a known image profile immediately attaches it', host.enhanceRequestFields().images[0] == 'first-frame', '');
-    host.statusProfileKey = null;
-    check('pending profile status falls back to the local mode and still attaches images', host.enhanceRequestFields().images[0] == 'first-frame', '');
-
-    currentPresets = [{ param_map: { videomodel: 'minimax_h3_fl2va_pruned_int8_convrot', videoframes: '125', videofps: '25' } }];
-    input = { initimage: 'first-frame', videoendimage: 'last-frame', videoframes: '22', videofps: '12' };
-    let video = host.videoRequestFields();
-    check('Classic start and end frames use FL2VA with merged preset duration', video.video_task == 'FL2VA' && video.video_duration == 140 / 25, JSON.stringify(video));
-    check('Classic frames do not count as prompt references', video.video_has_references == false, '');
-    delete input.videoendimage;
-    check('Classic start only uses I2VA', host.videoRequestFields().video_task == 'I2VA', '');
-    for (let key of ['promptimages', 'promptaudios', 'promptvideos']) {
-        input[key] = ['reference'];
-        check('Classic detects populated ' + key, host.videoRequestFields().video_has_references == true, '');
-        delete input[key];
-    }
-    input = { initimage: 'first-frame', videoendimage: 'last-frame', promptimages: ['p1', 'p2', 'p3'] };
-    check('Classic end image follows init image before prompt images, capped at four', JSON.stringify(host.referenceImageValues()) == JSON.stringify(['first-frame', 'last-frame', 'p1', 'p2']), '');
+    mState = { params: {}, buildGenInput: () => ({ ...input }), resolveGenTarget: () => ({ id: null }) };
     currentPresets = [];
-    input = { videoendimage: 'last-frame' };
-    check('Classic end only uses L2VA', host.videoRequestFields().video_task == 'L2VA', '');
-    input = {};
-    video = host.videoRequestFields();
-    check('Classic no frames uses T2VA and default duration', video.video_task == 'T2VA' && video.video_duration == 123 / 24, JSON.stringify(video));
+    let isVideo = false;
+    let statusInput;
+    genericRequest = (route, data, callback) => {
+        statusInput = data;
+        callback({
+            profiles: [],
+            resolved: { profile: isVideo ? 'minimax-h3' : 'anima', resolved_mode: isVideo ? 't2i' : 'edit', is_video: isVideo }
+        });
+    };
+    for (let methodSource of [source, simpleSource]) {
+        let classic = methodSource == source;
+        let client = classic ? 'Classic' : 'Simple';
+        let select = makeModeSelect();
+        let panel = makeModeSelect();
+        input.model = 'fixture-video-model';
+        isVideo = true;
+        let host = buildHost(['refreshStatus', 'videoRequestFields'], {
+            profileOverride: '', trackedModel: input.model,
+            applyStatusToButton: () => {}, populateProfileOptions: () => {}, applyStrengthOptions: () => {},
+            writeModeSelect: classic ? select : null, panelWriteModeSelect: classic ? panel : null,
+            sheet: classic ? null : { writeSelect: select }
+        }, methodSource);
+        let optionLabels = control => control.options.map(option => option.textContent).join('/');
+        for (let mode of ['t2i', 'edit']) {
+            localStorage.setItem('promptenhance_write_mode', mode);
+            host.writeMode = host.pref('write_mode', 'auto');
+            host.refreshStatus();
+            let fields = host.enhanceRequestFields();
+            check(client + ' H3 treats stored ' + mode + ' as Auto', select.value == 'auto' && fields.mode == 'auto'
+                && fields.resolved_mode == 't2i' && host.videoRequestFields().video_style == 'first_frame', JSON.stringify(fields));
+        }
+        check(client + ' H3 switcher shows Auto / First Frame / Reference', optionLabels(select) == 'Auto/First Frame/Reference'
+            && (!classic || optionLabels(panel) == optionLabels(select)), optionLabels(select));
+        check(client + ' H3 Auto uploads its init frame with the init role', host.enhanceRequestFields().images?.[0] == 'first-frame'
+            && host.enhanceRequestFields().video_image_roles == 'init', '');
+
+        isVideo = false;
+        input.model = 'fixture-image-model';
+        for (let mode of ['first_frame', 'reference']) {
+            localStorage.setItem('promptenhance_write_mode', mode);
+            host.writeMode = host.pref('write_mode', 'auto');
+            host.refreshStatus();
+            let fields = host.enhanceRequestFields();
+            check(client + ' image profile ignores stored ' + mode, select.value == 'auto' && fields.mode == 'auto'
+                && fields.resolved_mode == 'edit' && fields.images?.[0] == 'first-frame'
+                && !('video_style' in host.videoRequestFields()) && statusInput.mode == 'auto' && statusInput.resolved_mode == 'edit'
+                && localStorage.getItem('promptenhance_write_mode') == mode, JSON.stringify(fields));
+        }
+        check(client + ' image switcher shows Auto (Edit) / T2I / Edit', optionLabels(select) == 'Auto (Edit)/T2I/Edit'
+            && (!classic || optionLabels(panel) == optionLabels(select)), optionLabels(select));
+        delete input.initimage;
+        host.refreshStatus();
+        check(client + ' image switcher shows Auto (T2I) without images', select.options[0].textContent == 'Auto (T2I)', optionLabels(select));
+        input.initimage = 'first-frame';
+
+        isVideo = true;
+        host.profileOverride = 'minimax-h3';
+        host.refreshStatus();
+        check(client + ' profile override refills the switcher and restores its matching preference',
+            optionLabels(select) == 'Auto/First Frame/Reference' && select.value == 'reference', optionLabels(select));
+        check(client + ' H3 status keeps the image writer fields in their existing contract',
+            statusInput.mode == 'auto' && statusInput.resolved_mode == 't2i', JSON.stringify(statusInput));
+    }
+    localStorage.removeItem('promptenhance_write_mode');
     currentPresets = null;
     getGenInput = null;
+    mState = null;
 }
 
 // ====================================================================================================
-// Part 23: Simple reads merged generation params rather than raw state, including frame attachments.
+// Part 23: video styles, actual frame slots, preset titles, and image order.
 // ====================================================================================================
 {
-    let input = {
-        model: 'minimax_h3_fl2va_pruned_int8_convrot', videomodel: 'minimax_h3_fl2va_pruned_int8_convrot',
-        videoframes: '125', videofps: '25', initimage: 'first-frame', videoendimage: 'last-frame'
+    let cases = [
+        ['video model alone', 'auto', {}, [], 'T2VA', 'auto', false],
+        ['start only', 'auto', { initimage: 'first-frame' }, [], 'I2VA', 'first_frame', false],
+        ['end only', 'auto', { videoendimage: 'last-frame' }, [], 'L2VA', 'first_frame', false],
+        ['both frames', 'auto', { initimage: 'first-frame', videoendimage: 'last-frame' }, [], 'FL2VA', 'first_frame', false],
+        ['prompt image', 'auto', { promptimages: ['p1'] }, [], 'T2VA', 'reference', true],
+        ['prompt audio', 'auto', { promptaudios: 'audio-fixture' }, [], 'T2VA', 'reference', true],
+        ['prompt video', 'auto', { promptvideos: ['video-fixture'] }, [], 'T2VA', 'reference', true],
+        ['empty references', 'auto', { promptimages: ['', null], promptaudios: [] }, [], 'T2VA', 'auto', false],
+        ['frames and prompt references', 'auto', { initimage: 'first-frame', videoendimage: 'last-frame', promptimages: ['p1'] }, [], 'FL2VA', 'reference', true],
+        ['First Frame with prompt references', 'first_frame', { initimage: 'first-frame', promptimages: ['p1'] }, ['Ref2VA'], 'I2VA', 'first_frame', true],
+        ['Reference with empty slots', 'reference', {}, ['FL2VA'], 'T2VA', 'reference', false],
+        ['Reference with an end frame', 'reference', { videoendimage: 'last-frame' }, [], 'L2VA', 'reference', false],
+        ['FL2VA title with empty slots', 'auto', {}, ['Example fl2va'], 'T2VA', 'first_frame', false],
+        ['Ref2VA title with empty slots', 'auto', {}, ['Example ref2va'], 'T2VA', 'reference', false],
+        ['FL2VA title with conflicting refs', 'auto', { promptimages: ['p1'] }, ['FL2VA'], 'T2VA', 'first_frame', true],
+        ['Ref2VA title with a conflicting frame', 'auto', { initimage: 'first-frame' }, ['Ref2VA'], 'I2VA', 'reference', false],
+        ['both titles with a frame', 'auto', { initimage: 'first-frame' }, ['FL2VA', 'Ref2VA'], 'I2VA', 'first_frame', false],
+        ['both titles with references', 'auto', { promptimages: ['p1'] }, ['FL2VA', 'Ref2VA'], 'T2VA', 'reference', true],
+        ['both titles with empty slots', 'auto', {}, ['FL2VA / Ref2VA'], 'T2VA', 'reference', false]
+    ];
+    let input = {};
+    getRequiredElementById = () => ({ value: input.model });
+    getGenInput = () => ({ ...input, videoframes: '22', videofps: '12' });
+    mState = { params: { videoframes: '22', videofps: '12' }, buildGenInput: () => ({ ...input }) };
+    for (let methodSource of [source, simpleSource]) {
+        let client = methodSource == source ? 'Classic' : 'Simple';
+        let host = buildHost(['videoRequestFields'], { profileOverride: '', statusIsVideo: true }, methodSource);
+        for (let [label, mode, params, titles, task, style, hasReferences] of cases) {
+            input = { model: 'fixture-ref2va-model', videomodel: 'fixture-ref2va-model', videoframes: '125', videofps: '25', ...params };
+            currentPresets = [{ param_map: { videoframes: '125', videofps: '25' } }, ...titles.map(title => ({ title }))];
+            mState.activePresets = titles;
+            host.statusProfileKey = JSON.stringify([host.effectiveModel(), host.profileOverride]);
+            host.writeMode = mode;
+            let fields = host.videoRequestFields();
+            check(client + ' ' + label + ' resolves ' + task + ' / ' + style,
+                fields.video_style == style && fields.video_task == task && fields.video_has_references == hasReferences
+                && fields.video_duration == 140 / 25, JSON.stringify(fields));
+        }
+        input = { model: 'fixture-ref2va-model', initimage: 'first-frame', videoendimage: 'last-frame', promptimages: ['p1', 'p2', 'p3'] };
+        for (let mode of ['first_frame', 'reference']) {
+            host.writeMode = mode;
+            let fields = host.enhanceRequestFields();
+            check(client + ' ' + mode + ' uploads two keyframes followed by pictures, capped at four',
+                JSON.stringify(fields.images) == JSON.stringify(['first-frame', 'last-frame', 'p1', 'p2'])
+                && fields.video_image_roles == 'init,end,picture,picture' && fields.resolved_mode == 't2i', JSON.stringify(fields));
+        }
+    }
+    document = { createElement: makeModeSelect };
+    mUI = { el: makeModeSelect, openSheet: () => () => {} };
+    mState.resolveGenTarget = () => ({ id: null });
+    let payload;
+    makeWSRequest = (route, data) => {
+        payload = data;
+        return { addEventListener: () => {} };
     };
-    mState = {
-        params: { videoframes: '22', videofps: '12' },
-        initImage: { kind: 'path', value: 'first-frame' },
-        videoEndImage: { kind: 'path', value: 'last-frame' }, promptImages: [],
-        buildGenInput: () => ({ ...input })
-    };
-    let host = buildHost(['enhanceRequestFields', 'videoRequestFields', 'syncWriteModeLabel'], {
-        writeMode: 'auto', profileOverride: '', statusIsVideo: true, statusResolvedMode: 't2i'
+    let host = buildHost(['open'], {
+        writeMode: 'first_frame', profileOverride: 'minimax-h3', strength: 'full',
+        fillProfileSelect: () => {}, applyStrengthOptions: () => {}, renderPill: () => {}, currentPrompt: () => 'A synthetic prompt'
     }, simpleSource);
-    host.statusProfileKey = JSON.stringify([host.effectiveModel(), host.profileOverride]);
-    let video = host.videoRequestFields();
-    check('Simple start and end frames use FL2VA', video.video_task == 'FL2VA', JSON.stringify(video));
-    check('Simple duration uses merged preset frames/fps and snaps to the H3 grid', video.video_duration == 140 / 25, JSON.stringify(video));
-    check('Simple frame attachments do not count as references', video.video_has_references == false, '');
-    delete input.videoendimage;
-    mState.videoEndImage = null;
-    check('Simple start only uses I2VA', host.videoRequestFields().video_task == 'I2VA', '');
-    let fields = host.enhanceRequestFields();
-    check('Simple H3 Auto with an init image is t2i and attaches that frame', fields.resolved_mode == 't2i' && JSON.stringify(fields.images) == JSON.stringify(['first-frame']) && fields.video_image_roles == 'init', JSON.stringify(fields));
-    let option = { value: 'auto', textContent: '' };
-    host.syncWriteModeLabel({ options: [option] });
-    check('Simple H3 Auto label follows the server T2I mode', option.textContent == 'Auto (T2I)', option.textContent);
-    host.writeMode = 'edit';
-    check('Simple H3 explicit edit stays t2i and still attaches the init frame', host.enhanceRequestFields().resolved_mode == 't2i' && JSON.stringify(host.enhanceRequestFields().images) == JSON.stringify(['first-frame']), '');
-    mState.promptImages = [{ kind: 'path', value: 'prompt-reference' }];
-    input.promptimages = ['prompt-reference'];
-    check('Simple prompt images signal video references', host.videoRequestFields().video_has_references == true, '');
-    input.videoendimage = 'last-frame';
-    input.promptimages = ['p1', 'p2', 'p3'];
-    check('Simple end image follows init before prompt images, capped at four', JSON.stringify(host.referenceImageValues()) == JSON.stringify(['first-frame', 'last-frame', 'p1', 'p2']), '');
+    host.fillWriterSelect = () => {};
+    host.open();
+    check('Simple sends H3 video style and image roles on the actual websocket request',
+        payload?.video_style == 'first_frame' && payload?.video_task == 'FL2VA' && payload?.video_has_references
+        && payload?.images?.length == 4 && payload?.video_image_roles == 'init,end,picture,picture', JSON.stringify(payload));
+
     mState.buildGenInput = () => { throw new Error('form unavailable'); };
+    mState.initImage = { kind: 'path', value: 'first-frame' };
     mState.videoEndImage = { kind: 'path', value: 'last-frame' };
-    check('Simple fallback preserves init/end/prompt image order', JSON.stringify(host.referenceImageValues()) == JSON.stringify(['first-frame', 'last-frame', 'prompt-reference']), '');
+    mState.promptImages = [{ kind: 'path', value: 'prompt-reference' }];
+    check('Simple fallback preserves init/end/prompt image order',
+        JSON.stringify(host.referenceImageValues()) == JSON.stringify(['first-frame', 'last-frame', 'prompt-reference']), '');
+    document = { createElement: () => ({}), getElementById: () => null };
+    mUI = null;
     mState = null;
+    currentPresets = null;
+    getGenInput = null;
 }
 
 // ====================================================================================================
@@ -1038,10 +1115,12 @@ function check(name, pass, detail) {
     let api = readFileSync(root + '/PromptEnhanceAPI.cs', 'utf8');
     let client = readFileSync(root + '/PromptEnhanceClient.cs', 'utf8');
     let profiles = readFileSync(root + '/PromptEnhanceProfiles.cs', 'utf8');
-    check('the API threads optional video_has_references into the header decision', api.includes('bool video_has_references = false') && api.includes('bool VideoHasReferences') && api.includes('WorkflowForVideoProfile(profile.ID, model, videoHasReferences)'), '');
-    check('minimax-h3 with references selects Ref2VA for any checkpoint', client.includes('if (hasReferences && string.Equals(profileId, "minimax-h3", StringComparison.OrdinalIgnoreCase))') && client.includes('return "Ref2VA";') && !client.includes('? WorkflowForModel(modelName) : null'), '');
+    check('the API threads video_style and reference presence into the header decision',
+        api.includes('string video_style = "auto"') && api.includes('bool video_has_references = false')
+        && api.includes('WorkflowForVideoProfile(profile.ID, model, videoHasReferences, videoStyle)'), '');
     check('filename markers remain on the unused capability helper', client.includes('Contains("ref2va", StringComparison.OrdinalIgnoreCase)') && client.includes('Contains("hybrid", StringComparison.OrdinalIgnoreCase)') && client.includes('Contains("erosmax", StringComparison.OrdinalIgnoreCase)'), '');
-    check('H3 prepares images even when the writer mode stays t2i', api.includes('resolvedMode == "edit" || (h3 && hasImages)') && api.includes('BuildH3ImageOrderNote'), '');
+    check('H3 prepares images in t2i and uses actual reference presence for the image-order note',
+        api.includes('resolvedMode == "edit" || (h3 && hasImages)') && api.includes('BuildH3ImageOrderNote(videoTask, videoImageRoles, videoHasReferences, preparedImages.Count)'), '');
     check('hybrid FL2VA without references keeps the task path and no Workflow line', client.includes('if (!string.IsNullOrWhiteSpace(workflow))') && client.includes('Task: {(VideoTasks.Contains(normalized) ? normalized : "T2VA")}'), '');
     check('video headers remain gated by KnownVideoProfileIDs', api.includes('if (PromptEnhanceProfiles.KnownVideoProfileIDs.Contains(profile.ID))'), '');
     check('both API paths resolve profile mode before applying edit mode', (api.match(/ResolveWriteModeForProfile\(profile,/g) || []).length == 2 && profiles.includes('return "t2i";'), '');
@@ -1050,35 +1129,7 @@ function check(name, pass, detail) {
 
 
 // ====================================================================================================
-// Part 25: real status callbacks carry authoritative video metadata into each client's request fields.
-// ====================================================================================================
-{
-    let input = { model: 'minimax_h3_fl2va_pruned_int8_convrot', initimage: 'first-frame' };
-    getRequiredElementById = () => ({ value: input.model });
-    getGenInput = () => ({ ...input });
-    mState = { params: {}, buildGenInput: () => ({ ...input }) };
-    currentPresets = [];
-    let requestedMode = null;
-    genericRequest = (route, data, callback) => {
-        requestedMode = data.resolved_mode;
-        callback({ profiles: [], resolved: { profile: 'minimax-h3', resolved_mode: 't2i', is_video: true } });
-    };
-    for (let methodSource of [source, simpleSource]) {
-        let host = buildHost(['refreshStatus'], {
-            writeMode: 'auto', profileOverride: '', trackedModel: input.model, statusRequestSeq: 0,
-            applyStatusToButton: () => {}, populateProfileOptions: () => {}, applyStrengthOptions: () => {}
-        }, methodSource);
-        host.refreshStatus();
-        let fields = host.enhanceRequestFields();
-        check((methodSource == source ? 'Classic' : 'Simple') + ' status keeps T2I and still uploads the init frame', requestedMode == 'edit' && fields.resolved_mode == 't2i' && fields.images && fields.images[0] == 'first-frame', JSON.stringify(fields));
-    }
-    currentPresets = null;
-    getGenInput = null;
-    mState = null;
-}
-
-// ====================================================================================================
-// Part 26: the Writer select is built from enabled status endpoints and chooses endpoint_override.
+// Part 25: the Writer select is built from enabled status endpoints and chooses endpoint_override.
 // ====================================================================================================
 {
     check('the panel markup builds a Writer select', source.includes('id="prompt_enhance_writer_select"') && source.includes('>Writer</label>'), '');
