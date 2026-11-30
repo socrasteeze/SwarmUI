@@ -53,14 +53,14 @@ class MGrid {
     /** 'grid' or absent. Absent is Single. */
     static ModeKey = 'm_client_grid_mode';
 
-    /** Contact-sheet row count. Absent or 0 is Auto. */
+    /** Old contact-sheet row count. Reset still deletes it. Runs are always Auto and never read it. */
     static RowsKey = 'm_client_grid_rows';
 
     /** Axis keys the user left open. Sections start collapsed, so a missing key is collapsed
      * and only an opened section is stored. */
     static OpenKey = 'm_client_grid_open';
 
-    /** Merged grid image. Absent means on, which is the default. '0' means off: each cell still saves. */
+    /** Old merged-image choice. Reset still deletes it. Runs always save each cell and never read it. */
     static CompositeKey = 'm_client_grid_composite';
 
     /** Per-cell seed. Absent means off, which is the default. '1' means on. */
@@ -70,14 +70,10 @@ class MGrid {
      * all of them, and so Grid mode's Generate button has something to run after a reload. */
     constructor() {
         this.selected = MGrid.loadSelected();
-        /** Preferred contact-sheet row count. 0 = Auto (most values on X — never vertical). */
-        this.rows = MGrid.loadRowsPref();
         /** Grid mode: the Create tab's Generate button runs the saved axes instead of one batch. */
         this.active = MGrid.loadActive();
         /** Axis key -> true when that section was left open. Missing means collapsed. */
         this.openSections = MGrid.loadOpenSections();
-        /** True when the user wants the merged grid image. More than three axes still skips it. */
-        this.composite = MGrid.loadComposite();
         /** True when each cell should draw its own seed. Off reuses one locked seed. */
         this.randomSeedPerGen = MGrid.loadRandomSeed();
         /** The grid sheet element while it is on screen, so a reset can rebuild it in place. */
@@ -223,18 +219,9 @@ class MGrid {
         return count;
     }
 
-    /** A grid image has three slots (X, Y, Y2). More than that cannot ask for one. */
-    compositeAllowed() {
-        return this.sentAxisCount() <= 3;
-    }
-
-    /** Grid Image, unless the user turned the merged image off or more than three axes vary.
-     * Both of those still generate every cell. */
+    /** Simple grid runs save each cell. There is no merged grid image on this sheet. */
     outputType() {
-        if (!this.compositeAllowed() || !this.composite) {
-            return 'Just Images';
-        }
-        return 'Grid Image';
+        return 'Just Images';
     }
 
     /** Whether the saved axes make a runnable grid. */
@@ -328,12 +315,10 @@ class MGrid {
                     }
                 }
                 // Re-read so a run from the Generate button matches the stored choice, not a stale copy.
-                // More than three axes still forces Just Images inside outputType().
-                this.composite = MGrid.loadComposite();
+                // Rows stay Auto: a saved row count is ignored, and no gridRows value is sent.
                 this.randomSeedPerGen = MGrid.loadRandomSeed();
                 let outputType = this.outputType();
                 mGen.runGrid(base, axes, {
-                    'rows': this.rows,
                     'outputType': outputType,
                     'randomSeedPerGen': this.randomSeedPerGen
                 }, action.finish, () => mCreate.actionLock == action);
@@ -348,56 +333,6 @@ class MGrid {
                 start(this.buildBase());
             }
         });
-    }
-
-    /** Persisted row-count preference. 0 means Auto. */
-    static loadRowsPref() {
-        try {
-            let raw = localStorage.getItem(MGrid.RowsKey);
-            if (raw == null || raw === '') {
-                return 0;
-            }
-            let n = parseInt(raw, 10);
-            return Number.isFinite(n) && n >= 0 ? n : 0;
-        }
-        catch (e) {
-            return 0;
-        }
-    }
-
-    /** Stores the row-count preference (0 = Auto). */
-    static saveRowsPref(rows) {
-        try {
-            localStorage.setItem(MGrid.RowsKey, `${rows}`);
-        }
-        catch (e) {
-            /* private mode / quota */
-        }
-    }
-
-    /** True when the merged grid image is wanted. A missing key is on. */
-    static loadComposite() {
-        try {
-            return localStorage.getItem(MGrid.CompositeKey) != '0';
-        }
-        catch (e) {
-            return true;
-        }
-    }
-
-    /** Stores the merged-image choice. On removes the key so the default stays "absent". */
-    static saveComposite(on) {
-        try {
-            if (on) {
-                localStorage.removeItem(MGrid.CompositeKey);
-            }
-            else {
-                localStorage.setItem(MGrid.CompositeKey, '0');
-            }
-        }
-        catch (e) {
-            /* private mode / quota */
-        }
     }
 
     /** True when each cell should draw its own seed. A missing key is off. */
@@ -472,15 +407,13 @@ class MGrid {
         }
     }
 
-    /** Clears axes, Grid mode, rows, remembered section state, the merged-image choice, and
-     * random seed per gen, then repaints an open grid sheet and the Generate button.
-     * Other client prefs are left alone. */
+    /** Clears axes, Grid mode, remembered section state, random seed, and the old rows and
+     * merged-image keys, then repaints an open grid sheet and the Generate button.
+     * Other client prefs are left alone. Does not turn a merged grid image back on. */
     reset() {
         this.selected = {};
-        this.rows = 0;
         this.active = false;
         this.openSections = {};
-        this.composite = true;
         this.randomSeedPerGen = false;
         MGrid.clearStorage();
         if (this.sheetContent && this.sheetContent.isConnected) {
@@ -573,7 +506,7 @@ class MGrid {
     }
 
     /** Fills a grid sheet element. `close` dismisses that sheet. Reset calls this again on the open element
-     * so the summaries, rows, and which sections are open match the cleared defaults without a second sheet. */
+     * so the summaries and which sections are open match the cleared defaults without a second sheet. */
     fillSheet(content, close) {
         let previousTitle = content.querySelector('.m-sheet-title');
         let titleId = previousTitle && previousTitle.id ? previousTitle.id : '';
@@ -621,94 +554,19 @@ class MGrid {
         let footer = mUI.el('div', 'm-grid-footer');
         let count = mUI.el('div', 'm-grid-count');
         footer.appendChild(count);
-        let layout = mUI.el('div', 'm-grid-layout');
-        layout.appendChild(mUI.el('div', 'm-grid-layout-label', 'Rows'));
-        let layoutRow = mUI.el('div', 'm-grid-layout-choices m-seg-group');
-        let rowChoices = [
-            { value: 0, label: 'Auto' },
-            { value: 1, label: '1' },
-            { value: 2, label: '2' },
-            { value: 3, label: '3' },
-            { value: 4, label: '4' }
-        ];
-        let paintRowChoice = () => {
-            for (let button of layoutRow.querySelectorAll('.m-grid-layout-button')) {
-                let value = parseInt(button.dataset.rows, 10);
-                button.classList.toggle('m-selected', value == this.rows);
-            }
-        };
-        for (let choice of rowChoices) {
-            let button = mUI.el('button', 'm-grid-layout-button', choice.label);
-            button.type = 'button';
-            button.dataset.rows = `${choice.value}`;
-            button.addEventListener('click', () => {
-                this.rows = choice.value;
-                MGrid.saveRowsPref(this.rows);
-                paintRowChoice();
-            });
-            layoutRow.appendChild(button);
-        }
-        paintRowChoice();
-        layout.appendChild(layoutRow);
-        footer.appendChild(layout);
-        let compositeRow = mUI.el('div', 'm-grid-layout');
-        let compositeLabel = mUI.el('div', 'm-grid-layout-label', 'Grid Image');
-        compositeRow.appendChild(compositeLabel);
-        let compositeChoices = mUI.el('div', 'm-grid-layout-choices m-seg-group');
-        compositeChoices.setAttribute('role', 'group');
-        compositeChoices.setAttribute('aria-label', 'Grid Image');
-        let paintComposite = () => {
-            let allowed = this.compositeAllowed();
-            let on = allowed && this.composite;
-            for (let button of compositeChoices.querySelectorAll('.m-grid-composite-button')) {
-                button.classList.toggle('m-selected', (button.dataset.composite == '1') == on);
-                button.disabled = !allowed;
-            }
-            compositeLabel.title = allowed
-                ? 'On builds one merged image. Off saves each cell only.'
-                : 'A grid image holds 3 axes. This run saves each cell.';
-        };
-        for (let choice of [{ value: '1', label: 'On' }, { value: '0', label: 'Off' }]) {
-            let button = mUI.el('button', 'm-grid-composite-button', choice.label);
-            button.type = 'button';
-            button.dataset.composite = choice.value;
-            button.addEventListener('click', () => {
-                if (!this.compositeAllowed()) {
-                    return;
-                }
-                this.composite = choice.value == '1';
-                MGrid.saveComposite(this.composite);
-                renderSummaries();
-            });
-            compositeChoices.appendChild(button);
-        }
-        compositeRow.appendChild(compositeChoices);
-        footer.appendChild(compositeRow);
-        let seedRow = mUI.el('div', 'm-grid-layout');
-        let seedLabel = mUI.el('div', 'm-grid-layout-label', 'Random seed per gen');
-        seedLabel.title = 'On gives each cell its own seed when Seed is -1. Off reuses one seed for the grid.';
-        seedRow.appendChild(seedLabel);
-        let seedChoices = mUI.el('div', 'm-grid-layout-choices m-seg-group');
-        seedChoices.setAttribute('role', 'group');
-        seedChoices.setAttribute('aria-label', 'Random seed per gen');
+        let seedChip = mUI.el('button', 'm-grid-seed-chip', 'Random Seed');
+        seedChip.type = 'button';
+        seedChip.title = 'On gives each cell its own seed when Seed is -1. Off reuses one seed for the grid.';
         let paintSeed = () => {
-            for (let button of seedChoices.querySelectorAll('.m-grid-composite-button')) {
-                button.classList.toggle('m-selected', (button.dataset.randomSeed == '1') == this.randomSeedPerGen);
-            }
+            seedChip.classList.toggle('m-selected', this.randomSeedPerGen);
+            seedChip.setAttribute('aria-pressed', this.randomSeedPerGen ? 'true' : 'false');
         };
-        for (let choice of [{ value: '1', label: 'On' }, { value: '0', label: 'Off' }]) {
-            let button = mUI.el('button', 'm-grid-composite-button', choice.label);
-            button.type = 'button';
-            button.dataset.randomSeed = choice.value;
-            button.addEventListener('click', () => {
-                this.randomSeedPerGen = choice.value == '1';
-                MGrid.saveRandomSeed(this.randomSeedPerGen);
-                paintSeed();
-            });
-            seedChoices.appendChild(button);
-        }
-        seedRow.appendChild(seedChoices);
-        footer.appendChild(seedRow);
+        seedChip.addEventListener('click', () => {
+            this.randomSeedPerGen = !this.randomSeedPerGen;
+            MGrid.saveRandomSeed(this.randomSeedPerGen);
+            paintSeed();
+        });
+        footer.appendChild(seedChip);
         let runButton = mUI.el('button', 'm-generate-button m-grid-run', 'Run Grid');
         footer.appendChild(runButton);
         content.appendChild(footer);
@@ -725,7 +583,6 @@ class MGrid {
             count.textContent = needsLora ? 'Pick a LoRA in the LoRAs axis first.'
                 : total == 0 ? 'No axes set yet.'
                 : `${total} image${total == 1 ? '' : 's'}${combined}`;
-            paintComposite();
             paintSeed();
             // Disabled rather than hidden, and the count above says why: a Run button that vanishes reads as
             // a bug, while one that is visibly unavailable next to "No axes set yet" explains itself.
@@ -742,7 +599,6 @@ class MGrid {
             mUI.warn('You do not have grid generation permission.');
             return;
         }
-        this.composite = MGrid.loadComposite();
         this.randomSeedPerGen = MGrid.loadRandomSeed();
         let content = mUI.el('div', 'm-grid-sheet');
         let close = () => {};

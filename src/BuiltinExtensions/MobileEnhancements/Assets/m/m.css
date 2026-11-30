@@ -1723,16 +1723,28 @@ button.m-header-link {
     transition: transform 0.25s ease-out;
     z-index: 1001;
 }
-/* Grid Generate: sheet becomes a flex column so the footer (count + Rows + Run Grid) stays pinned
-   while the axis body scrolls. overflow:hidden stops the outer sheet eating the gesture the LoRA list
-   and cards need; safe-area padding remains on the sheet and the footer paints it via box-shadow. */
+/* Grid Generate only. Taller than the 75dvh cap on .m-sheet, and the height is set (not only max-height)
+   so a short axis list still fills the sheet and the footer stays pinned. Clamped against the keyboard
+   inset and a small top gap. .m-sheet-full is the grip's full-screen detent. Height is not transitioned:
+   --m-kb-inset updates every visualViewport frame, and a height tween would trail the keyboard.
+   box-sizing keeps that height as the border box, padding included. */
 .m-sheet:has(> .m-grid-sheet) {
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    height: min(90dvh, calc(100dvh - var(--m-kb-inset, 0px) - 3rem));
+    max-height: min(90dvh, calc(100dvh - var(--m-kb-inset, 0px) - 3rem));
+}
+.m-sheet.m-sheet-full:has(> .m-grid-sheet) {
+    height: calc(100dvh - var(--m-kb-inset, 0px) - 0.5rem);
+    max-height: calc(100dvh - var(--m-kb-inset, 0px) - 0.5rem);
 }
 .m-sheet:has(> .m-grid-sheet) > .m-sheet-grip {
     flex: 0 0 auto;
+    touch-action: none;
+    cursor: ns-resize;
+    user-select: none;
 }
 .m-sheet.m-open {
     transform: translateY(0);
@@ -2124,8 +2136,8 @@ button.m-header-link {
 .m-grid-cards {
     display: flex;
     flex-direction: column;
-    /* Fills the band between the intro and the sticky footer. Selected LoRA chips used to push count/Rows/
-       Run Grid below the fold (and overscroll-behavior:contain ate the parent scroll that would have
+    /* Fills the band between the intro and the sticky footer. Selected LoRA chips used to push the count
+       and Run Grid below the fold (and overscroll-behavior:contain ate the parent scroll that would have
        reached them); flex shrink + this scroller keeps the footer on screen. */
     flex: 1 1 auto;
     min-height: 0;
@@ -2338,8 +2350,9 @@ button.m-header-link {
     min-height: 44px;
     padding: 0 0.9rem;
 }
-/* Same sticky+shadow contract as .m-preset-sheet > .m-edit-actions: pin count/Rows/Run Grid to the
-   sheet's visible bottom and paint the sheet's safe-area padding so it does not show through as a gap. */
+/* Same sticky+shadow contract as .m-preset-sheet > .m-edit-actions: pin the count, Random Seed chip,
+   and Run Grid to the sheet's visible bottom and paint the sheet's safe-area padding so it does not
+   show through as a gap. */
 .m-grid-footer {
     flex: 0 0 auto;
     position: sticky;
@@ -2355,40 +2368,23 @@ button.m-header-link {
     text-align: center;
     margin-bottom: 0.4rem;
 }
-.m-grid-layout {
+.m-grid-seed-chip {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-}
-.m-grid-layout-label {
-    color: var(--text-soft);
-    font-size: 13px;
-    flex: 0 0 auto;
-}
-.m-grid-layout-choices {
-    display: flex;
-    flex: 1 1 auto;
-    gap: 0.3rem;
-}
-.m-grid-layout-button,
-.m-grid-composite-button {
-    flex: 1 1 0;
+    justify-content: center;
+    width: fit-content;
+    margin: 0 auto 0.5rem;
     background: var(--background-panel);
     color: var(--text);
     border: 1px solid var(--border-color);
     border-radius: 0.5rem;
     min-height: 44px;
-    padding: 0 0.4rem;
+    padding: 0 0.9rem;
     font-size: 14px;
 }
-.m-grid-layout-button.m-selected,
-.m-grid-composite-button.m-selected {
+.m-grid-seed-chip.m-selected {
     border-color: var(--emphasis);
     color: var(--emphasis);
-}
-.m-grid-composite-button:disabled {
-    opacity: 0.4;
 }
 .m-grid-run {
     width: 100%;

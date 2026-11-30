@@ -9,18 +9,23 @@
  * 2. A LoRA axis STACKS onto session/preset LoRAs (CommaStackable append). Same LoRA id in both -> base entry
  *    is dropped so the grid axis wins. Non-overlapping base LoRAs remain in the base params.
  * 3. The batch count never survives into the base, or every cell is multiplied by it.
- * 7. Row-count chooser (Auto/1/2/3/4) persists in localStorage and is forwarded as runGrid opts.rows.
+ * 7. There is no Rows chooser. A leftover m_client_grid_rows value is ignored: the run does not pass a
+ *    positive opts.rows and does not send gridRows. Rows are always Auto.
  * 8. Picking from the LoRA or Preset list keeps the search focused, so the on-screen keyboard stays up and
  *    the sheet does not move. Scrolling the list dismisses it.
- * 9. Reset Params clears every Simple grid setting (axes, Grid mode, rows, remembered open sections)
- *    and repaints the sheet and Generate button. Other client prefs and the filename prefix stay.
+ * 9. Reset Params clears every Simple grid setting (axes, Grid mode, the old rows key, remembered open
+ *    sections, and random seed) and repaints the sheet and Generate button. It does not bring back a
+ *    Rows chooser or a Grid Image control. Other client prefs and the filename prefix stay.
  * 10. Axis sections start collapsed. The header toggles one section, and that choice is restored next open.
  * 11. Enter in an axis value field adds like the Add button. Empty Enter and IME Enter do not. Search fields
  *     are not value fields.
- * 12. Grid Image, next to Rows, defaults to on. Off persists and sends Just Images. Reset Params turns it
- *     back on. More than three varying axes forces Just Images and disables the control until the count drops.
- * 14. Random seed per gen sits by Grid Image, defaults off, persists on, and runGrid sends
+ * 12. There is no Grid Image control. The sheet path always sends Just Images, including when a leftover
+ *     m_client_grid_composite value says on, and when more than three axes vary. mGen.runGrid still
+ *     defaults an omitted outputType to Grid Image.
+ * 14. Random Seed is one toggle chip, default off. On persists. Off clears the key. runGrid sends
  *     randomSeedPerGen true only when it is on. Off and omitted stay false.
+ * 16. The Grid Generate sheet opens taller than the 75dvh cap used by other sheets. Dragging the grip
+ *     up reaches a full-screen detent. Other sheets keep that cap.
  * 15. The Preset axis lists every generation preset under its folder. It does not stop at the parameter
  *     picker's 60-row cap. Search still filters, and a starred preset still leads inside its folder.
  * 13. The Create live preview picks columns from the box width and the cell aspect. A wide portrait preview
@@ -210,7 +215,7 @@ check('picking two samplers stores the raw ids, not the display names',
     samplerPicked.selected.join(',') == 'euler,er_sde', samplerPicked.selected.join(','));
 check('the collapsed card summary names what is picked', samplerPicked.summary == '2: euler, er_sde', samplerPicked.summary);
 check('two values on one axis is a runnable grid',
-    samplerPicked.count == '2 images' && !samplerPicked.disabled, JSON.stringify(samplerPicked));
+    samplerPicked.count == '2 images, no combined grid image' && !samplerPicked.disabled, JSON.stringify(samplerPicked));
 
 // A single value on a second axis pins it without making a grid of one.
 await page.evaluate(() => {
@@ -225,7 +230,7 @@ const stepsPicked = await page.evaluate(() => ({
     count: __sheet().querySelector('.m-grid-count').textContent
 }));
 check('the Steps quick row toggles values on', stepsPicked.selected.join(',') == '20,30', stepsPicked.selected.join(','));
-check('the count is the product of the live axes', stepsPicked.count == '4 images', stepsPicked.count);
+check('the count is the product of the live axes', stepsPicked.count == '4 images, no combined grid image', stepsPicked.count);
 
 // Custom values, including a pasted comma list.
 await page.evaluate(() => {
@@ -337,48 +342,49 @@ check('with no LoRA axis, the Create tab\'s LoRAs are left alone',
     `${keptLoras.loras}` == 'ill/preexisting' && `${keptLoras.weights}` == '0.8', JSON.stringify(keptLoras));
 check('the batch count is dropped either way', keptLoras.images == undefined, `${keptLoras.images}`);
 
-// ---- Row layout chooser ----
-const rowUi = await page.evaluate(() => {
+// ---- No Rows chooser. A leftover row count and a leftover merged-image flag are ignored. ----
+const noRows = await page.evaluate(() => {
     for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
         elem.remove();
     }
-    localStorage.removeItem('m_client_grid_rows');
-    mGrid.rows = MGrid.loadRowsPref();
-    mGrid.open();
-    let buttons = [...__sheet().querySelectorAll('.m-grid-layout-button')].map(b => ({
-        label: b.textContent, rows: b.dataset.rows, selected: b.classList.contains('m-selected')
-    }));
-    __sheet().querySelector('.m-grid-layout-button[data-rows="2"]').click();
-    return {
-        buttons,
-        after: mGrid.rows,
-        stored: localStorage.getItem('m_client_grid_rows'),
-        selected: [...__sheet().querySelectorAll('.m-grid-layout-button')].map(b =>
-            b.classList.contains('m-selected') ? b.dataset.rows : null).filter(Boolean)
-    };
-});
-check('row chooser offers Auto and 1-4',
-    rowUi.buttons.map(b => b.label).join(',') == 'Auto,1,2,3,4'
-    && rowUi.buttons[0].selected && rowUi.buttons[0].rows == '0', JSON.stringify(rowUi.buttons));
-check('picking 2 rows persists and selects that choice',
-    rowUi.after == 2 && rowUi.stored == '2' && rowUi.selected.join(',') == '2', JSON.stringify(rowUi));
-
-const rowForward = await page.evaluate(() => {
-    window.__gridOpts = null;
-    let orig = mGen.runGrid;
-    mGen.runGrid = (base, axes, opts, onSettled) => {
-        window.__gridOpts = opts || null;
-        window.__grid = { base, axes };
-        onSettled();
-    };
+    mGrid.sheetContent = null;
+    mGrid.sheetClose = null;
+    localStorage.setItem('m_client_grid_rows', '2');
+    localStorage.setItem('m_client_grid_composite', '1');
+    mState.params.prompt = 'a cat';
     mGrid.selected = { steps: ['20', '30'] };
-    mGrid.rows = 3;
-    __sheet().querySelector('.m-grid-run').click();
-    mGen.runGrid = orig;
-    return window.__gridOpts;
+    mGrid.saveSelected();
+    window.__grid = null;
+    mGrid.open();
+    let sheet = __sheet();
+    let labels = [...sheet.querySelectorAll('.m-grid-layout-label, .m-grid-layout-button, .m-grid-composite-button')]
+        .map(el => el.textContent);
+    sheet.querySelector('.m-grid-run').click();
+    let opts = window.__grid && window.__grid.opts;
+    let sent = null;
+    let previous = mGen.openGenerationSocket;
+    mGen.openGenerationSocket = (route, data) => {
+        sent = {
+            route,
+            outputType: data.outputType,
+            hasRows: Object.prototype.hasOwnProperty.call(data, 'gridRows'),
+            gridRows: data.gridRows
+        };
+    };
+    window.__realRunGrid(window.__grid.base, window.__grid.axes, opts || {});
+    mGen.openGenerationSocket = previous;
+    return { labels, text: sheet.textContent, opts, sent };
 });
-check('Run forwards the chosen row count into runGrid opts',
-    rowForward && rowForward.rows == 3, JSON.stringify(rowForward));
+check('the sheet has no Rows chooser and no Grid Image control',
+    noRows.labels.length == 0
+    && !noRows.text.includes('Rows') && !noRows.text.includes('Grid Image')
+    && !noRows.text.includes('Random seed per gen'),
+    JSON.stringify(noRows.labels));
+check('a leftover rows=2 and composite-on value still sends Just Images and no gridRows',
+    noRows.opts && noRows.opts.outputType == 'Just Images' && !(noRows.opts.rows > 0)
+    && noRows.sent && noRows.sent.outputType == 'Just Images' && noRows.sent.hasRows == false
+    && noRows.sent.route == 'GridGenRun',
+    JSON.stringify({ opts: noRows.opts, sent: noRows.sent }));
 
 const cellCounts = await page.evaluate(() => ({
     presets: MGenSocket.cellCount('a||b||c||d'),
@@ -450,7 +456,7 @@ check('preset chips keep the folder, so the same name from two folders stays dis
     presetPicked.chips.join('|') == presetTitles.join('|'),
     presetPicked.chips.join('|'));
 check('four presets is a runnable grid of four images',
-    presetPicked.count == '4 images' && !presetPicked.disabled, JSON.stringify(presetPicked));
+    presetPicked.count == '4 images, no combined grid image' && !presetPicked.disabled, JSON.stringify(presetPicked));
 
 const presetPayload = await page.evaluate(() => {
     window.__grid = null;
@@ -784,7 +790,7 @@ check('LoRA Section offers the Create tab sections', (await cardOf('LoRA Section
     (await cardOf('LoRA Section')).join(','));
 
 state = await gridState({ loras: ['ill/style_a'], loraweights: ['0.5', '1'], loraconfinement: ['5', '1'] });
-check('with a LoRA picked, the two LoRA axes multiply', !state.disabled && state.count == '4 images', JSON.stringify(state));
+check('with a LoRA picked, the two LoRA axes multiply', !state.disabled && state.count == '4 images, no combined grid image', JSON.stringify(state));
 const sectionSummary = await page.evaluate(() => [...__sheet().querySelectorAll('.m-grid-card')]
     .find(c => c.querySelector('.m-grid-card-name').textContent == 'LoRA Section').querySelector('.m-grid-card-summary').textContent);
 check('the section summary uses names, not section IDs', sectionSummary == '2: Base, Refine', sectionSummary);
@@ -825,7 +831,7 @@ check('a lone Prompt Replace value replaces nothing, so no axis is sent',
 
 state = await gridState({ promptreplace: ['ARTISTS || @a || @b'] });
 check('a Prompt Replace list on its own is a ready grid',
-    !state.disabled && state.count == '3 images', JSON.stringify(state));
+    !state.disabled && state.count == '3 images, no combined grid image', JSON.stringify(state));
 sent = await gridSent();
 check('that list is sent as find=value for every cell',
     sent.gridgenpromptreplace == 'ARTISTS=ARTISTS||ARTISTS=@a||ARTISTS=@b', sent.gridgenpromptreplace);
@@ -837,7 +843,7 @@ check('a blank Prompt Replace axis is not ready',
     state.disabled && state.count == 'No axes set yet.', JSON.stringify(state));
 state = await gridState({ promptreplace: ['ARTISTS || @a || @b'], steps: ['20', '30'] });
 check('Prompt Replace cells still multiply with another axis',
-    !state.disabled && state.count == '6 images', JSON.stringify(state));
+    !state.disabled && state.count == '6 images, no combined grid image', JSON.stringify(state));
 sent = await gridSent();
 check('both axes are sent, with the list expanded',
     sent.gridgenpromptreplace == 'ARTISTS=ARTISTS||ARTISTS=@a||ARTISTS=@b' && sent.steps == '20,30', JSON.stringify(sent));
@@ -856,7 +862,7 @@ const pastedReplace = await page.evaluate(() => {
     };
 });
 check('pasting a key || value list fills the axis and marks it ready',
-    pastedReplace.values == 'ARTISTS|@a|@b, still one' && !pastedReplace.disabled && pastedReplace.count == '3 images',
+    pastedReplace.values == 'ARTISTS|@a|@b, still one' && !pastedReplace.disabled && pastedReplace.count == '3 images, no combined grid image',
     JSON.stringify(pastedReplace));
 const reloadedReplace = await page.evaluate(() => {
     let previous = localStorage.getItem('m_client_grid_selected');
@@ -1196,8 +1202,9 @@ const gridReset = await page.evaluate(() => {
     mState.params.filenameprefix = 'keep-prefix';
     mGrid.selected = { steps: ['20', '30'], promptreplace: ['cat', 'dog'] };
     mGrid.saveSelected();
-    mGrid.rows = 3;
-    MGrid.saveRowsPref(3);
+    localStorage.setItem('m_client_grid_rows', '3');
+    localStorage.setItem('m_client_grid_composite', '1');
+    localStorage.setItem('m_client_grid_random_seed', '1');
     mGrid.setActive(true);
     mGrid.openSections = { steps: true, cfgscale: true };
     mGrid.setSectionOpen('steps', true);
@@ -1218,11 +1225,12 @@ const gridReset = await page.evaluate(() => {
         prefix: mState.params.filenameprefix,
         selected: mGrid.selected,
         active: mGrid.active,
-        rows: mGrid.rows,
         open: mGrid.openSections,
         storedSelected: localStorage.getItem('m_client_grid_selected'),
         storedMode: localStorage.getItem('m_client_grid_mode'),
         storedRows: localStorage.getItem('m_client_grid_rows'),
+        storedComposite: localStorage.getItem('m_client_grid_composite'),
+        storedSeed: localStorage.getItem('m_client_grid_random_seed'),
         storedOpen: localStorage.getItem('m_client_grid_open'),
         haptics: localStorage.getItem('m_client_haptics'),
         sort: localStorage.getItem('m_client_img_sort'),
@@ -1234,15 +1242,19 @@ const gridReset = await page.evaluate(() => {
         runDisabled: sheet.querySelector('.m-grid-run').disabled,
         summariesOff: cards.every(card => card.querySelector('.m-grid-card-summary').textContent == 'off'),
         allCollapsed: cards.every(card => !card.open),
-        rowsLabel: [...sheet.querySelectorAll('.m-grid-layout-button')].find(button => button.classList.contains('m-selected')).textContent,
+        rowsChooser: sheet.querySelectorAll('.m-grid-layout, .m-grid-layout-button').length,
+        gridImage: [...sheet.querySelectorAll('button, .m-grid-layout-label')].some(el => el.textContent == 'Grid Image' || el.textContent == 'Rows'),
+        seed: sheet.querySelector('.m-grid-seed-chip') ? sheet.querySelector('.m-grid-seed-chip').textContent : '',
+        seedOn: sheet.querySelector('.m-grid-seed-chip') && sheet.querySelector('.m-grid-seed-chip').classList.contains('m-selected'),
         modeAfter: modeButtons.filter(button => button.classList.contains('m-selected')).map(button => button.textContent).join(',')
     };
 });
-check('resetParams clears grid axes, mode, rows, and open sections from memory and storage',
-    Object.keys(gridReset.selected).length == 0 && gridReset.active == false && gridReset.rows == 0
+check('resetParams clears grid axes, mode, rows, seed, and open sections from memory and storage',
+    Object.keys(gridReset.selected).length == 0 && gridReset.active == false
     && Object.keys(gridReset.open).length == 0
     && gridReset.storedSelected == null && gridReset.storedMode == null
-    && gridReset.storedRows == null && gridReset.storedOpen == null, JSON.stringify(gridReset));
+    && gridReset.storedRows == null && gridReset.storedComposite == null
+    && gridReset.storedSeed == null && gridReset.storedOpen == null, JSON.stringify(gridReset));
 check('resetParams leaves the filename prefix and non-grid client prefs',
     gridReset.prefix == 'keep-prefix' && gridReset.prompt == ''
     && gridReset.haptics == 'off' && gridReset.sort == 'Name A-Z'
@@ -1251,7 +1263,9 @@ check('an open grid sheet and the Generate button return to the empty Single def
     gridReset.before.button == 'Run Grid (4)' && gridReset.before.target == 'Grid Hub'
     && gridReset.button == 'Generate' && gridReset.target == 'Hub'
     && gridReset.count == 'No axes set yet.' && gridReset.runDisabled
-    && gridReset.summariesOff && gridReset.allCollapsed && gridReset.rowsLabel == 'Auto', JSON.stringify(gridReset));
+    && gridReset.summariesOff && gridReset.allCollapsed
+    && gridReset.rowsChooser == 0 && gridReset.gridImage == false
+    && gridReset.seed == 'Random Seed' && gridReset.seedOn == false, JSON.stringify(gridReset));
 check('an open Generate-on sheet returns to Single',
     gridReset.modeBefore == 'Grid' && gridReset.modeAfter == 'Single', JSON.stringify(gridReset));
 
@@ -1259,8 +1273,8 @@ const resetButton = await page.evaluate(() => {
     mGrid.selected = { cfgscale: ['1', '2'] };
     mGrid.saveSelected();
     mGrid.setActive(true);
-    mGrid.rows = 2;
-    MGrid.saveRowsPref(2);
+    localStorage.setItem('m_client_grid_rows', '2');
+    localStorage.setItem('m_client_grid_composite', '1');
     mGrid.setSectionOpen('sampler', true);
     mState.params.filenameprefix = 'keep-prefix';
     let seen = '';
@@ -1271,15 +1285,17 @@ const resetButton = await page.evaluate(() => {
     return {
         seen,
         active: mGrid.active,
-        rows: mGrid.rows,
         selected: mGrid.selected,
+        storedRows: localStorage.getItem('m_client_grid_rows'),
+        storedComposite: localStorage.getItem('m_client_grid_composite'),
         storedOpen: localStorage.getItem('m_client_grid_open'),
         prefix: mState.params.filenameprefix,
         button: mCreate.genButton.textContent
     };
 });
 check('the Reset Params button clears the same grid config',
-    resetButton.seen.includes('grid') && resetButton.active == false && resetButton.rows == 0
+    resetButton.seen.includes('grid') && resetButton.active == false
+    && resetButton.storedRows == null && resetButton.storedComposite == null
     && Object.keys(resetButton.selected).length == 0 && resetButton.storedOpen == null
     && resetButton.prefix == 'keep-prefix' && resetButton.button == 'Generate', JSON.stringify(resetButton));
 
@@ -1391,14 +1407,15 @@ const folded = await page.evaluate(() => {
         weights: weights[weights.length - 1],
         section: confs[confs.length - 1],
         outputType: payload.opts && payload.opts.outputType,
+        rows: payload.opts && payload.opts.rows,
         loraVals: payload.axes.find(a => a.mode == 'loras').vals
     };
 });
 check('five presets, two LoRAs and seven replacements count as 70, and the one-value LoRA axes do not',
-    !folded.disabled && folded.count == '70 images' && folded.modes.join(',') == 'gridgenpresets,gridgenpromptreplace,loras',
+    !folded.disabled && folded.count == '70 images, no combined grid image' && folded.modes.join(',') == 'gridgenpresets,gridgenpromptreplace,loras',
     JSON.stringify(folded));
-check('that run sends Grid Image, and the one strength and section are on the base LoRA list',
-    folded.outputType == 'Grid Image' && folded.weights == '1' && folded.section == '0'
+check('that run sends Just Images with no row count, and the one strength and section are on the base LoRA list',
+    folded.outputType == 'Just Images' && !(folded.rows > 0) && folded.weights == '1' && folded.section == '0'
     && folded.loraVals == 'ill/style_a||ill/style_b',
     JSON.stringify(folded));
 
@@ -1422,11 +1439,13 @@ const justImages = await page.evaluate(() => {
         disabled: run.disabled,
         count,
         modes: window.__grid.axes.map(a => a.mode).sort(),
-        outputType: window.__grid.opts && window.__grid.opts.outputType
+        outputType: window.__grid.opts && window.__grid.opts.outputType,
+        rows: window.__grid.opts && window.__grid.opts.rows
     };
 });
 check('four varying axes still start, as Just Images, and the count says there is no combined image',
     !justImages.disabled && justImages.modes.length == 4 && justImages.outputType == 'Just Images'
+    && !(justImages.rows > 0)
     && justImages.count == '16 images, no combined grid image',
     JSON.stringify(justImages));
 
@@ -1588,140 +1607,7 @@ for (const [name, listClass, key] of [['LoRAs', '.m-grid-lora-options', 'loras']
     check(`scrolling the ${name} list closes the keyboard`, afterScroll.focusedBefore && afterScroll.top > 0 && !afterScroll.focused, JSON.stringify(afterScroll));
 }
 
-// ---- Grid Image defaults on, persists off, and more than three axes forces it off. ----
-const gridImage = await page.evaluate(() => {
-    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
-        elem.remove();
-    }
-    mGrid.sheetContent = null;
-    mGrid.sheetClose = null;
-    mGrid.reset();
-    mState.params.prompt = 'a cat';
-    mState.params.filenameprefix = 'keep-prefix';
-    localStorage.setItem('m_client_haptics', 'off');
-    mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
-    mGrid.saveSelected();
-    window.__grid = null;
-    mGrid.open();
-    let row = () => [...__sheet().querySelectorAll('.m-grid-layout')]
-        .find(item => item.querySelector('.m-grid-layout-label').textContent == 'Grid Image');
-    let read = () => {
-        let buttons = [...row().querySelectorAll('button')];
-        let selected = buttons.find(button => button.classList.contains('m-selected'));
-        return {
-            label: row().querySelector('.m-grid-layout-label').textContent,
-            selected: selected ? selected.textContent : '',
-            disabled: buttons.map(button => button.disabled),
-            stored: localStorage.getItem('m_client_grid_composite'),
-            count: __sheet().querySelector('.m-grid-count').textContent,
-            nearRows: row().previousElementSibling.querySelector('.m-grid-layout-label').textContent
-        };
-    };
-    // Run closes the sheet. Drop whatever is left, then open a fresh one.
-    let reopen = () => {
-        for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
-            elem.remove();
-        }
-        mGrid.sheetContent = null;
-        mGrid.sheetClose = null;
-        mGrid.open();
-    };
-    let initial = read();
-    __sheet().querySelector('.m-grid-run').click();
-    let onType = window.__grid && window.__grid.opts && window.__grid.opts.outputType;
-    reopen();
-    row().querySelector('button[data-composite="0"]').click();
-    let off = read();
-    window.__grid = null;
-    __sheet().querySelector('.m-grid-run').click();
-    let offType = window.__grid && window.__grid.opts && window.__grid.opts.outputType;
-    reopen();
-    let reopened = read();
-    mState.resetParams();
-    let reset = read();
-    mState.params.prompt = 'a cat';
-    mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
-    mGrid.saveSelected();
-    reopen();
-    let resetReady = read();
-    window.__grid = null;
-    __sheet().querySelector('.m-grid-run').click();
-    let resetType = window.__grid && window.__grid.opts && window.__grid.opts.outputType;
-    mGrid.selected = {
-        preset: ['a/one', 'a/two'],
-        loras: ['ill/style_a', 'ill/style_b'],
-        steps: ['20', '30'],
-        sampler: ['euler', 'er_sde']
-    };
-    mGrid.saveSelected();
-    reopen();
-    let forced = read();
-    window.__grid = null;
-    __sheet().querySelector('.m-grid-run').click();
-    let forcedType = window.__grid && window.__grid.opts && window.__grid.opts.outputType;
-    let storedWhileForced = localStorage.getItem('m_client_grid_composite');
-    mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'], sampler: ['euler', 'er_sde'] };
-    mGrid.saveSelected();
-    reopen();
-    let back = read();
-    window.__grid = null;
-    __sheet().querySelector('.m-grid-run').click();
-    let backType = window.__grid && window.__grid.opts && window.__grid.opts.outputType;
-    reopen();
-    row().querySelector('button[data-composite="0"]').click();
-    mGrid.selected = {
-        preset: ['a/one', 'a/two'],
-        loras: ['ill/style_a', 'ill/style_b'],
-        steps: ['20', '30'],
-        sampler: ['euler', 'er_sde']
-    };
-    mGrid.saveSelected();
-    reopen();
-    let forcedOff = read();
-    mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
-    mGrid.saveSelected();
-    reopen();
-    let preferenceBack = read();
-    return {
-        initial, onType, off, offType, reopened, reset, resetReady, resetType, forced, forcedType,
-        storedWhileForced, back, backType, forcedOff, preferenceBack,
-        prefix: mState.params.filenameprefix,
-        haptics: localStorage.getItem('m_client_haptics')
-    };
-});
-check('Grid Image sits by Rows and defaults to on, and that run sends Grid Image',
-    gridImage.initial.label == 'Grid Image' && gridImage.initial.nearRows == 'Rows'
-    && gridImage.initial.selected == 'On' && gridImage.initial.stored == null
-    && gridImage.initial.disabled.join(',') == 'false,false'
-    && gridImage.initial.count == '4 images' && gridImage.onType == 'Grid Image',
-    JSON.stringify(gridImage.initial));
-check('turning Grid Image off persists and the run sends Just Images',
-    gridImage.off.selected == 'Off' && gridImage.off.stored == '0'
-    && gridImage.off.count == '4 images, no combined grid image' && gridImage.offType == 'Just Images'
-    && gridImage.reopened.selected == 'Off' && gridImage.reopened.stored == '0',
-    JSON.stringify({ off: gridImage.off, reopened: gridImage.reopened, offType: gridImage.offType }));
-check('Reset Params turns Grid Image back on and a run of three or fewer axes sends Grid Image',
-    gridImage.reset.selected == 'On' && gridImage.reset.stored == null
-    && gridImage.reset.count == 'No axes set yet.'
-    && gridImage.resetReady.selected == 'On' && gridImage.resetReady.count == '4 images'
-    && gridImage.resetType == 'Grid Image'
-    && gridImage.prefix == 'keep-prefix' && gridImage.haptics == 'off',
-    JSON.stringify({ reset: gridImage.reset, resetReady: gridImage.resetReady, resetType: gridImage.resetType }));
-check('more than three varying axes forces Just Images and disables Grid Image without forgetting the default',
-    gridImage.forced.selected == 'Off' && gridImage.forced.disabled.join(',') == 'true,true'
-    && gridImage.forced.count == '16 images, no combined grid image'
-    && gridImage.forcedType == 'Just Images' && gridImage.storedWhileForced == null,
-    JSON.stringify(gridImage.forced));
-check('dropping back to three or fewer axes honors the saved Grid Image choice',
-    gridImage.back.selected == 'On' && gridImage.back.disabled.join(',') == 'false,false'
-    && gridImage.backType == 'Grid Image'
-    && gridImage.forcedOff.selected == 'Off' && gridImage.forcedOff.stored == '0'
-    && gridImage.forcedOff.disabled.join(',') == 'true,true'
-    && gridImage.preferenceBack.selected == 'Off' && gridImage.preferenceBack.stored == '0'
-    && gridImage.preferenceBack.disabled.join(',') == 'false,false',
-    JSON.stringify({ back: gridImage.back, forcedOff: gridImage.forcedOff, preferenceBack: gridImage.preferenceBack }));
-
-// ---- Random seed per gen defaults off, persists on, and the payload carries the flag. ----
+// ---- Random Seed is one chip. The grid sheet is taller and can drag to full screen. ----
 const randomSeed = await page.evaluate(() => {
     for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
         elem.remove();
@@ -1733,19 +1619,14 @@ const randomSeed = await page.evaluate(() => {
     mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
     mGrid.saveSelected();
     mGrid.open();
-    let row = () => [...__sheet().querySelectorAll('.m-grid-layout')]
-        .find(item => item.querySelector('.m-grid-layout-label').textContent == 'Random seed per gen');
-    let read = () => {
-        let buttons = [...row().querySelectorAll('button')];
-        let selected = buttons.find(button => button.classList.contains('m-selected'));
-        return {
-            label: row().querySelector('.m-grid-layout-label').textContent,
-            selected: selected ? selected.textContent : '',
-            sameStyle: buttons.every(button => button.classList.contains('m-grid-composite-button')),
-            stored: localStorage.getItem('m_client_grid_random_seed'),
-            after: row().previousElementSibling.querySelector('.m-grid-layout-label').textContent
-        };
-    };
+    let chip = () => __sheet().querySelector('.m-grid-seed-chip');
+    let read = () => ({
+        label: chip().textContent,
+        pressed: chip().getAttribute('aria-pressed'),
+        selected: chip().classList.contains('m-selected'),
+        stored: localStorage.getItem('m_client_grid_random_seed'),
+        layoutLabels: [...__sheet().querySelectorAll('.m-grid-layout-label')].map(el => el.textContent)
+    });
     let reopen = () => {
         for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
             elem.remove();
@@ -1759,14 +1640,14 @@ const randomSeed = await page.evaluate(() => {
     __sheet().querySelector('.m-grid-run').click();
     let offFlag = window.__grid && window.__grid.opts && window.__grid.opts.randomSeedPerGen;
     reopen();
-    row().querySelector('button[data-random-seed="1"]').click();
+    chip().click();
     let on = read();
     window.__grid = null;
     __sheet().querySelector('.m-grid-run').click();
     let onFlag = window.__grid && window.__grid.opts && window.__grid.opts.randomSeedPerGen;
     reopen();
     let persisted = read();
-    row().querySelector('button[data-random-seed="0"]').click();
+    chip().click();
     let offAgain = read();
     window.__grid = null;
     __sheet().querySelector('.m-grid-run').click();
@@ -1777,7 +1658,7 @@ const randomSeed = await page.evaluate(() => {
     let sent = [];
     let previous = mGen.openGenerationSocket;
     mGen.openGenerationSocket = (route, data) => {
-        sent.push({ route, flag: data.randomSeedPerGen });
+        sent.push({ route, flag: data.randomSeedPerGen, outputType: data.outputType });
     };
     window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], { randomSeedPerGen: true });
     window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], { randomSeedPerGen: false });
@@ -1786,25 +1667,170 @@ const randomSeed = await page.evaluate(() => {
     mGrid.reset();
     return { initial, offFlag, on, onFlag, persisted, offAgain, offAgainFlag, reset, sent };
 });
-check('Random seed per gen sits by Grid Image and defaults to off',
-    randomSeed.initial.label == 'Random seed per gen' && randomSeed.initial.after == 'Grid Image'
-    && randomSeed.initial.selected == 'Off' && randomSeed.initial.stored == null
-    && randomSeed.initial.sameStyle && randomSeed.offFlag == false,
+check('Random Seed is one chip and defaults to off',
+    randomSeed.initial.label == 'Random Seed' && randomSeed.initial.pressed == 'false'
+    && randomSeed.initial.selected == false && randomSeed.initial.stored == null
+    && randomSeed.initial.layoutLabels.length == 0 && randomSeed.offFlag == false,
     JSON.stringify(randomSeed.initial));
-check('turning Random seed per gen on persists and the run asks for it',
-    randomSeed.on.selected == 'On' && randomSeed.on.stored == '1' && randomSeed.onFlag == true
-    && randomSeed.persisted.selected == 'On' && randomSeed.persisted.stored == '1',
+check('turning Random Seed on persists and the run asks for it',
+    randomSeed.on.label == 'Random Seed' && randomSeed.on.pressed == 'true' && randomSeed.on.selected
+    && randomSeed.on.stored == '1' && randomSeed.onFlag == true
+    && randomSeed.persisted.selected && randomSeed.persisted.stored == '1',
     JSON.stringify({ on: randomSeed.on, persisted: randomSeed.persisted, onFlag: randomSeed.onFlag }));
 check('turning it off clears the stored key, and Reset Params returns to off',
-    randomSeed.offAgain.selected == 'Off' && randomSeed.offAgain.stored == null
-    && randomSeed.offAgainFlag == false
-    && randomSeed.reset.selected == 'Off' && randomSeed.reset.stored == null,
+    randomSeed.offAgain.selected == false && randomSeed.offAgain.pressed == 'false'
+    && randomSeed.offAgain.stored == null && randomSeed.offAgainFlag == false
+    && randomSeed.reset.label == 'Random Seed' && randomSeed.reset.selected == false
+    && randomSeed.reset.stored == null,
     JSON.stringify({ offAgain: randomSeed.offAgain, reset: randomSeed.reset }));
 check('runGrid sends randomSeedPerGen true only when on, and false when off or omitted',
     randomSeed.sent.length == 3
     && randomSeed.sent[0].route == 'GridGenRun' && randomSeed.sent[0].flag == true
-    && randomSeed.sent[1].flag == false && randomSeed.sent[2].flag == false,
+    && randomSeed.sent[1].flag == false && randomSeed.sent[2].flag == false
+    && randomSeed.sent[2].outputType == 'Grid Image',
     JSON.stringify(randomSeed.sent));
+
+await page.evaluate(() => {
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    mGrid.sheetContent = null;
+    mGrid.sheetClose = null;
+    mGrid.reset();
+    mState.params.prompt = 'a cat';
+    mGrid.selected = { steps: ['20', '30'] };
+    mGrid.open();
+});
+await page.waitForTimeout(350);
+const midSize = await page.evaluate(() => {
+    let sheet = document.querySelector('.m-sheet:has(.m-grid-sheet)');
+    let box = sheet.getBoundingClientRect();
+    return {
+        height: box.height,
+        view: window.innerHeight,
+        full: sheet.classList.contains('m-sheet-full')
+    };
+});
+check('the Grid Generate sheet opens taller than the 75dvh cap and is not already full screen',
+    midSize.height > midSize.view * 0.75 + 8 && midSize.height < midSize.view - 16 && midSize.full == false,
+    JSON.stringify(midSize));
+
+const grip = page.locator('.m-sheet:has(.m-grid-sheet) .m-sheet-grip');
+const gripBox = await grip.boundingBox();
+const gripX = gripBox.x + gripBox.width / 2;
+const gripY = gripBox.y + gripBox.height / 2;
+await page.mouse.move(gripX, gripY);
+await page.mouse.down();
+await page.mouse.move(gripX, gripY - 140, { steps: 12 });
+await page.mouse.up();
+await page.waitForTimeout(50);
+const fullSize = await page.evaluate(() => {
+    let sheet = document.querySelector('.m-sheet:has(.m-grid-sheet)');
+    let box = sheet.getBoundingClientRect();
+    return { height: box.height, view: window.innerHeight, full: sheet.classList.contains('m-sheet-full'), open: !!sheet };
+});
+check('dragging the grip up reaches a full-screen detent',
+    fullSize.open && fullSize.full && fullSize.height > midSize.height + 20
+    && fullSize.height >= fullSize.view - 20 && fullSize.height <= fullSize.view,
+    JSON.stringify({ mid: midSize, full: fullSize }));
+
+const fullBox = await grip.boundingBox();
+const fullX = fullBox.x + fullBox.width / 2;
+const fullY = fullBox.y + fullBox.height / 2;
+await page.mouse.move(fullX, fullY);
+await page.mouse.down();
+await page.mouse.move(fullX, fullY + 120, { steps: 12 });
+await page.mouse.up();
+await page.waitForTimeout(50);
+const backMid = await page.evaluate(() => {
+    let sheet = document.querySelector('.m-sheet:has(.m-grid-sheet)');
+    return {
+        open: !!sheet && sheet.classList.contains('m-open'),
+        full: sheet.classList.contains('m-sheet-full'),
+        height: sheet.getBoundingClientRect().height
+    };
+});
+check('dragging down from full screen returns to the tall default and stays open',
+    backMid.open && backMid.full == false && Math.abs(backMid.height - midSize.height) < 2,
+    JSON.stringify({ mid: midSize.height, back: backMid }));
+
+const touchDetent = await page.evaluate(() => {
+    let grip = document.querySelector('.m-sheet:has(.m-grid-sheet) .m-sheet-grip');
+    let rect = grip.getBoundingClientRect();
+    let x = rect.left + rect.width / 2;
+    let y = rect.top + rect.height / 2;
+    let event = (type, clientY, buttons) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true,
+        pointerId: 7, pointerType: 'touch', isPrimary: true,
+        button: 0, buttons, clientX: x, clientY
+    });
+    grip.dispatchEvent(event('pointerdown', y, 1));
+    window.dispatchEvent(event('pointermove', y - 140, 1));
+    window.dispatchEvent(event('pointerup', y - 140, 0));
+    let sheet = document.querySelector('.m-sheet:has(.m-grid-sheet)');
+    return { full: sheet.classList.contains('m-sheet-full'), height: sheet.getBoundingClientRect().height, open: !!sheet };
+});
+check('a touch drag up on the grip reaches the same full-screen detent',
+    touchDetent.open && touchDetent.full && touchDetent.height > midSize.height + 20,
+    JSON.stringify(touchDetent));
+
+const plainSheet = await page.evaluate(async () => {
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    mGrid.sheetContent = null;
+    mGrid.sheetClose = null;
+    let probe = mUI.el('div', 'm-plain-probe', 'plain sheet');
+    probe.style.minHeight = '80px';
+    mUI.openSheet(probe);
+    let sheet = __sheet();
+    // Snapshot before close(). getComputedStyle is live and goes blank once the sheet is removed.
+    let maxHeight = getComputedStyle(sheet).maxHeight;
+    let height = sheet.getBoundingClientRect().height;
+    let view = window.innerHeight;
+    sheet.querySelector('.m-sheet-grip').click();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    let afterClick = document.querySelectorAll('.m-sheet').length;
+    mUI.openSheet(mUI.el('div', 'm-plain-probe', 'plain again'));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let grip = __sheet().querySelector('.m-sheet-grip');
+    let y = grip.getBoundingClientRect().top + 8;
+    let touch = (type, clientY) => {
+        let point = new Touch({ identifier: 1, target: grip, clientX: 40, clientY });
+        let init = { bubbles: true, cancelable: true, changedTouches: [point] };
+        if (type == 'touchend') {
+            init.touches = [];
+        }
+        else {
+            init.touches = [point];
+        }
+        grip.dispatchEvent(new TouchEvent(type, init));
+    };
+    touch('touchstart', y);
+    touch('touchmove', y + 30);
+    touch('touchend', y + 30);
+    let stayed = document.querySelectorAll('.m-sheet.m-open').length;
+    touch('touchstart', y);
+    touch('touchend', y + 90);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return {
+        hadGrid: !!document.querySelector('.m-grid-sheet'),
+        maxHeight,
+        height,
+        view,
+        afterClick,
+        stayed,
+        afterDrag: document.querySelectorAll('.m-sheet').length
+    };
+});
+check('other sheets keep the 75dvh cap, click-to-close, and downward-touch dismiss',
+    plainSheet.hadGrid == false
+    && plainSheet.height < plainSheet.view * 0.75
+    && Math.abs(parseFloat(plainSheet.maxHeight) - plainSheet.view * 0.75) < 2
+    && plainSheet.afterClick == 0
+    && plainSheet.stayed == 1
+    && plainSheet.afterDrag == 0,
+    JSON.stringify(plainSheet));
 
 // ---- Live preview columns follow width and aspect, including a resize. ----
 const previewMath = await page.evaluate(() => ({

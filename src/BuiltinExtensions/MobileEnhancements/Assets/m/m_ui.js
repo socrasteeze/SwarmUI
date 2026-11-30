@@ -450,6 +450,10 @@ class MUI {
                 first.focus();
             }
         });
+        if (contentElem.classList.contains('m-grid-sheet')) {
+            this.wireGridSheetGrip(grip, sheet, close);
+            return close;
+        }
         let startY = -1;
         // Set when a touch gesture has been fully handled by touchend below, so the synthetic click that iOS
         // fires afterwards does not ALSO run the click handler. Without this the drag threshold was decorative:
@@ -499,6 +503,103 @@ class MUI {
             close();
         });
         return close;
+    }
+
+    /** Grip for the Grid Generate sheet only. Drag up to the full-screen height. Drag down from there
+     * returns to the tall default. Drag down from the tall default dismisses, using the same 60px
+     * threshold as the other sheets. A tap with no drag still closes. Pointer events cover mouse and
+     * touch, so this grip does not also listen for touch — one gesture would apply twice. Listeners sit
+     * on window for the gesture so a drag that leaves the grip still ends. Height stays in CSS, with no
+     * height transition, so the keyboard inset is not animated. */
+    wireGridSheetGrip(grip, sheet, close) {
+        let startY = -1;
+        let pointerId = -1;
+        let suppressClick = false;
+        let move = null;
+        let up = null;
+        let cancel = null;
+        let endListeners = () => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
+        };
+        move = (e) => {
+            if (e.pointerId != pointerId || startY == -1) {
+                return;
+            }
+            let delta = e.clientY - startY;
+            // Down from the tall default tracks the finger, same as the other sheets' dismiss preview.
+            // Up, and down from full screen, snap on release instead of tweening the height.
+            if (!sheet.classList.contains('m-sheet-full') && delta > 0) {
+                sheet.style.transform = `translateY(${delta}px)`;
+            }
+            else {
+                sheet.style.transform = '';
+            }
+        };
+        up = (e) => {
+            if (e.pointerId != pointerId || startY == -1) {
+                return;
+            }
+            let delta = e.clientY - startY;
+            sheet.style.transform = '';
+            startY = -1;
+            pointerId = -1;
+            endListeners();
+            if (Math.abs(delta) > 8) {
+                suppressClick = true;
+                setTimeout(() => {
+                    suppressClick = false;
+                }, 500);
+            }
+            if (sheet.classList.contains('m-sheet-full')) {
+                if (delta > 60) {
+                    sheet.classList.remove('m-sheet-full');
+                }
+                return;
+            }
+            if (delta > 60) {
+                close();
+                return;
+            }
+            if (delta < -60) {
+                sheet.classList.add('m-sheet-full');
+            }
+        };
+        cancel = (e) => {
+            if (e.pointerId != pointerId) {
+                return;
+            }
+            sheet.style.transform = '';
+            startY = -1;
+            pointerId = -1;
+            endListeners();
+        };
+        grip.addEventListener('pointerdown', (e) => {
+            if (pointerId != -1) {
+                return;
+            }
+            if (e.pointerType == 'mouse' && e.button != 0) {
+                return;
+            }
+            pointerId = e.pointerId;
+            startY = e.clientY;
+            window.addEventListener('pointermove', move);
+            window.addEventListener('pointerup', up);
+            window.addEventListener('pointercancel', cancel);
+            try {
+                grip.setPointerCapture(e.pointerId);
+            }
+            catch (err) {
+                /* A dispatched event has no active pointer. pointerup still reaches window. */
+            }
+        });
+        grip.addEventListener('click', () => {
+            if (suppressClick) {
+                return;
+            }
+            close();
+        });
     }
 
     /** Makes the top sheet the only exposed modal, while preserving the page's prior accessibility state. */
