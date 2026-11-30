@@ -19,6 +19,8 @@
  *     are not value fields.
  * 12. Grid Image, next to Rows, defaults to on. Off persists and sends Just Images. Reset Params turns it
  *     back on. More than three varying axes forces Just Images and disables the control until the count drops.
+ * 14. Random seed per gen sits by Grid Image, defaults off, persists on, and runGrid sends
+ *     randomSeedPerGen true only when it is on. Off and omitted stay false.
  * 13. The Create live preview picks columns from the box width and the cell aspect. A wide portrait preview
  *     uses at least three columns. A narrow box uses fewer. One image stays one column. Resizing updates it.
  * 4. LoRA axis values are extension-stripped, matching how a LoRA is named everywhere else in the client.
@@ -1599,6 +1601,91 @@ check('dropping back to three or fewer axes honors the saved Grid Image choice',
     && gridImage.preferenceBack.selected == 'Off' && gridImage.preferenceBack.stored == '0'
     && gridImage.preferenceBack.disabled.join(',') == 'false,false',
     JSON.stringify({ back: gridImage.back, forcedOff: gridImage.forcedOff, preferenceBack: gridImage.preferenceBack }));
+
+// ---- Random seed per gen defaults off, persists on, and the payload carries the flag. ----
+const randomSeed = await page.evaluate(() => {
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    mGrid.sheetContent = null;
+    mGrid.sheetClose = null;
+    mGrid.reset();
+    mState.params.prompt = 'a cat';
+    mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
+    mGrid.saveSelected();
+    mGrid.open();
+    let row = () => [...__sheet().querySelectorAll('.m-grid-layout')]
+        .find(item => item.querySelector('.m-grid-layout-label').textContent == 'Random seed per gen');
+    let read = () => {
+        let buttons = [...row().querySelectorAll('button')];
+        let selected = buttons.find(button => button.classList.contains('m-selected'));
+        return {
+            label: row().querySelector('.m-grid-layout-label').textContent,
+            selected: selected ? selected.textContent : '',
+            sameStyle: buttons.every(button => button.classList.contains('m-grid-composite-button')),
+            stored: localStorage.getItem('m_client_grid_random_seed'),
+            after: row().previousElementSibling.querySelector('.m-grid-layout-label').textContent
+        };
+    };
+    let reopen = () => {
+        for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+            elem.remove();
+        }
+        mGrid.sheetContent = null;
+        mGrid.sheetClose = null;
+        mGrid.open();
+    };
+    let initial = read();
+    window.__grid = null;
+    __sheet().querySelector('.m-grid-run').click();
+    let offFlag = window.__grid && window.__grid.opts && window.__grid.opts.randomSeedPerGen;
+    reopen();
+    row().querySelector('button[data-random-seed="1"]').click();
+    let on = read();
+    window.__grid = null;
+    __sheet().querySelector('.m-grid-run').click();
+    let onFlag = window.__grid && window.__grid.opts && window.__grid.opts.randomSeedPerGen;
+    reopen();
+    let persisted = read();
+    row().querySelector('button[data-random-seed="0"]').click();
+    let offAgain = read();
+    window.__grid = null;
+    __sheet().querySelector('.m-grid-run').click();
+    let offAgainFlag = window.__grid && window.__grid.opts && window.__grid.opts.randomSeedPerGen;
+    reopen();
+    mState.resetParams();
+    let reset = read();
+    let sent = [];
+    let previous = mGen.openGenerationSocket;
+    mGen.openGenerationSocket = (route, data) => {
+        sent.push({ route, flag: data.randomSeedPerGen });
+    };
+    window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], { randomSeedPerGen: true });
+    window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], { randomSeedPerGen: false });
+    window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], {});
+    mGen.openGenerationSocket = previous;
+    mGrid.reset();
+    return { initial, offFlag, on, onFlag, persisted, offAgain, offAgainFlag, reset, sent };
+});
+check('Random seed per gen sits by Grid Image and defaults to off',
+    randomSeed.initial.label == 'Random seed per gen' && randomSeed.initial.after == 'Grid Image'
+    && randomSeed.initial.selected == 'Off' && randomSeed.initial.stored == null
+    && randomSeed.initial.sameStyle && randomSeed.offFlag == false,
+    JSON.stringify(randomSeed.initial));
+check('turning Random seed per gen on persists and the run asks for it',
+    randomSeed.on.selected == 'On' && randomSeed.on.stored == '1' && randomSeed.onFlag == true
+    && randomSeed.persisted.selected == 'On' && randomSeed.persisted.stored == '1',
+    JSON.stringify({ on: randomSeed.on, persisted: randomSeed.persisted, onFlag: randomSeed.onFlag }));
+check('turning it off clears the stored key, and Reset Params returns to off',
+    randomSeed.offAgain.selected == 'Off' && randomSeed.offAgain.stored == null
+    && randomSeed.offAgainFlag == false
+    && randomSeed.reset.selected == 'Off' && randomSeed.reset.stored == null,
+    JSON.stringify({ offAgain: randomSeed.offAgain, reset: randomSeed.reset }));
+check('runGrid sends randomSeedPerGen true only when on, and false when off or omitted',
+    randomSeed.sent.length == 3
+    && randomSeed.sent[0].route == 'GridGenRun' && randomSeed.sent[0].flag == true
+    && randomSeed.sent[1].flag == false && randomSeed.sent[2].flag == false,
+    JSON.stringify(randomSeed.sent));
 
 // ---- Live preview columns follow width and aspect, including a resize. ----
 const previewMath = await page.evaluate(() => ({

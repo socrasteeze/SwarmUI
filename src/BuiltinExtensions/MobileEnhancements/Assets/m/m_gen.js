@@ -533,6 +533,7 @@ class MGenSocket {
             'weightOrder': true,
             'continueOnError': true,
             'showOutputs': true,
+            'randomSeedPerGen': opts.randomSeedPerGen == true
         };
         if (rows > 0) {
             input['gridRows'] = rows;
