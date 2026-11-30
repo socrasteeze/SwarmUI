@@ -18,6 +18,12 @@ class MGenSocket {
         this.lastJobs = [];
         /** Jobs acknowledged by the socket since the last status request began. */
         this.acknowledgedJobs = new Set();
+        /** Job selected for the Create preview and jobs still sending on the original sockets. */
+        this.previewJobId = null;
+        this.directPreviewJobs = new Map();
+        /** Read-only Watch socket for the selected job, when its original stream is unavailable. */
+        this.previewWatch = null;
+        this.watchBlockedJobId = null;
         /** Interval handle for the no-socket status polling fallback. */
         this.pollTimer = null;
         /** True while a fallback status request is in flight. */
@@ -33,6 +39,7 @@ class MGenSocket {
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
                 this.stopPolling();
+                this.closePreviewWatch();
             }
             else {
                 this.onWake();
@@ -88,6 +95,13 @@ class MGenSocket {
                 throw new Error('WebSocket address unavailable');
             }
             let socket = new WebSocket(`${address}/API/${route}`);
+            let detach = () => {
+                for (let [id, ownerSocket] of this.directPreviewJobs) {
+                    if (ownerSocket == socket) {
+                        this.directPreviewJobs.delete(id);
+                    }
+                }
+            };
             let disconnected = false;
             let expectedClose = false;
             let lost = () => {
@@ -95,6 +109,7 @@ class MGenSocket {
                     return;
                 }
                 disconnected = true;
+                detach();
                 if (this.socket == socket) {
                     this.socket = null;
                 }
@@ -142,7 +157,16 @@ class MGenSocket {
                 if (data.status && data.job_id) {
                     expectedClose = false;
                     this.acknowledgedJobs.add(data.job_id);
+                    this.directPreviewJobs.set(data.job_id, socket);
+                    this.previewJobId = data.job_id;
+                    this.closePreviewWatch();
                     settle();
+                }
+                if (data.gen_progress && data.job_id) {
+                    this.directPreviewJobs.set(data.job_id, socket);
+                    if (this.previewWatch?.jobId == data.job_id) {
+                        this.closePreviewWatch();
+                    }
                 }
                 if (data.socket_intention == 'close' || data.success == 'complete') {
                     expectedClose = true;
@@ -153,6 +177,7 @@ class MGenSocket {
             socket.onclose = event => {
                 if (expectedClose && event?.wasClean && !ack.finish) {
                     disconnected = true;
+                    detach();
                     if (this.socket == socket) {
                         this.socket = null;
                     }
@@ -200,14 +225,14 @@ class MGenSocket {
             this.applyStatus(data);
         }
         if (data.gen_progress) {
-            this.emit('progress', data.gen_progress);
+            this.emit('progress', { ...data.gen_progress, 'job_id': data.job_id });
         }
         if (data.image) {
             this.haptic();
             this.emit('image', data);
         }
         if (data.discard_indices) {
-            this.emit('discard', data.discard_indices);
+            this.emit('discard', data);
         }
         // A missing preset skips that cell. The rest of the grid keeps running, so this is a warning, not a failure.
         if (data.grid_skip) {
@@ -268,6 +293,15 @@ class MGenSocket {
             this.lastJobs = data.jobs;
             this.queueTotal = data.count;
             let activeIds = new Set(this.jobs.map(job => job.job_id));
+            for (let id of this.directPreviewJobs.keys()) {
+                if (!activeIds.has(id) && !this.acknowledgedJobs.has(id)) {
+                    this.directPreviewJobs.delete(id);
+                }
+            }
+            if (!activeIds.has(this.previewJobId) && !this.acknowledgedJobs.has(this.previewJobId)) {
+                let selected = this.jobs.find(job => job.phase == 'running') || this.jobs[0];
+                this.previewJobId = selected?.job_id || this.previewJobId;
+            }
             if (previous.some(id => !activeIds.has(id))) {
                 this.emit('finished', null);
             }
@@ -276,6 +310,7 @@ class MGenSocket {
                 this.stopPolling();
             }
             this.emit('status', data);
+            this.syncPreviewWatch(activeIds);
             this.startPollingIfBusy();
             if (this.pollAgain) {
                 this.pollAgain = false;
@@ -290,6 +325,118 @@ class MGenSocket {
             this.startPollingIfBusy();
         }, 15000);
         return true;
+    }
+
+    /** Keeps at most one observer for the selected job. A heartbeat lets polling replace a silent socket. */
+    syncPreviewWatch(activeIds) {
+        let id = this.previewJobId;
+        if (document.hidden || !activeIds.has(id) || this.directPreviewJobs.has(id) || this.watchBlockedJobId == id) {
+            this.closePreviewWatch();
+            return;
+        }
+        if (this.previewWatch?.jobId == id && Date.now() - this.previewWatch.lastFrame < 15000) {
+            return;
+        }
+        if (this.previewWatch?.jobId == id) {
+            this.emit('reconnecting', null);
+        }
+        this.closePreviewWatch();
+        this.openPreviewWatch(id);
+    }
+
+    /** Detaches without sending any generation or interrupt request. */
+    closePreviewWatch() {
+        let watch = this.previewWatch;
+        this.previewWatch = null;
+        watch?.socket.close();
+    }
+
+    /** Attaches using the current session. Status polling handles session renewal and retry. */
+    openPreviewWatch(jobId) {
+        // makeWSRequest retries invalid sessions on an untracked socket. Polling already owns that retry.
+        let watch;
+        let lost = () => {
+            if (this.previewWatch == watch) {
+                this.closePreviewWatch();
+                this.reconnect();
+            }
+        };
+        try {
+            let address = getWSAddress();
+            if (!address) {
+                return;
+            }
+            let socket = new WebSocket(`${address}/API/WatchMyGenerationWS`);
+            watch = this.previewWatch = { jobId, socket, sequence: -1, lastFrame: Date.now() };
+            socket.onopen = () => {
+                if (this.previewWatch != watch) {
+                    return;
+                }
+                try {
+                    socket.send(JSON.stringify({ 'job_id': jobId, 'session_id': session_id }));
+                }
+                catch (err) {
+                    lost();
+                }
+            };
+            socket.onmessage = event => {
+                if (this.previewWatch != watch || document.hidden) {
+                    return;
+                }
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                }
+                catch (err) {
+                    lost();
+                    return;
+                }
+                if (!data || typeof data != 'object') {
+                    lost();
+                    return;
+                }
+                if (data.error) {
+                    if (data.error_id == 'bad_permissions' || data.error_id == 'bad_route') {
+                        this.watchBlockedJobId = jobId;
+                    }
+                    this.closePreviewWatch();
+                    return;
+                }
+                if (data.job_id != jobId) {
+                    return;
+                }
+                watch.lastFrame = Date.now();
+                if (data.complete) {
+                    this.emit('watch-tiles', { 'job_id': jobId, 'active_tiles': [] });
+                    this.closePreviewWatch();
+                    this.pollStatus();
+                    return;
+                }
+                if (!Number.isSafeInteger(data.sequence) || data.sequence <= watch.sequence
+                    || !Array.isArray(data.active_tiles) || !Array.isArray(data.gen_progress)) {
+                    return;
+                }
+                watch.sequence = data.sequence;
+                if (data.snapshot && data.job) {
+                    this.emit('watch-status', data.job);
+                }
+                this.emit('watch-tiles', data);
+                for (let frame of data.gen_progress) {
+                    this.emit('progress', { ...frame, 'job_id': jobId, 'watched': true });
+                }
+            };
+            socket.onerror = lost;
+            socket.onclose = lost;
+        }
+        catch (err) {
+            if (watch) {
+                lost();
+            }
+            else {
+                this.jobs = null;
+                this.emit('reconnecting', null);
+            }
+        }
     }
 
     /** Keeps one foreground polling loop while work is active or status is unknown. */
@@ -312,6 +459,9 @@ class MGenSocket {
         if (document.hidden || typeof session_id == 'undefined' || !session_id) {
             return;
         }
+        this.closePreviewWatch();
+        this.directPreviewJobs.clear();
+        this.watchBlockedJobId = null;
         this.emit('wake', null);
         this.pollStatus();
         this.startPollingIfBusy();

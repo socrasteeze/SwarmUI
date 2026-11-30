@@ -283,6 +283,18 @@ public static class T2IAPI
     {
         (int images, JObject rawInput, SharedGenT2IData data, int batchOffset) = input;
         using Session.GenClaim claim = session.Claim(gens: images, jobKind: "generation");
+        if (isWS)
+        {
+            Action<JObject> send = output;
+            output = frame =>
+            {
+                if (frame.ContainsKey("image") || frame.ContainsKey("discard_indices"))
+                {
+                    frame["job_id"] = claim.JobId;
+                }
+                send(frame);
+            };
+        }
         if (rawInput["forwarded_request_id"] is JValue { Type: JTokenType.String } forwardedId
             && Guid.TryParseExact(forwardedId.Value<string>(), "N", out _))
         {

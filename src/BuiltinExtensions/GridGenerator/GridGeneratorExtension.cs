@@ -215,11 +215,24 @@ public class GridGeneratorExtension : Extension
             bool variationApplies = thisParams.Get(T2IParamTypes.VariationSeedStrength, 0) > 0;
             GridCellSeedSplit split = PlanPerImageSeeds(thisParams.Get(T2IParamTypes.BatchSize, 1), data.RandomSeedPerGen, seedStillRandom, variationStillRandom, variationApplies);
             int iteration = runner.Iteration;
-            Task StartOne(T2IParamInput runParams)
+            Task StartOne(T2IParamInput runParams, int splitIndex)
             {
-                Task t = Task.Run(() => T2IEngine.CreateImageTask(runParams, $"{iteration}", data.Claim, data.AddOutput, setError, true,
+                runParams.GridPreviewCellId = $"{iteration}:{splitIndex}";
+                int outputIndex = 0, intermediateIndex = 0;
+                void sendCell(JObject frame)
+                {
+                    if (frame.ContainsKey("image"))
+                    {
+                        frame["job_id"] = data.Claim.JobId;
+                        frame["tile_id"] ??= $"{runParams.GridPreviewCellId}:{frame["batch_index"]}";
+                    }
+                    data.AddOutput(frame);
+                }
+                Task t = Task.Run(() => T2IEngine.CreateImageTask(runParams, $"{iteration}", data.Claim, sendCell, setError, true,
                     (image, metadata) =>
                     {
+                        string tileId = image.IsReal ? $"{runParams.GridPreviewCellId}:{iteration + outputIndex++}"
+                            : $"{runParams.GridPreviewCellId}:intermediate:{intermediateIndex++}";
                         Logs.Info($"Completed gen #{iteration} (of {runner.TotalRun}) ... Set: '{set.Data}', file '{set.BaseFilepath}'");
                         string mainpath = $"{set.Grid.Runner.BasePath}/{set.BaseFilepath}";
                         string ext = set.Grid.Format;
@@ -246,7 +259,7 @@ public class GridGeneratorExtension : Extension
                             string output = $"/{set.Grid.Runner.URLBase}/{set.BaseFilepath}.{ext}";
                             if (data.ShowOutputs)
                             {
-                                data.AddOutput(new JObject() { ["image"] = output, ["batch_index"] = $"{iteration}", ["request_id"] = $"{runParams.UserRequestId}", ["metadata"] = metadata });
+                                sendCell(new JObject() { ["image"] = output, ["tile_id"] = tileId, ["batch_index"] = $"{iteration}", ["request_id"] = $"{runParams.UserRequestId}", ["metadata"] = metadata });
                             }
                             WebhookManager.SendEveryGenWebhook(runParams, output, image.File);
                         }
@@ -260,7 +273,7 @@ public class GridGeneratorExtension : Extension
                             }
                             if (data.ShowOutputs)
                             {
-                                data.AddOutput(new JObject() { ["image"] = url, ["batch_index"] = $"{iteration}", ["request_id"] = $"{runParams.UserRequestId}", ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata });
+                                sendCell(new JObject() { ["image"] = url, ["tile_id"] = tileId, ["batch_index"] = $"{iteration}", ["request_id"] = $"{runParams.UserRequestId}", ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata });
                             }
                             WebhookManager.SendEveryGenWebhook(runParams, url, image.File);
                             if (set.Grid.OutputType == Grid.OutputyTypeEnum.GRID_IMAGE)
@@ -283,7 +296,7 @@ public class GridGeneratorExtension : Extension
             }
             if (!split.Separate)
             {
-                return StartOne(thisParams);
+                return StartOne(thisParams, 0);
             }
             // One batched graph would draw seed+i. Separate runs keep the same image count and give each image its own -1 roll.
             Task last = null;
@@ -311,7 +324,7 @@ public class GridGeneratorExtension : Extension
                 {
                     one.Set(T2IParamTypes.VariationSeed, Random.Shared.Next());
                 }
-                last = StartOne(one);
+                last = StartOne(one, imageIndex);
             }
             return last ?? Task.CompletedTask;
         };
@@ -991,7 +1004,7 @@ public class GridGeneratorExtension : Extension
                     throw new SwarmReadableErrorException("Server failed to save an image.");
                 }
                 Logs.Verbose("Saved to file, send over websocket...");
-                await send(new JObject() { ["image"] = url, ["batch_index"] = $"{batchId}", ["request_id"] = $"{grid.InitialParams.UserRequestId}", ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata }, API.WebsocketTimeout);
+                await send(new JObject() { ["image"] = url, ["tile_id"] = "sheet", ["batch_index"] = $"{batchId}", ["request_id"] = $"{grid.InitialParams.UserRequestId}", ["job_id"] = claim.JobId, ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata }, API.WebsocketTimeout);
             }
         }
         catch (Exception ex)

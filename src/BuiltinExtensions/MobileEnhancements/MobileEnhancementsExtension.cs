@@ -4,10 +4,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Builtin_GridGeneratorExtension;
 using SwarmUI.Core;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
 using System.IO;
+using System.Net.WebSockets;
 using System.Text.RegularExpressions;
 
 namespace SwarmUI.Builtin_MobileEnhancementsExtension;
@@ -99,6 +101,7 @@ public class MobileEnhancementsExtension : Extension
         OtherAssets.Add("Assets/m/m_models.js");
         OtherAssets.Add("Assets/m/m_app.js");
         API.RegisterAPICall(GetMyGenerationStatus, false, Permissions.FundamentalGenerateTabAccess);
+        API.RegisterAPICall(WatchMyGenerationWS, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(InterruptMyGeneration, true, Permissions.BasicImageGeneration);
         API.RegisterAPICall(GetSimpleAutocompletions, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(SimpleImageBrowserAPI.ListSimpleImageFolder, false, SimpleImageBrowserAPI.BrowsePermission);
@@ -125,25 +128,107 @@ public class MobileEnhancementsExtension : Extension
                 {
                     continue;
                 }
-                bool running = Volatile.Read(ref claim.LiveGens) > 0;
-                Session.GenClaim.JobProgress progress = running ? claim.Progress : null;
-                string phase = claim.ShouldCancel ? "canceling" : claim.IsFinalizing ? "finalizing"
-                    : progress?.IsLoading == true ? "loading" : running ? "running" : "queued";
-                long requestId = Interlocked.Read(ref claim.RequestId);
-                jobs.Add(new JObject()
-                {
-                    ["job_id"] = claim.JobId,
-                    ["request_id"] = requestId == 0 ? null : $"{requestId}",
-                    ["kind"] = claim.JobKind,
-                    ["phase"] = phase,
-                    ["percent"] = progress?.Percent,
-                    ["current_percent"] = progress?.CurrentPercent,
-                    ["step"] = progress?.Step,
-                    ["total_steps"] = progress?.TotalSteps
-                });
+                jobs.Add(DescribeGeneration(claim));
             }
         }
         return Task.FromResult(new JObject() { ["count"] = jobs.Count, ["jobs"] = jobs });
+    }
+
+    /// <summary>Serializes the job phase and scalar progress used by status polling and watch snapshots.</summary>
+    private static JObject DescribeGeneration(Session.GenClaim claim)
+    {
+        bool running = Volatile.Read(ref claim.LiveGens) > 0;
+        Session.GenClaim.JobProgress progress = running ? claim.Progress : null;
+        string phase = claim.ShouldCancel ? "canceling" : claim.IsFinalizing ? "finalizing"
+            : progress?.IsLoading == true ? "loading" : running ? "running" : "queued";
+        long requestId = Interlocked.Read(ref claim.RequestId);
+        return new JObject()
+        {
+            ["job_id"] = claim.JobId,
+            ["request_id"] = requestId == 0 ? null : $"{requestId}",
+            ["kind"] = claim.JobKind,
+            ["phase"] = phase,
+            ["percent"] = progress?.Percent,
+            ["current_percent"] = progress?.CurrentPercent,
+            ["step"] = progress?.Step,
+            ["total_steps"] = progress?.TotalSteps
+        };
+    }
+
+    /// <summary>Observes a caller-owned generation claim without changing it or attaching to its original session.</summary>
+    [API.APIDescription("Watch one active hub job. The first frame is a snapshot with job status and available tile previews. Later frames contain changed tiles, active tile IDs, and an increasing sequence for changes. An idle heartbeat repeats the sequence. Close the socket when the terminal frame sets complete.",
+        """
+            "job_id": "<id>", "snapshot": true, "sequence": 3,
+            "job": { "job_id": "<id>", "kind": "generation", "phase": "running", "percent": 42 },
+            "active_tiles": ["0"], "gen_progress": [{ "tile_id": "0", "batch_index": "0", "overall_percent": 0.42 }]
+        """)]
+    public async Task<JObject> WatchMyGenerationWS(HttpContext context, WebSocket socket, Session session,
+        [API.APIParameter("Active job ID from GetMyGenerationStatus.")] string job_id)
+    {
+        if (!Guid.TryParseExact(job_id, "N", out _))
+        {
+            return Utilities.ErrorObj("Supply a valid generation job ID.", "invalid_generation_job");
+        }
+        Session.GenClaim claim = session.User.CurrentSessions.Values.SelectMany(owned => owned.Claims.Values)
+            .FirstOrDefault(candidate => candidate.JobId == job_id && candidate.Preview is not null);
+        if (claim is null)
+        {
+            return new JObject() { ["error"] = "Generation job is unavailable.", ["error_id"] = "generation_job_unavailable", ["quiet"] = true };
+        }
+        PermInfo generationPermission = claim.JobKind == "grid" ? GridGeneratorExtension.PermGenerateGrids : Permissions.BasicImageGeneration;
+        if (!session.User.HasPermission(generationPermission))
+        {
+            return Utilities.ErrorObj("You lack permissions for this job.", "bad_permissions");
+        }
+        using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, Program.GlobalProgramCancel);
+        Task peerClosed = WaitForWatchPeer(context, socket, cancel.Token);
+        long sequence = -1;
+        long lastSend = Environment.TickCount64;
+        try
+        {
+            while (socket.State == WebSocketState.Open && !peerClosed.IsCompleted && !cancel.IsCancellationRequested)
+            {
+                // Sample the latest state only after the previous send. Slow watchers never queue frames.
+                JObject frame = claim.Preview.Read(job_id, sequence, Environment.TickCount64 - lastSend >= 5000, out long next);
+                if (frame is not null)
+                {
+                    if (sequence < 0)
+                    {
+                        frame["job"] = DescribeGeneration(claim);
+                    }
+                    using CancellationTokenSource sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
+                    sendTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                    byte[] bytes = Utilities.JsonToByteArray(frame, sendTimeout.Token);
+                    await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, sendTimeout.Token);
+                    sequence = next;
+                    lastSend = Environment.TickCount64;
+                    if (frame.Value<bool?>("complete") == true)
+                    {
+                        await peerClosed.WaitAsync(TimeSpan.FromSeconds(5), cancel.Token);
+                        break;
+                    }
+                }
+                await Task.WhenAny(peerClosed, Task.Delay(350, cancel.Token));
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or InvalidOperationException or TimeoutException)
+        {
+            context.Abort();
+        }
+        return null;
+    }
+
+    /// <summary>Consumes the peer's close without allowing further commands on a watch socket.</summary>
+    private static async Task WaitForWatchPeer(HttpContext context, WebSocket socket, CancellationToken cancel)
+    {
+        try
+        {
+            await socket.ReceiveAsync(new byte[1].AsMemory(), cancel);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or InvalidOperationException)
+        {
+            context.Abort();
+        }
     }
 
     /// <summary>Interrupts the requested jobs if they are still active and belong to the caller.</summary>

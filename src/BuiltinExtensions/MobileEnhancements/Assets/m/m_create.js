@@ -16,13 +16,13 @@ class MCreate {
          * on "Loading..." forever. Cleared on each attempt. */
         this.modelListError = false;
         this.loraListError = false;
-        /** Live preview tiles by `${request_id}_${batch_index}`. Only ever one batch's worth. */
+        /** Live preview tiles keyed by job and tile ID. */
         this.liveTiles = {};
-        /** Request id currently on display; a different one wipes the preview. */
+        /** Job currently on display, or request ID for older servers. */
         this.currentRequest = null;
         /** The Generate or Stop action awaiting a response, or null. */
         this.actionLock = null;
-        /** First tracked job shown when the preview canvas has no live tiles. */
+        /** Selected job shown when the preview canvas has no live tiles. */
         this.trackedJob = null;
         /** Whether the server's job status is temporarily unknown. */
         this.reconnecting = false;
@@ -296,10 +296,24 @@ class MCreate {
 
     /** WS frame handling for the live preview tiles. */
     onFrame(kind, data) {
+        if (data?.job_id && data.job_id != mGen.previewJobId) {
+            return;
+        }
         if (kind == 'progress') {
-            let tile = this.getLiveTile(`${data.request_id}_${data.batch_index}`);
+            let request = data.job_id ?? data.request_id;
+            let key = `${request}_${data.tile_id ?? data.batch_index}`;
+            if (data.watched && !data.preview && !this.liveTiles[key]) {
+                return;
+            }
+            let tile = this.getLiveTile(key, request);
+            if (tile.classList.contains('m-tile-done')) {
+                return;
+            }
             if (data.preview) {
                 tile.querySelector('img').src = data.preview;
+            }
+            if (data.watched) {
+                tile.dataset.watchTile = data.tile_id;
             }
             let pct = Math.round((data.overall_percent || 0) * 100);
             tile.querySelector('.m-tile-progress').style.width = `${pct}%`;
@@ -313,7 +327,8 @@ class MCreate {
             }
         }
         else if (kind == 'image') {
-            let tile = this.getLiveTile(`${data.request_id}_${data.batch_index}`);
+            let request = data.job_id ?? data.request_id;
+            let tile = this.getLiveTile(`${request}_${data.tile_id ?? data.batch_index}`, request);
             let url = data.image.startsWith('data:') ? data.image : `${data.image}`;
             tile.querySelector('img').src = url;
             tile.dataset.metadata = data.metadata || '';
@@ -331,8 +346,11 @@ class MCreate {
             this.snapshotCompleted();
         }
         else if (kind == 'discard') {
+            if (data.job_id && data.job_id != this.currentRequest) {
+                return;
+            }
             for (let key in this.liveTiles) {
-                if (data.includes(parseInt(key.split('_').pop()))) {
+                if (data.discard_indices.includes(parseInt(key.split('_').pop()))) {
                     this.liveTiles[key].remove();
                     delete this.liveTiles[key];
                 }
@@ -341,9 +359,22 @@ class MCreate {
         }
         else if (kind == 'status') {
             this.reconnecting = false;
-            this.trackedJob = data?.jobs?.find(job => job.phase == 'running') || data?.jobs?.[0] || null;
+            this.trackedJob = data?.jobs?.find(job => job.job_id == mGen.previewJobId) || null;
+            if (this.trackedJob && this.currentRequest != this.trackedJob.job_id) {
+                this.pruneWatchedTiles([]);
+            }
             this.interruptButton?.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
             this.renderPreviewState();
+        }
+        else if (kind == 'watch-status') {
+            this.reconnecting = false;
+            this.trackedJob = data;
+            this.renderPreviewState();
+        }
+        else if (kind == 'watch-tiles' && data.job_id == this.currentRequest) {
+            if (this.pruneWatchedTiles(data.active_tiles)) {
+                this.renderPreviewState();
+            }
         }
         else if (kind == 'reconnecting' && !this.reconnecting) {
             this.reconnecting = true;
@@ -359,6 +390,21 @@ class MCreate {
         if (kind == 'progress' || kind == 'image') {
             this.pending = false;
         }
+    }
+
+    /** Drops watched previews when their workflows end. Finals from the original socket stay visible. */
+    pruneWatchedTiles(activeTiles) {
+        let active = new Set(activeTiles);
+        let removed = false;
+        for (let key in this.liveTiles) {
+            let tile = this.liveTiles[key];
+            if (tile.dataset.watchTile && !active.has(tile.dataset.watchTile) && !tile.classList.contains('m-tile-done')) {
+                tile.remove();
+                delete this.liveTiles[key];
+                removed = true;
+            }
+        }
+        return removed;
     }
 
     /** Drops a deleted image from the preview, and from the snapshot an interrupt would restore. The Images
@@ -467,14 +513,11 @@ class MCreate {
         return tile;
     }
 
-    /** Gets or creates a live preview tile. The preview only ever shows ONE batch: the first frame of a new
-     * request id wipes whatever was there. This is not conditioned on the old tiles being finished, which is
-     * what used to leave a cancelled generation sitting on screen next to the batch that replaced it. */
-    getLiveTile(key) {
+    /** Gets or creates a tile within the selected job. The first tile of a new job replaces the old job. */
+    getLiveTile(key, requestId) {
         if (this.liveTiles[key]) {
             return this.liveTiles[key];
         }
-        let requestId = key.substring(0, key.lastIndexOf('_'));
         if (requestId != this.currentRequest) {
             this.currentRequest = requestId;
             this.clearTiles();

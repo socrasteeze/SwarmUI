@@ -311,6 +311,7 @@ namespace SwarmUI.Text2Image
                 backend?.Dispose();
                 return;
             }
+            object previewWorkflow = claim.Preview is null ? null : new();
             try
             {
                 claim.Extend(liveGens: 1);
@@ -349,7 +350,19 @@ namespace SwarmUI.Text2Image
                                 claim.Progress = new(percent(progress["overall_percent"]), percent(progress["current_percent"]),
                                     step(progress["step"]), step(progress["total_steps"]), progress.ContainsKey("status_note"));
                             }
-                            output(new JObject() { ["gen_progress"] = (JToken)obj });
+                            if (obj is JObject frame && claim.JobId is not null && frame["batch_index"] is JValue batchIndex)
+                            {
+                                string index = $"{batchIndex}";
+                                string tileId = user_input.GridPreviewCellId is null ? index : $"{user_input.GridPreviewCellId}:{index}";
+                                frame["tile_id"] = tileId;
+                                claim.Preview?.Publish(previewWorkflow, tileId, frame);
+                            }
+                            JObject message = new() { ["gen_progress"] = (JToken)obj };
+                            if (claim.JobId is not null)
+                            {
+                                message["job_id"] = claim.JobId;
+                            }
+                            output(message);
                         }
                     });
                     if (numImagesGenned == 0)
@@ -417,6 +430,7 @@ namespace SwarmUI.Text2Image
             }
             finally
             {
+                claim.Preview?.FinishWorkflow(previewWorkflow);
                 claim.Complete(gens: 1, liveGens: 1);
                 sendStatus();
             }

@@ -167,6 +167,9 @@ public class T2IParamInput
     /// <summary>Unique user request ID for this gen request, from <see cref="User.GetNextRequestId"/>. 0 if no session/user available.</summary>
     public long UserRequestId = 0;
 
+    /// <summary>Grid cell and split-run prefix used to distinguish live preview tiles.</summary>
+    internal string GridPreviewCellId;
+
     /// <summary>Arbitrary incrementer for sub-minute unique IDs.</summary>
     public static int UIDIncrementer = 0;
 

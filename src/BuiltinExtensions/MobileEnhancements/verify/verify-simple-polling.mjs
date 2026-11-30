@@ -1,4 +1,4 @@
-/** Behavioral checks for /simple fallback status polling. */
+/** Offline checks for /simple status polling and live preview reattach. */
 import assert from 'assert/strict';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -21,10 +21,22 @@ function makeTestSocket() {
     let nextTimer = 1;
     let requests = [];
     let errors = [];
+    let sockets = [];
+    class FakeSocket {
+        static OPEN = 1;
+        static CLOSED = 3;
+        constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+        open() { this.readyState = 1; this.onopen?.(); }
+        send(data) { this.sent.push(JSON.parse(data)); }
+        message(data) { this.onmessage?.({ data: JSON.stringify(data) }); }
+        close() { this.readyState = 3; this.onclose?.({ wasClean: true }); }
+        lose() { this.readyState = 3; this.onclose?.({ wasClean: false }); }
+    }
     let context = {
         console,
         session_id: 'session',
-        WebSocket: { OPEN: 1, CLOSED: 3 },
+        WebSocket: FakeSocket,
+        getWSAddress() { return 'ws://synthetic'; },
         document: {
             hidden: false,
             addEventListener(name, callback) { documentListeners[name] = callback; }
@@ -52,6 +64,7 @@ function makeTestSocket() {
         socket: new context.MGenSocket(),
         requests,
         errors,
+        sockets,
         intervals,
         hide() { context.document.hidden = true; documentListeners.visibilitychange(); },
         wake() { context.document.hidden = false; documentListeners.visibilitychange(); },
@@ -116,3 +129,80 @@ check('a fresh session shows the recovered count and scalar progress with no soc
 [...fresh.intervals.values()][0].callback();
 fresh.requests[1].success({ count: 0, jobs: [] });
 check('a recovered job disappearing refreshes visible Images', fresh.context.images.refreshed && chip.style.display == 'none');
+
+
+// The fake transport never connects to a server. All jobs, tiles and previews are synthetic.
+let recovered = makeTestSocket();
+recovered.context.mGen = recovered.socket;
+recovered.context.mImages = { urlToPath() { return null; } };
+vm.runInContext(readClient('m_create').split('\nmCreate = new MCreate();')[0] + `
+    let classes = { toggle() {}, add() {}, contains() { return false; } };
+    this.create = Object.create(MCreate.prototype);
+    Object.assign(create, {
+        liveTiles: {}, currentRequest: null, lastCompleted: [],
+        previewWrap: { classList: classes }, previewCanvas: { classList: classes },
+        previewCanvasLabel: {}, previewCanvasBar: { classList: classes, style: { setProperty() {} } },
+        previewGrid: { style: { setProperty() {} }, appendChild() {}, innerHTML: '' },
+        previewBox: () => ({ width: 390, height: 160, gap: 5 }),
+        buildTile() {
+            let img = { src: '', naturalWidth: 0, naturalHeight: 0 };
+            let bar = { style: {} };
+            let tileClasses = new Set();
+            return { dataset: {}, classList: { add(name) { tileClasses.add(name); }, contains(name) { return tileClasses.has(name); } }, remove() {}, appendChild() {},
+                querySelector(selector) { return selector == 'img' ? img : selector == '.m-tile-progress' ? bar : null; } };
+        }
+    });
+    mGen.onFrame((kind, data) => create.onFrame(kind, data));
+`, recovered.context);
+let recoveredEvents = [];
+recovered.socket.onFrame((kind, data) => recoveredEvents.push({ kind, data }));
+recovered.socket.pollStatus();
+recovered.requests[0].success({ count: 2, jobs: [
+    { job_id: 'job-a', phase: 'running', percent: 20 },
+    { job_id: 'job-b', phase: 'running', percent: 40 }
+] });
+check('poll opens one watcher for the selected recovered job', recovered.sockets.length == 1 && recovered.sockets[0].url == 'ws://synthetic/API/WatchMyGenerationWS');
+let watcher = recovered.sockets[0];
+recovered.context.session_id = 'renewed-session';
+watcher.open();
+check('watcher sends the current session and one selected job on open', watcher.sent.length == 1 && watcher.sent[0].session_id == 'renewed-session' && watcher.sent[0].job_id == 'job-a');
+let frame = (sequence, progress, active = progress.map(item => item.tile_id)) => ({ job_id: 'job-a', sequence, snapshot: sequence == 0, active_tiles: active, gen_progress: progress });
+let tile = (id, request, index, preview) => ({ tile_id: id, request_id: request, batch_index: index, overall_percent: 0.25, current_percent: 0.5, ...(preview ? { preview } : {}) });
+let tileA = '1:0:1';
+let tileB = '1:1:1';
+watcher.message(frame(0, [tile(tileA, 'grid-request', 1)]));
+check('progress without a preview keeps the scalar canvas', Object.keys(recovered.context.create.liveTiles).length == 0);
+watcher.message(frame(1, [tile(tileA, 'grid-request', 1, 'data:image/png;base64,AA=='), tile(tileB, 'grid-request', 1, 'data:image/png;base64,AQ==')]));
+check('split GridGen runs with identical request and batch indices render separate tiles', Object.keys(recovered.context.create.liveTiles).length == 2);
+let progressCount = recoveredEvents.filter(event => event.kind == 'progress').length;
+watcher.message(frame(1, [tile(tileA, 'grid-request', 1, 'data:image/png;base64,Ag==')]));
+check('duplicate sequence is ignored', recoveredEvents.filter(event => event.kind == 'progress').length == progressCount);
+watcher.message({ job_id: 'job-b', sequence: 2, snapshot: false, active_tiles: ['other'], gen_progress: [tile('other', 'other', 0, 'data:image/png;base64,Aw==')] });
+check('another job frame does not change the selected preview', Object.keys(recovered.context.create.liveTiles).length == 2 && recoveredEvents.filter(event => event.kind == 'progress').length == progressCount);
+recovered.context.create.onFrame('image', { job_id: 'job-a', tile_id: tileA, image: 'data:image/png;base64,BA==' });
+watcher.message(frame(2, [tile(tileA, 'grid-request', 1, 'data:image/png;base64,BQ==')]));
+check('stale preview cannot overwrite a completed image', recovered.context.create.liveTiles[`job-a_${tileA}`].querySelector('img').src == 'data:image/png;base64,BA==');
+check('a grid tile that stops running drops its unfinished preview', Object.keys(recovered.context.create.liveTiles).length == 1);
+let beforeLoss = recovered.requests.length;
+watcher.lose();
+check('unexpected watcher close reports reconnecting without a failure banner', recoveredEvents.some(event => event.kind == 'reconnecting') && !recoveredEvents.some(event => event.kind == 'error') && recovered.errors.length == 0);
+assert.equal(recovered.requests[beforeLoss].route, 'GetMyGenerationStatus');
+recovered.requests[beforeLoss].success({ count: 2, jobs: [{ job_id: 'job-a', phase: 'running' }, { job_id: 'job-b', phase: 'running' }] });
+check('poll reattaches a lost watcher without replaying generation', recovered.sockets.length == 2 && recovered.sockets.every(socket => socket.url.endsWith('/WatchMyGenerationWS')));
+let reattached = recovered.sockets[1];
+reattached.open();
+reattached.message(frame(0, [tile(tileB, 'grid-request', 1, 'data:image/png;base64,AA==')]));
+check('reattached watcher renders the buffered image from a fresh snapshot', recovered.context.create.liveTiles[`job-a_${tileB}`].querySelector('img').src == 'data:image/png;base64,AA==');
+recovered.hide();
+check('hiding the page closes the watcher', reattached.readyState == 3);
+recovered.wake();
+let wakeRequest = recovered.requests[recovered.requests.length - 1];
+wakeRequest.success({ count: 1, jobs: [{ job_id: 'job-a', phase: 'running' }] });
+check('waking polls and reopens the watcher', recovered.sockets.length == 3);
+let finalWatcher = recovered.sockets[2];
+finalWatcher.open();
+let beforeComplete = recovered.requests.length;
+finalWatcher.message({ job_id: 'job-a', complete: true });
+check('watcher completion requests authoritative status', recovered.requests.length > beforeComplete && recovered.requests.at(-1).route == 'GetMyGenerationStatus');
+recovered.requests.at(-1).success({ count: 0, jobs: [] });
+check('authoritative completion finishes without generation replay', recoveredEvents.some(event => event.kind == 'finished') && recovered.sockets.every(socket => socket.url.endsWith('/WatchMyGenerationWS')));

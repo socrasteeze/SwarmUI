@@ -1,6 +1,7 @@
 using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
 using LiteDB;
+using SwarmUI.Builtin_MobileEnhancementsExtension;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Text2Image;
@@ -137,6 +138,9 @@ public class Session : IEquatable<Session>
         /// <summary>Most recent scalar progress reported by an active batch of the job.</summary>
         public volatile JobProgress Progress;
 
+        /// <summary>Latest preview state for a tracked job on the hub.</summary>
+        internal readonly GenerationPreviewBuffer Preview;
+
         /// <summary>Whether an explicit job interrupt was requested.</summary>
         public volatile bool JobInterruptRequested;
 
@@ -154,6 +158,7 @@ public class Session : IEquatable<Session>
             InterruptToken = ClaimInterrupt.Token;
             JobKind = jobKind;
             JobId = jobKind is null ? null : Guid.NewGuid().ToString("N");
+            Preview = jobKind is not null && !Program.IsSpokeMode ? new() : null;
             Extend(gens, modelLoads, backendWaits, liveGens);
             session.Claims[ID] = this;
         }
@@ -201,6 +206,7 @@ public class Session : IEquatable<Session>
                 }
                 Disposed = true;
                 Sess.Claims.TryRemove(ID, out _);
+                Preview?.Close();
                 Complete(WaitingGenerations, LoadingModels, WaitingBackends, LiveGens);
                 ClaimInterrupt.Dispose();
             }
