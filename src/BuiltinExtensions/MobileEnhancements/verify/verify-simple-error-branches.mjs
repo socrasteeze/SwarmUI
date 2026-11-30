@@ -85,6 +85,7 @@ await page.addInitScript(() => {
     window.getTextSelRange = () => [0, 0];
     window.makeWSRequest = () => null;
     window.getSession = () => {};
+    window.session_id = 'synthetic-session';
     window.getImageOutPrefix = () => 'View/local';
     window.isValidMediaPath = () => true;
     window.permissions = { hasPermission: () => true };
@@ -97,6 +98,10 @@ await page.addInitScript(() => {
         window.__calls.push(route);
         if (window.__hold.has(route)) {
             window.__pending.push({ route, callback, errorCallback });
+            return;
+        }
+        if (route == 'GetMyGenerationStatus') {
+            callback({ count: 2, jobs: [{ job_id: 'job-1' }, { job_id: 'job-2' }] });
             return;
         }
         if (route == 'ListImages') {
@@ -145,36 +150,38 @@ const cancelWidths = await page.evaluate(() => {
     mCreate.onFrame('status', {});
     let idle = mCreate.interruptButton.getBoundingClientRect().width;
     mGen.queueTotal = 2;
+    mGen.jobs = [{ job_id: 'job-1' }, { job_id: 'job-2' }];
     mCreate.onFrame('status', {});
     return { idle: idle, busy: mCreate.interruptButton.getBoundingClientRect().width };
 });
 check('the cancel button keeps one width, idle and busy',
     cancelWidths.idle > 0 && cancelWidths.idle == cancelWidths.busy, JSON.stringify(cancelWidths));
 await page.evaluate(() => {
-    window.__hold.add('InterruptAll');
+    window.__hold.add('InterruptMyGeneration');
     window.__clearToast();
     window.__calls = [];
     mGen.queueTotal = 2;
+    mGen.jobs = [{ job_id: 'job-1' }, { job_id: 'job-2' }];
     mCreate.onFrame('status', {});
     mCreate.interruptButton.click();
 });
 const interruptPending = await page.evaluate(() => ({
     label: mCreate.interruptButton.textContent,
     disabled: mCreate.interruptButton.disabled,
-    calls: window.__calls.filter(c => c == 'InterruptAll').length
+    calls: window.__calls.filter(c => c == 'InterruptMyGeneration').length
 }));
 check('Interrupt changes in the press frame', interruptPending.label == '…' && interruptPending.disabled,
     JSON.stringify(interruptPending));
 await page.evaluate(() => mCreate.interruptButton.click());
 check('a second Interrupt press while in flight sends nothing',
-    await page.evaluate(() => window.__calls.filter(c => c == 'InterruptAll').length) == 1,
-    `${await page.evaluate(() => window.__calls.filter(c => c == 'InterruptAll').length)} calls`);
+    await page.evaluate(() => window.__calls.filter(c => c == 'InterruptMyGeneration').length) == 1,
+    `${await page.evaluate(() => window.__calls.filter(c => c == 'InterruptMyGeneration').length)} calls`);
 await page.evaluate(() => window.__failPending('Interrupt refused: backend is not accepting control commands.'));
 const interruptFailed = await page.evaluate(() => ({
     label: mCreate.interruptButton.textContent,
     disabled: mCreate.interruptButton.disabled,
     toast: window.__toastText(),
-    repolled: window.__calls.includes('GetCurrentStatus'),
+    repolled: window.__calls.includes('GetMyGenerationStatus'),
     global: window.__globalError
 }));
 check('a refused Interrupt restores the button exactly',

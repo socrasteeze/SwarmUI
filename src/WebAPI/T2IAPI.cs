@@ -84,6 +84,22 @@ public static class T2IAPI
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, cancelTok.Token);
         SharedGenT2IData data = new();
         ConcurrentDictionary<Task, Task> tasks = [];
+        SemaphoreSlim sendLock = new(1);
+        async Task sendControl(JObject frame)
+        {
+            await sendLock.WaitAsync();
+            try
+            {
+                if (socket.State == WebSocketState.Open)
+                {
+                    await socket.SendJsonNoError(frame, API.WebsocketTimeout);
+                }
+            }
+            finally
+            {
+                sendLock.Release();
+            }
+        }
         static int guessBatchSize(JObject input)
         {
             if (input.TryGetValue("batchsize", out JToken batch))
@@ -107,13 +123,13 @@ public static class T2IAPI
                     }
                     JObject newInput = StringConversionHelper.UTF8Encoding.GetString(rec).ParseToJson();
                     int newImages = newInput.Value<int>("images");
-                    Task handleMore = API.RunWebsocketHandlerCallWS(GenT2I_Internal, session, (newImages, newInput, data, batchOffset), socket);
+                    Task handleMore = API.RunWebsocketHandlerCallWS(GenT2I_Internal, session, (newImages, newInput, data, batchOffset), socket, sendLock);
                     tasks.TryAdd(handleMore, handleMore);
                     Volatile.Write(ref retain, false);
                     batchOffset += newImages * guessBatchSize(newInput);
                 }
             }
-            catch (TaskCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
             {
                 return;
             }
@@ -122,7 +138,7 @@ public static class T2IAPI
                 Volatile.Write(ref retain, false);
             }
         });
-        Task handle = API.RunWebsocketHandlerCallWS(GenT2I_Internal, session, (images, rawInput, data, 0), socket);
+        Task handle = API.RunWebsocketHandlerCallWS(GenT2I_Internal, session, (images, rawInput, data, 0), socket, sendLock);
         tasks.TryAdd(handle, handle);
         while (Volatile.Read(ref retain) || tasks.Any())
         {
@@ -136,7 +152,11 @@ public static class T2IAPI
             }
             if (tasks.IsEmpty())
             {
-                await socket.SendJson(new JObject() { ["socket_intention"] = "close" }, API.WebsocketTimeout);
+                if (socket.State != WebSocketState.Open)
+                {
+                    break;
+                }
+                await sendControl(new JObject() { ["socket_intention"] = "close" });
                 await Task.Delay(TimeSpan.FromSeconds(2)); // Give 2 seconds to allow a new gen request before actually closing
                 if (tasks.IsEmpty())
                 {
@@ -144,7 +164,10 @@ public static class T2IAPI
                 }
             }
         }
-        await socket.SendJson(BasicAPIFeatures.GetCurrentStatusRaw(session), API.WebsocketTimeout);
+        if (socket.State == WebSocketState.Open)
+        {
+            await sendControl(BasicAPIFeatures.GetCurrentStatusRaw(session));
+        }
         return null;
     }
 
@@ -204,7 +227,7 @@ public static class T2IAPI
         }
         foreach (string key in keys)
         {
-            if (key == "session_id" || key == "presets" || key == "extra_metadata")
+            if (key == "session_id" || key == "presets" || key == "extra_metadata" || key == "forwarded_request_id")
             {
                 // Skip
             }
@@ -259,10 +282,17 @@ public static class T2IAPI
     public static async Task GenT2I_Internal(Session session, (int, JObject, SharedGenT2IData, int) input, Action<JObject> output, bool isWS)
     {
         (int images, JObject rawInput, SharedGenT2IData data, int batchOffset) = input;
-        using Session.GenClaim claim = session.Claim(gens: images);
+        using Session.GenClaim claim = session.Claim(gens: images, jobKind: "generation");
+        if (rawInput["forwarded_request_id"] is JValue { Type: JTokenType.String } forwardedId
+            && Guid.TryParseExact(forwardedId.Value<string>(), "N", out _))
+        {
+            Volatile.Write(ref claim.ForwardedRequestId, forwardedId.Value<string>());
+        }
         if (isWS)
         {
-            output(BasicAPIFeatures.GetCurrentStatusRaw(session));
+            JObject status = BasicAPIFeatures.GetCurrentStatusRaw(session);
+            status["job_id"] = claim.JobId;
+            output(status);
         }
         bool continueAfterErrors = false;
         T2IParamInput user_input = null;
@@ -272,12 +302,16 @@ public static class T2IAPI
             if (!continueAfterErrors || claim.ShouldCancel)
             {
                 JObject error = new() { ["error"] = message };
+                if (isWS)
+                {
+                    error["job_id"] = claim.JobId;
+                }
                 if (user_input is not null)
                 {
                     error["request_id"] = $"{user_input.UserRequestId}";
                 }
                 output(error);
-                claim.LocalClaimInterrupt.Cancel();
+                claim.Cancel();
                 if (isWS)
                 {
                     output(BasicAPIFeatures.GetCurrentStatusRaw(session));
@@ -288,6 +322,7 @@ public static class T2IAPI
         try
         {
             user_input = RequestToParams(session, rawInput);
+            Interlocked.Exchange(ref claim.RequestId, user_input.UserRequestId);
             continueAfterErrors = user_input.Get(T2IParamTypes.ContinueAfterErrors, false);
         }
         catch (SwarmReadableErrorException ex)
@@ -455,6 +490,7 @@ public static class T2IAPI
             output(new JObject() { ["keep_alive"] = true });
             removeDoneTasks();
         }
+        claim.IsFinalizing = true;
         long finalTime = Environment.TickCount64;
         T2IEngine.ImageOutput[] griddables = [.. imageSet.Where(i => i.IsReal)];
         if (griddables.Length <= session.User.Settings.MaxImagesInMiniGrid && griddables.Length > 1 && griddables.All(i => i.File.Type.MetaType == MediaMetaType.Image))

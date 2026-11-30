@@ -22,6 +22,10 @@ class MCreate {
         this.currentRequest = null;
         /** The Generate or Stop action awaiting a response, or null. */
         this.actionLock = null;
+        /** First tracked job shown when the preview canvas has no live tiles. */
+        this.trackedJob = null;
+        /** Whether the server's job status is temporarily unknown. */
+        this.reconnecting = false;
         /** [{url, metadata}] of the last batch that actually finished, for the cancelled-batch fallback. */
         this.lastCompleted = [];
         /** Covered param ids that have dedicated controls (everything else renders as an Advanced chip).
@@ -82,7 +86,8 @@ class MCreate {
         this.previewCanvas = mUI.el('div', 'm-preview-canvas');
         this.previewCanvasLabel = mUI.el('div', 'm-preview-canvas-label');
         this.previewCanvas.appendChild(this.previewCanvasLabel);
-        this.previewCanvas.appendChild(mUI.el('div', 'm-preview-canvas-bar'));
+        this.previewCanvasBar = mUI.el('div', 'm-preview-canvas-bar');
+        this.previewCanvas.appendChild(this.previewCanvasBar);
         this.previewWrap.appendChild(this.previewCanvas);
         this.pending = false;
         this.previewRendering = false;
@@ -264,8 +269,20 @@ class MCreate {
         this.previewRendering = true;
         let count = Object.keys(this.liveTiles).length;
         this.previewWrap.classList.toggle('m-preview-empty', count == 0);
-        this.previewCanvas.classList.toggle('m-preview-canvas-pending', this.pending);
-        this.previewCanvasLabel.textContent = this.pending ? 'Queued...' : 'No preview yet';
+        let job = this.trackedJob;
+        let percent = !this.reconnecting && Number.isFinite(job?.percent) ? Math.round(job.percent) : null;
+        let phases = { queued: 'Queued', loading: 'Loading', running: 'Running', finalizing: 'Saving', canceling: 'Stopping' };
+        let label = this.reconnecting ? 'Reconnecting' : job ? phases[job.phase] || 'Running' : this.pending ? 'Queued...' : 'No preview yet';
+        if (percent != null) {
+            label += ` · ${percent}%`;
+        }
+        if (!this.reconnecting && job?.step != null && job?.total_steps != null) {
+            label += ` · Step ${job.step}/${job.total_steps}`;
+        }
+        this.previewCanvas.classList.toggle('m-preview-canvas-pending', this.pending || !!job || this.reconnecting);
+        this.previewCanvasBar.classList.toggle('m-preview-canvas-measured', percent != null);
+        this.previewCanvasBar.style.setProperty('--m-job-progress', `${percent || 0}%`);
+        this.previewCanvasLabel.textContent = label;
         let box = this.previewBox();
         let ratio = count > 1 ? this.previewAspectRatio() : 1;
         let columns = MCreate.previewColumns(box.width, box.height, ratio, count, box.gap);
@@ -322,8 +339,18 @@ class MCreate {
             }
             this.renderPreviewState();
         }
-        else if (kind == 'status' && this.interruptButton) {
-            this.interruptButton.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
+        else if (kind == 'status') {
+            this.reconnecting = false;
+            this.trackedJob = data?.jobs?.find(job => job.phase == 'running') || data?.jobs?.[0] || null;
+            this.interruptButton?.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
+            this.renderPreviewState();
+        }
+        else if (kind == 'reconnecting' && !this.reconnecting) {
+            this.reconnecting = true;
+            this.clearUnfinished();
+        }
+        else if (kind == 'finished' && mGen.queueTotal == 0) {
+            this.clearUnfinished();
         }
         else if (kind == 'error') {
             // A failed batch is the same situation as a cancelled one: nothing more is coming for it.
@@ -516,8 +543,9 @@ class MCreate {
         let genBar = mUI.el('div', 'm-gen-bar');
         // Always on screen at a fixed width, only dimmed while idle. It used to appear and vanish with the
         // queue, which resized Generate under the finger: a cancel tap that landed as the batch finished
-        // hit Generate instead and queued another batch. An idle tap sends a harmless InterruptAll.
+        // hit Generate instead and queued another batch.
         this.interruptButton = mUI.el('button', 'm-interrupt-button m-interrupt-idle', '✕');
+        this.interruptButton.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
         this.interruptButton.setAttribute('aria-label', 'Cancel generation');
         this.interruptButton.addEventListener('click', () => this.doInterrupt());
         genBar.appendChild(this.interruptButton);
@@ -691,7 +719,7 @@ class MCreate {
         }
     }
 
-    /** Stops the current session's queued and running batches. */
+    /** Stops the jobs shown by the queue chip. */
     doInterrupt() {
         let action = this.beginAction(true);
         if (!action) {
@@ -806,7 +834,7 @@ class MCreate {
         });
         let send = (input) => {
             preparing = false;
-            mGen.generate(input, action.finish);
+            mGen.generate(input, action.finish, () => this.actionLock == action);
         };
         let kick = (input) => {
             if (!`${input['prompt'] || ''}`.trim() && !input['promptimages'] && mState.activePresets.length == 0) {

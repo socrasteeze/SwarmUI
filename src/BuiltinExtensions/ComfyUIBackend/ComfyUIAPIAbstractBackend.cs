@@ -316,7 +316,7 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
         }
         int nodesDone = 0;
         float curPercent = 0;
-        void yieldProgressUpdate()
+        void yieldProgressUpdate(int? step = null, int? totalSteps = null)
         {
             Logs.Verbose($"Progress [{batchId}]: {nodesDone}/{expectedNodes}, curPercent={curPercent * 100:00.0}");
             JObject toSend = new()
@@ -326,6 +326,11 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                 ["overall_percent"] = (nodesDone + curPercent) / (float)(expectedNodes + 1),
                 ["current_percent"] = curPercent
             };
+            if (step.HasValue)
+            {
+                toSend["step"] = step.Value;
+                toSend["total_steps"] = totalSteps;
+            }
             if (previewMetadata is not null)
             {
                 toSend["metadata"] = previewMetadata;
@@ -333,6 +338,7 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
             }
             takeOutput(toSend);
         }
+        string promptId = null;
         try
         {
             workflow = $"{{\"prompt\": {workflow}, \"client_id\": \"{id}\"}}";
@@ -340,7 +346,9 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
             {
                 Logs.Verbose($"Will use workflow: {JObject.Parse(workflow).ToDenseDebugString()}");
             }
-            JObject promptResult = await HttpClient.PostJSONString($"{APIAddress}/prompt", workflow, interrupt);
+            interrupt.ThrowIfCancellationRequested();
+            // Keep the submission response so a cancellation during POST can still target its prompt ID.
+            JObject promptResult = await HttpClient.PostJSONString($"{APIAddress}/prompt", workflow, Program.GlobalProgramCancel);
             if (Logs.MinimumLevel <= Logs.LogLevel.Verbose)
             {
                 Logs.Verbose($"ComfyUI prompt said: {promptResult.ToDenseDebugString()}");
@@ -357,50 +365,18 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                 }
                 throw new SwarmReadableErrorException($"ComfyUI errored: {prefix}{encoded}");
             }
-            string promptId = $"{promptResult["prompt_id"]}";
+            promptId = $"{promptResult["prompt_id"]}";
             long firstStep = 0;
-            bool hasDeletedQueueItem = false;
-            bool hasInterrupted = false;
             bool isReceivingOutputs = false;
             bool isExpectingVideo = false;
             bool isExpectingText = false;
             string currentNode = "";
             bool isMe = false;
-            // autoCanceller will be cancelled via the using to end the task and not leave it waiting when the method clears
-            using CancellationTokenSource autoCanceller = new();
-            using CancellationTokenSource interruptCanceller = CancellationTokenSource.CreateLinkedTokenSource(interrupt, autoCanceller.Token);
-            Task interruptTask = Task.Delay(TimeSpan.FromHours(72), interruptCanceller.Token);
-            async Task doInterruptNow()
-            {
-                if (!hasDeletedQueueItem)
-                {
-                    hasDeletedQueueItem = true;
-                    Logs.Debug($"ComfyUI queue-item-remove requested, promptId={promptId}");
-                    await HttpClient.PostAsync($"{APIAddress}/queue", new StringContent(new JObject() { ["delete"] = new JArray() { promptId } }.ToString()), Program.GlobalProgramCancel);
-                }
-                if (!hasInterrupted && isMe)
-                {
-                    hasInterrupted = true;
-                    Logs.Debug($"ComfyUI Interrupt requested, promptId={promptId}");
-                    await HttpClient.PostAsync($"{APIAddress}/interrupt", new StringContent(new JObject() { ["prompt_id"] = promptId }.ToString()), Program.GlobalProgramCancel);
-                }
-                await HttpClient.PostAsync($"{APIAddress}/history", new StringContent(new JObject() { ["delete"] = new JArray() { promptId } }.ToString()), Program.GlobalProgramCancel);
-            }
+            using CancellationTokenSource receiveCancel = CancellationTokenSource.CreateLinkedTokenSource(interrupt, Program.GlobalProgramCancel);
             while (true)
             {
-                if (interrupt.IsCancellationRequested && !hasInterrupted)
-                {
-                    await doInterruptNow();
-                    return;
-                }
-                Task<byte[]> getData = socket.ReceiveData(Utilities.ExtraLargeMaxReceive, Program.GlobalProgramCancel);
-                Task t = await Task.WhenAny(getData, interruptTask);
-                if (t == interruptTask)
-                {
-                    await doInterruptNow();
-                    return;
-                }
-                byte[] output = await getData;
+                receiveCancel.Token.ThrowIfCancellationRequested();
+                byte[] output = await socket.ReceiveData(Utilities.ExtraLargeMaxReceive, receiveCancel.Token);
                 if (output is not null)
                 {
                     user_input.ReceiveRawBackendData?.Invoke("comfy_websocket", output);
@@ -447,16 +423,23 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                                     nodesDone++;
                                 }
                                 curPercent = 0;
-                                hasInterrupted = false;
                                 yieldProgressUpdate();
                                 break;
                             case "progress":
                                 int max = json["data"].Value<int>("max");
-                                curPercent = json["data"].Value<float>("value") / max;
+                                float value = json["data"].Value<float>("value");
+                                curPercent = max > 0 ? value / max : 0;
                                 isReceivingOutputs = max == 12345 || max == 12346 || max == 12347;
                                 isExpectingVideo = max == 12346;
                                 isExpectingText = max == 12347;
-                                yieldProgressUpdate();
+                                if (!isReceivingOutputs && max > 0 && value >= 0 && value <= max && value == MathF.Truncate(value))
+                                {
+                                    yieldProgressUpdate((int)value, max);
+                                }
+                                else
+                                {
+                                    yieldProgressUpdate();
+                                }
                                 break;
                             case "executed":
                                 nodesDone = expectedNodes;
@@ -584,6 +567,23 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                 await HttpClient.PostAsync($"{APIAddress}/history", new StringContent(new JObject() { ["delete"] = new JArray() { promptId } }.ToString()), Program.GlobalProgramCancel);
             }
         }
+        catch (Exception ex) when (interrupt.IsCancellationRequested && !Program.GlobalProgramCancel.IsCancellationRequested
+            && ex is OperationCanceledException or WebSocketException)
+        {
+            if (!string.IsNullOrEmpty(promptId))
+            {
+                Logs.Debug($"ComfyUI targeted interrupt requested, promptId={promptId}");
+                using HttpResponseMessage queue = await HttpClient.PostAsync($"{APIAddress}/queue",
+                    Utilities.JSONContent(new JObject() { ["delete"] = new JArray(promptId) }), Program.GlobalProgramCancel);
+                using HttpResponseMessage stop = await HttpClient.PostAsync($"{APIAddress}/interrupt",
+                    Utilities.JSONContent(new JObject() { ["prompt_id"] = promptId }), Program.GlobalProgramCancel);
+                using HttpResponseMessage history = await HttpClient.PostAsync($"{APIAddress}/history",
+                    Utilities.JSONContent(new JObject() { ["delete"] = new JArray(promptId) }), Program.GlobalProgramCancel);
+                queue.EnsureSuccessStatusCode();
+                stop.EnsureSuccessStatusCode();
+                history.EnsureSuccessStatusCode();
+            }
+        }
         catch (Exception)
         {
             if (CanIdle)
@@ -594,9 +594,13 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
         }
         finally
         {
-            if (!socket.CloseStatus.HasValue)
+            if (!interrupt.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
                 ReusableSockets.Enqueue(new() { ID = id, Socket = socket });
+            }
+            else
+            {
+                socket.Dispose();
             }
             // Spoke model cache. Queued here, after the job, because this is the one point that has seen every
             // model file the job touched - checkpoint, LoRAs, VAE, encoders - whichever code path built the

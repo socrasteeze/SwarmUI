@@ -1421,9 +1421,94 @@ public class SwarmSwarmBackend : AbstractT2IBackend
     public override async Task<Image[]> Generate(T2IParamInput user_input)
     {
         user_input.ProcessPromptEmbeds(x => $"<embedding:{x}>");
-        JObject generated = SendAPIJSON("GenerateText2Image", BuildRequest(user_input)).Result;
+        JObject generated = null;
+        await RunForwardedGeneration(user_input, async request =>
+        {
+            user_input.InterruptToken.ThrowIfCancellationRequested();
+            JObject result = await HttpClient.PostJson($"{Address}/API/GenerateText2Image", request, RequestAdapter());
+            AutoThrowException(result);
+            generated = result;
+        });
+        if (generated is null)
+        {
+            return [];
+        }
         Image[] images = [.. generated["images"].Select(img => ImageFile.FromDataString(img.ToString()) as Image)];
         return images;
+    }
+
+    /// <summary>Dispatches one remote request and forwards cancellation even when no progress frames arrive.</summary>
+    private async Task RunForwardedGeneration(T2IParamInput userInput, Func<JObject, Task> run)
+    {
+        await RunWithSession(async () =>
+        {
+            if (userInput.InterruptToken.IsCancellationRequested)
+            {
+                return;
+            }
+            JObject request = BuildRequest(userInput);
+            string requestId = Guid.NewGuid().ToString("N");
+            request["forwarded_request_id"] = requestId;
+            using CancellationTokenSource waitCancel = CancellationTokenSource.CreateLinkedTokenSource(userInput.InterruptToken);
+            Task canceled = Task.Delay(Timeout.InfiniteTimeSpan, waitCancel.Token);
+            Task running = run(request);
+            try
+            {
+                if (await Task.WhenAny(running, canceled) == canceled)
+                {
+                    await InterruptForwardedGeneration(request.Value<string>("session_id"), requestId, running);
+                }
+                await running;
+            }
+            finally
+            {
+                waitCancel.Cancel();
+            }
+        });
+    }
+
+    /// <summary>Resolves a forwarded request in its original remote session and cancels only its job.</summary>
+    private async Task InterruptForwardedGeneration(string remoteSessionId, string requestId, Task running)
+    {
+        using CancellationTokenSource timeout = Utilities.TimedCancel(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (!running.IsCompleted)
+            {
+                JObject status = await HttpClient.PostJson($"{Address}/API/GetMyGenerationStatus", new()
+                {
+                    ["session_id"] = remoteSessionId,
+                    ["forwarded_request_id"] = requestId
+                }, RequestAdapter(), timeout.Token);
+                if (status["jobs"] is not JArray jobs)
+                {
+                    break;
+                }
+                if (jobs.Count == 1 && jobs[0] is JObject job && job["job_id"]?.Type == JTokenType.String)
+                {
+                    JObject result = await HttpClient.PostJson($"{Address}/API/InterruptMyGeneration", new()
+                    {
+                        ["session_id"] = remoteSessionId,
+                        ["job_ids"] = new JArray(job.Value<string>("job_id"))
+                    }, RequestAdapter(), timeout.Token);
+                    if (result["success"]?.Type == JTokenType.Boolean && result.Value<bool>("success"))
+                    {
+                        return;
+                    }
+                    break;
+                }
+                await Task.WhenAny(running, Task.Delay(250, timeout.Token));
+                timeout.Token.ThrowIfCancellationRequested();
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or Newtonsoft.Json.JsonException or OperationCanceledException)
+        {
+            // Report below without printing headers or remote response bodies.
+        }
+        if (!running.IsCompleted)
+        {
+            Logs.Warning("Could not target the forwarded generation for interruption. Check that the remote Swarm supports job cancellation.");
+        }
     }
 
     /// <inheritdoc/>
@@ -1439,9 +1524,9 @@ public class SwarmSwarmBackend : AbstractT2IBackend
             return;
         }
         user_input.ProcessPromptEmbeds(x => $"<embedding:{x}>");
-        await RunWithSession(async () =>
+        await RunForwardedGeneration(user_input, async request =>
         {
-            ClientWebSocket websocket = await NetworkBackendUtils.ConnectWebsocket(Address, "API/GenerateText2ImageWS", ws =>
+            using ClientWebSocket websocket = await NetworkBackendUtils.ConnectWebsocket(Address, "API/GenerateText2ImageWS", ws =>
             {
                 if (!string.IsNullOrWhiteSpace(Settings.AuthorizationHeader))
                 {
@@ -1461,15 +1546,11 @@ public class SwarmSwarmBackend : AbstractT2IBackend
                     }
                 }
             });
-            await websocket.SendJson(BuildRequest(user_input), API.WebsocketTimeout);
+            user_input.InterruptToken.ThrowIfCancellationRequested();
+            await websocket.SendJson(request, API.WebsocketTimeout);
             Logs.Debug($"[{HandlerTypeData.Name}] WebSocket connected, remote backend {LinkedRemoteBackendID} should begin generating...");
             while (true)
             {
-                if (user_input.InterruptToken.IsCancellationRequested)
-                {
-                    // TODO: This will require separate remote sessions per-user for multiuser support
-                    await HttpClient.PostJson($"{Address}/API/InterruptAll", new() { ["session_id"] = Session, ["other_sessions"] = false }, RequestAdapter());
-                }
                 JObject response = await websocket.ReceiveJson(Utilities.ExtraLargeMaxReceive, true);
                 if (response is not null)
                 {

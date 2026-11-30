@@ -246,12 +246,17 @@ public class API
     public static TimeSpan WebsocketTimeout = TimeSpan.FromMinutes(2); // TODO: Configurable timeout
 
     /// <summary>Helper to run simple websocket-multiresult action API calls.</summary>
-    public static async Task RunWebsocketHandlerCallWS<T>(Func<Session, T, Action<JObject>, bool, Task> handler, Session session, T val, WebSocket socket)
+    public static async Task RunWebsocketHandlerCallWS<T>(Func<Session, T, Action<JObject>, bool, Task> handler, Session session, T val, WebSocket socket, SemaphoreSlim generationSendLock = null)
     {
         ConcurrentQueue<JObject> outputs = new();
         AsyncAutoResetEvent signal = new(false);
+        int disconnected = 0;
         void takeOutput(JObject obj)
         {
+            if (Volatile.Read(ref disconnected) != 0)
+            {
+                return;
+            }
             if (obj is not null)
             {
                 outputs.Enqueue(obj);
@@ -262,11 +267,42 @@ public class API
         Task _ = t.ContinueWith((t) => signal.Set());
         while (!t.IsCompleted || outputs.Any())
         {
-            while (outputs.TryDequeue(out JObject output))
+            try
             {
-                await socket.SendJson(output, WebsocketTimeout);
+                if (generationSendLock is not null && socket.State != WebSocketState.Open)
+                {
+                    break;
+                }
+                while (outputs.TryDequeue(out JObject output))
+                {
+                    if (generationSendLock is null)
+                    {
+                        await socket.SendJson(output, WebsocketTimeout);
+                        continue;
+                    }
+                    // Several generation requests can share a socket. WebSocket accepts one send at a time.
+                    await generationSendLock.WaitAsync(Program.GlobalProgramCancel);
+                    try
+                    {
+                        await socket.SendJson(output, WebsocketTimeout);
+                    }
+                    finally
+                    {
+                        generationSendLock.Release();
+                    }
+                }
+            }
+            catch (Exception ex) when (generationSendLock is not null && ex is (WebSocketException or OperationCanceledException or InvalidOperationException or IOException))
+            {
+                break;
             }
             await signal.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        Volatile.Write(ref disconnected, 1);
+        outputs.Clear();
+        if (!t.IsCompleted)
+        {
+            await Task.WhenAny(t);
         }
         if (t.IsFaulted)
         {

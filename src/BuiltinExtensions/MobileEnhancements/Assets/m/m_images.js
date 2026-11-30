@@ -102,8 +102,11 @@ class MImages {
     /** WS frame handling: the live tiles belong to mCreate, so all this surface needs to know is that
      * new files exist and the history listing is stale. */
     onFrame(kind, data) {
-        if (kind == 'image' || kind == 'wake') {
+        if (kind == 'image' || kind == 'wake' || kind == 'finished') {
             this.dirty = true;
+            if (kind != 'image' && this.panel && this.panel.classList.contains('m-tab-active') && !document.hidden) {
+                this.refresh();
+            }
         }
     }
 

@@ -213,6 +213,7 @@ namespace SwarmUI.Text2Image
             {
                 return;
             }
+            user_input.InterruptToken = claim.InterruptToken;
             long prepTime = Environment.TickCount64;
             int numImagesGenned = 0;
             long lastGenTime = Environment.TickCount64;
@@ -296,6 +297,10 @@ namespace SwarmUI.Text2Image
                 setError("Timeout! All backends are occupied with other tasks.");
                 return;
             }
+            catch (OperationCanceledException) when (claim.ShouldCancel)
+            {
+                return;
+            }
             finally
             {
                 claim.Complete(backendWaits: 1);
@@ -329,6 +334,21 @@ namespace SwarmUI.Text2Image
                         }
                         else
                         {
+                            if (claim.JobKind is not null && obj is JObject progress && !progress.ContainsKey("preview")
+                                && (progress.ContainsKey("overall_percent") || progress.ContainsKey("current_percent")))
+                            {
+                                static double? percent(JToken value)
+                                {
+                                    if (value?.Type is JTokenType.Integer or JTokenType.Float && double.IsFinite(value.Value<double>()))
+                                    {
+                                        return Math.Clamp(value.Value<double>() * 100, 0, 100);
+                                    }
+                                    return null;
+                                }
+                                static int? step(JToken value) => value?.Type == JTokenType.Integer ? value.Value<int>() : null;
+                                claim.Progress = new(percent(progress["overall_percent"]), percent(progress["current_percent"]),
+                                    step(progress["step"]), step(progress["total_steps"]), progress.ContainsKey("status_note"));
+                            }
                             output(new JObject() { ["gen_progress"] = (JToken)obj });
                         }
                     });
@@ -337,7 +357,10 @@ namespace SwarmUI.Text2Image
                         if (claim.ShouldCancel)
                         {
                             Logs.Info("Generation session interrupted.");
-                            setError("Generation session interrupted.");
+                            if (!claim.JobInterruptRequested)
+                            {
+                                setError("Generation session interrupted.");
+                            }
                         }
                         else
                         {
@@ -366,7 +389,7 @@ namespace SwarmUI.Text2Image
                         ex = e2;
                     }
                 }
-                if (ex is AbstractBackend.PleaseRedirectException)
+                if (ex is AbstractBackend.PleaseRedirectException && !claim.ShouldCancel)
                 {
                     claim.Extend(gens: 1);
                     await CreateImageTask(user_input, batchId, claim, output, setError, isWS, backendTimeoutMin, saveImages, false);
@@ -381,7 +404,7 @@ namespace SwarmUI.Text2Image
                     setError($"{ex2.Message}");
                     return;
                 }
-                else if (ex is TaskCanceledException)
+                else if (ex is TaskCanceledException || (ex is OperationCanceledException && claim.ShouldCancel))
                 {
                     return;
                 }

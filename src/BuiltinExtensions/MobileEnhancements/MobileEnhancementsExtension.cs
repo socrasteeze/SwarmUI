@@ -98,10 +98,78 @@ public class MobileEnhancementsExtension : Extension
         OtherAssets.Add("Assets/m/m_images.js");
         OtherAssets.Add("Assets/m/m_models.js");
         OtherAssets.Add("Assets/m/m_app.js");
+        API.RegisterAPICall(GetMyGenerationStatus, false, Permissions.FundamentalGenerateTabAccess);
+        API.RegisterAPICall(InterruptMyGeneration, true, Permissions.BasicImageGeneration);
         API.RegisterAPICall(GetSimpleAutocompletions, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(SimpleImageBrowserAPI.ListSimpleImageFolder, false, SimpleImageBrowserAPI.BrowsePermission);
         API.RegisterAPICall(SimpleImageBrowserAPI.ReadSimpleImage, false, SimpleImageBrowserAPI.BrowsePermission);
         API.RegisterAPICall(SimpleControlNetAPI.GetSimpleControlNetCapabilities, false, Permissions.ParamControlNet);
+    }
+
+    /// <summary>Returns one entry per active generation request owned by the caller.</summary>
+    [API.APIDescription("List the caller's active generation and grid jobs. Percent values represent the latest workflow in a job and are null when unknown.",
+        """
+            "count": 1,
+            "jobs": [{ "job_id": "<id>", "request_id": "<id>", "kind": "generation", "phase": "running", "percent": 42, "current_percent": 60, "step": 12, "total_steps": 20 }]
+        """)]
+    public Task<JObject> GetMyGenerationStatus(Session session,
+        [API.APIParameter("Optional forwarding correlation ID. Limits lookup to the calling session.")] string forwarded_request_id = "")
+    {
+        IEnumerable<Session> sessions = string.IsNullOrEmpty(forwarded_request_id) ? session.User.CurrentSessions.Values : [session];
+        JArray jobs = [];
+        foreach (Session ownedSession in sessions)
+        {
+            foreach (Session.GenClaim claim in ownedSession.Claims.Values)
+            {
+                if (claim.JobId is null || (!string.IsNullOrEmpty(forwarded_request_id) && Volatile.Read(ref claim.ForwardedRequestId) != forwarded_request_id))
+                {
+                    continue;
+                }
+                bool running = Volatile.Read(ref claim.LiveGens) > 0;
+                Session.GenClaim.JobProgress progress = running ? claim.Progress : null;
+                string phase = claim.ShouldCancel ? "canceling" : claim.IsFinalizing ? "finalizing"
+                    : progress?.IsLoading == true ? "loading" : running ? "running" : "queued";
+                long requestId = Interlocked.Read(ref claim.RequestId);
+                jobs.Add(new JObject()
+                {
+                    ["job_id"] = claim.JobId,
+                    ["request_id"] = requestId == 0 ? null : $"{requestId}",
+                    ["kind"] = claim.JobKind,
+                    ["phase"] = phase,
+                    ["percent"] = progress?.Percent,
+                    ["current_percent"] = progress?.CurrentPercent,
+                    ["step"] = progress?.Step,
+                    ["total_steps"] = progress?.TotalSteps
+                });
+            }
+        }
+        return Task.FromResult(new JObject() { ["count"] = jobs.Count, ["jobs"] = jobs });
+    }
+
+    /// <summary>Interrupts the requested jobs if they are still active and belong to the caller.</summary>
+    [API.APIDescription("Interrupt the caller's matching generation or grid jobs. Missing and already-completed jobs are ignored.",
+        """
+            "success": true
+        """)]
+    public Task<JObject> InterruptMyGeneration(Session session,
+        [API.APIParameter("Active job IDs from GetMyGenerationStatus.")] string[] job_ids)
+    {
+        if (job_ids is null || job_ids.Length == 0 || job_ids.Any(id => !Guid.TryParseExact(id, "N", out _)))
+        {
+            return Task.FromResult(new JObject() { ["error"] = "Supply valid generation job IDs." });
+        }
+        HashSet<string> ids = new(job_ids, StringComparer.Ordinal);
+        foreach (Session ownedSession in session.User.CurrentSessions.Values)
+        {
+            foreach (Session.GenClaim claim in ownedSession.Claims.Values)
+            {
+                if (claim.JobId is not null && ids.Contains(claim.JobId))
+                {
+                    claim.Cancel(byJob: true);
+                }
+            }
+        }
+        return Task.FromResult(new JObject() { ["success"] = true });
     }
 
     /// <summary>Returns the current user's autocomplete word list for the standalone client. This endpoint is

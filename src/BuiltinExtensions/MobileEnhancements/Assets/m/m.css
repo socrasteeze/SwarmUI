@@ -841,6 +841,10 @@ button.m-header-link {
 .m-preview-canvas-pending .m-preview-canvas-bar {
     visibility: visible;
 }
+.m-preview-canvas-bar.m-preview-canvas-measured {
+    background: linear-gradient(90deg, var(--emphasis) var(--m-job-progress), var(--border-color) var(--m-job-progress));
+    animation: none;
+}
 @keyframes m-pending-slide {
     from { background-position: -60% 0; }
     to { background-position: 160% 0; }

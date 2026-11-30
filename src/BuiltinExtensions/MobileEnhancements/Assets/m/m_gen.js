@@ -2,7 +2,7 @@
  * One long-lived WebSocket to GenerateText2ImageWS, reused across batches (the server keeps listening after a
  * batch; socket_intention 'close' is a 2s grace notice, not a close). The socket is treated as a lossy
  * accelerator, never the source of truth: on socket death with work outstanding we fall back to polling
- * GetCurrentStatus, and on page wake we poll + let the Images tab refresh history to pick up missed finals. */
+ * GetMyGenerationStatus. Polls also recover jobs started in an earlier tab or session. */
 class MGenSocket {
 
     constructor() {
@@ -10,12 +10,20 @@ class MGenSocket {
         this.socket = null;
         /** The response callback for the latest batch on the reusable socket. */
         this.socketAck = null;
-        /** Aggregate queue counters from the latest status frame. */
+        /** Number of active jobs in the latest status response. */
         this.queueTotal = 0;
+        /** Last confirmed jobs, or null while status is unknown. */
+        this.jobs = null;
+        /** Last confirmed job IDs, retained through transport loss. */
+        this.lastJobs = [];
+        /** Jobs acknowledged by the socket since the last status request began. */
+        this.acknowledgedJobs = new Set();
         /** Interval handle for the no-socket status polling fallback. */
         this.pollTimer = null;
         /** True while a fallback status request is in flight. */
         this.pollInFlight = false;
+        /** A new reconciliation was requested during the current poll. */
+        this.pollAgain = false;
         /** Screen wake lock sentinel while generating, or null. */
         this.wakeLock = null;
         /** Timestamp of the last haptic pulse (debounce). */
@@ -45,81 +53,138 @@ class MGenSocket {
         }
     }
 
-    /** Sends one generation batch. Reuses the open socket when possible, else opens a fresh one via
-     * makeWSRequest (which injects session_id and handles invalid-session retry on open). */
-    generate(input, onSettled) {
+    /** Sends one generation batch. A failed send leaves acceptance unknown. */
+    generate(input, onSettled, canSend) {
         this.acquireWakeLock();
-        if (this.socket && this.socket.readyState == WebSocket.OPEN) {
+        if (this.socket && this.socket.readyState == WebSocket.OPEN && !this.socketAck.finish) {
             let data = Object.assign({}, input);
             data['session_id'] = session_id;
             this.socketAck.finish = onSettled;
-            this.socketAck.reused = true;
             try {
                 this.socket.send(JSON.stringify(data));
             }
             catch (err) {
                 this.socketAck.finish = null;
                 onSettled?.();
-                this.failed(err);
+                this.socket = null;
+                this.reconnect();
             }
             return;
         }
-        this.socketAck = { finish: onSettled, reused: false };
-        this.socket = this.openGenerationSocket('GenerateText2ImageWS', input, this.socketAck);
-        // The watcher is bound to the socket it was started for. Without that binding it tested `this.socket`,
-        // which any other code path could null (onWake does) - and the null test then failed, so it
-        // rescheduled itself forever. Every socket the session ever opened left one of those behind, each
-        // waking every 2 seconds for the life of the page.
-        let watched = this.socket;
-        let closeWatch = () => {
-            if (this.socket != watched) {
-                return;
-            }
-            if (!watched || watched.readyState == WebSocket.CLOSED) {
-                this.socket = null;
-                this.startPollingIfBusy();
-                return;
-            }
-            setTimeout(closeWatch, 2000);
-        };
-        setTimeout(closeWatch, 2000);
+        this.socketAck = { finish: onSettled };
+        this.socket = this.openGenerationSocket('GenerateText2ImageWS', input, this.socketAck, canSend);
     }
 
     /** Opens a generation socket and settles the button action on its first response or error. */
-    openGenerationSocket(route, input, ack) {
+    openGenerationSocket(route, input, ack, canSend) {
         let settle = () => {
             let finish = ack.finish;
             ack.finish = null;
             finish?.();
         };
-        let fail = err => {
-            settle();
-            this.failed(err);
-        };
         try {
-            return makeWSRequest(route, input, data => {
-                // The server sends status when it claims a batch. On a reused socket, progress and images
-                // may still belong to an earlier batch. A close notice does not acknowledge a new batch.
-                if (!data.socket_intention && (!ack.reused || data.status)) {
+            let address = getWSAddress();
+            if (!address) {
+                throw new Error('WebSocket address unavailable');
+            }
+            let socket = new WebSocket(`${address}/API/${route}`);
+            let disconnected = false;
+            let expectedClose = false;
+            let lost = () => {
+                if (disconnected) {
+                    return;
+                }
+                disconnected = true;
+                if (this.socket == socket) {
+                    this.socket = null;
+                }
+                settle();
+                this.reconnect();
+            };
+            socket.onopen = () => {
+                if (canSend && !canSend()) {
+                    expectedClose = true;
+                    settle();
+                    socket.close();
+                    return;
+                }
+                try {
+                    socket.send(JSON.stringify(Object.assign({}, input, { 'session_id': session_id })));
+                }
+                catch (err) {
+                    lost();
+                }
+            };
+            socket.onmessage = event => {
+                if (disconnected) {
+                    return;
+                }
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                }
+                catch (err) {
+                    lost();
+                    socket.close();
+                    return;
+                }
+                if (data.error) {
+                    if (!data.job_id) {
+                        settle();
+                    }
+                    if (data.error_id == 'invalid_session_id') {
+                        lost();
+                        return;
+                    }
+                    this.failed(data.error);
+                    return;
+                }
+                if (data.status && data.job_id) {
+                    expectedClose = false;
+                    this.acknowledgedJobs.add(data.job_id);
                     settle();
                 }
+                if (data.socket_intention == 'close' || data.success == 'complete') {
+                    expectedClose = true;
+                }
                 this.handleFrame(data);
-            }, 0, fail);
+            };
+            socket.onerror = lost;
+            socket.onclose = event => {
+                if (expectedClose && event?.wasClean && !ack.finish) {
+                    disconnected = true;
+                    if (this.socket == socket) {
+                        this.socket = null;
+                    }
+                    this.pollStatus();
+                    return;
+                }
+                lost();
+            };
+            return socket;
         }
         catch (err) {
-            fail(err);
+            settle();
+            this.reconnect();
             return null;
         }
     }
 
-    /** Surfaces a failed generation. This must show the error itself: passing an errorHandle to
-     * makeWSRequest REPLACES that helper's default showError path, so anything this swallows is gone.
-     * Emitting to listeners is not enough - nothing was subscribed to 'error', which is why a failing
-     * generation used to look like the Generate button doing nothing at all. */
+    /** Looks for work after a transport loss without resending the request. */
+    reconnect() {
+        this.jobs = null;
+        this.emit('reconnecting', null);
+        this.pollStatus();
+        this.startPollingIfBusy();
+    }
+
+    /** Surfaces a generation failure reported by the server. */
     failed(err) {
         console.error('generation failed', err);
         this.releaseWakeLock();
-        this.stopPolling();
+        this.jobs = null;
+        this.pollStatus();
+        this.startPollingIfBusy();
         this.emit('error', err);
         try {
             showError(`Generation failed: ${err}`);
@@ -129,7 +194,7 @@ class MGenSocket {
         }
     }
 
-    /** Handles one inbound WS frame (makeWSRequest already routes {error} frames to the error handler). */
+    /** Handles a generation frame from an active socket. */
     handleFrame(data) {
         if (data.status) {
             this.applyStatus(data);
@@ -153,74 +218,84 @@ class MGenSocket {
         }
     }
 
-    /** Applies a status object (from a WS frame or a GetCurrentStatus poll). */
+    /** Generation socket status is a prompt to reconcile the authoritative job list. */
     applyStatus(data) {
-        let s = data.status || {};
-        this.queueTotal = (s.waiting_gens || 0) + (s.live_gens || 0) + (s.waiting_backends || 0);
-        if (this.queueTotal == 0) {
-            this.releaseWakeLock();
-            this.stopPolling();
-        }
-        this.emit('status', data);
+        this.pollStatus();
     }
 
-    /** Interrupts everything this user has queued or running in this session.
-     *
-     * `onSettled` runs on both outcomes, so a caller can restore its button without having to guess which
-     * one happened. Both outcomes also re-poll status: on success that is how the queue count reaches zero
-     * without waiting for the next frame, and on failure it is the only thing that puts the count back to
-     * what the server actually has. The caller clears its unfinished tiles optimistically, and a failed
-     * interrupt means the batch is still running - the tiles rebuild themselves from the next progress
-     * frame (getLiveTile recreates a missing key), so status is the part that needs saying out loud.
-     *
-     * Before this had an error branch it was a 3-argument call, which meant a refused interrupt went to the
-     * global error path while the button, the queue count and the cleared preview all still claimed it had
-     * worked. */
+    /** Cancels only the jobs shown by the queue or acknowledged on this tab. */
     interrupt(onSettled) {
-        let settle = () => {
-            if (onSettled) {
-                onSettled();
-            }
-        };
-        genericRequest('InterruptAll', { 'other_sessions': false }, data => {
-            settle();
+        let ids = [...new Set([...(this.jobs || this.lastJobs).map(job => job.job_id), ...this.acknowledgedJobs])];
+        if (!ids.length) {
+            onSettled?.();
+            this.pollStatus();
+            return;
+        }
+        genericRequest('InterruptMyGeneration', { 'job_ids': ids }, data => {
+            onSettled?.();
             this.pollStatus();
         }, 0, error => {
-            settle();
+            onSettled?.();
             this.pollStatus();
             mUI.warn(`Could not interrupt: ${error}`);
         });
     }
 
-    /** One-shot status poll (used when no socket is open to push status for free). */
+    /** Reconciles the user's jobs, even when a socket appears open. */
     pollStatus() {
+        if (document.hidden || typeof session_id == 'undefined' || !session_id) {
+            return false;
+        }
         if (this.pollInFlight) {
+            this.pollAgain = true;
             return false;
         }
         this.pollInFlight = true;
-        genericRequest('GetCurrentStatus', {}, data => {
+        let acknowledged = [...this.acknowledgedJobs];
+        genericRequest('GetMyGenerationStatus', {}, data => {
             this.pollInFlight = false;
-            this.applyStatus(data);
+            if (!Array.isArray(data.jobs) || typeof data.count != 'number') {
+                this.jobs = null;
+                this.emit('reconnecting', null);
+                this.startPollingIfBusy();
+                return;
+            }
+            let previous = [...this.lastJobs.map(job => job.job_id), ...acknowledged];
+            for (let id of acknowledged) {
+                this.acknowledgedJobs.delete(id);
+            }
+            this.jobs = data.jobs;
+            this.lastJobs = data.jobs;
+            this.queueTotal = data.count;
+            let activeIds = new Set(this.jobs.map(job => job.job_id));
+            if (previous.some(id => !activeIds.has(id))) {
+                this.emit('finished', null);
+            }
+            if (this.queueTotal == 0) {
+                this.releaseWakeLock();
+                this.stopPolling();
+            }
+            this.emit('status', data);
             this.startPollingIfBusy();
+            if (this.pollAgain) {
+                this.pollAgain = false;
+                this.pollStatus();
+            }
         }, 0, error => {
             this.pollInFlight = false;
+            this.jobs = null;
+            this.emit('reconnecting', null);
             console.error('status poll failed', error);
-            showError(error);
+            this.pollAgain = false;
             this.startPollingIfBusy();
         }, 15000);
         return true;
     }
 
-    /** Starts the 3s status polling fallback if work may be outstanding. */
+    /** Keeps one foreground polling loop while work is active or status is unknown. */
     startPollingIfBusy() {
-        if (this.queueTotal > 0 && !this.pollTimer && !document.hidden && (!this.socket || this.socket.readyState != WebSocket.OPEN)) {
-            this.pollTimer = setInterval(() => {
-                if (document.hidden || (this.socket && this.socket.readyState == WebSocket.OPEN)) {
-                    this.stopPolling();
-                    return;
-                }
-                this.pollStatus();
-            }, 3000);
+        if ((this.jobs == null || this.queueTotal > 0) && !this.pollTimer && !document.hidden) {
+            this.pollTimer = setInterval(() => this.pollStatus(), 3000);
         }
     }
 
@@ -232,17 +307,14 @@ class MGenSocket {
         }
     }
 
-    /** On page wake: the socket may have died silently (iOS kills sockets on lock/app-switch). Poll once and
-     * let listeners (Images tab) refresh history for any finals that arrived while asleep. */
+    /** Reconciles after the page becomes visible, regardless of socket state. */
     onWake() {
         if (document.hidden || typeof session_id == 'undefined' || !session_id) {
             return;
         }
-        if (!this.socket || this.socket.readyState != WebSocket.OPEN) {
-            this.socket = null;
-            this.pollStatus();
-            this.emit('wake', null);
-        }
+        this.emit('wake', null);
+        this.pollStatus();
+        this.startPollingIfBusy();
         if (this.queueTotal > 0) {
             this.acquireWakeLock();
         }
@@ -264,13 +336,13 @@ class MGenSocket {
         return MState.toList(vals).length;
     }
 
-    /** Runs a grid generation over the same WS helper. axes = [{mode, vals}] (vals comma-joined string).
+    /** Runs a grid generation over its own socket. axes = [{mode, vals}] (vals comma-joined string).
      * opts.rows: preferred contact-sheet row count (0/omitted = Auto). Auto places the axis with the most
      * values first so the sheet is horizontal or square, never vertical (fork owner's rule). A positive
      * rows value prefers that many values on Y when two+ axes are set, and is forwarded as gridRows so a
      * single-axis run can still reshape the contact sheet. Output lands in normal history under the fixed
      * `m-grid` folder - there is no per-run timestamp in the name. */
-    runGrid(baseParams, axes, opts = {}, onSettled) {
+    runGrid(baseParams, axes, opts = {}, onSettled, canSend) {
         let rows = opts && opts.rows ? parseInt(opts.rows, 10) || 0 : 0;
         let sorted;
         if (rows > 0 && axes.length >= 2) {
@@ -316,7 +388,7 @@ class MGenSocket {
             input['gridRows'] = rows;
         }
         this.acquireWakeLock();
-        this.openGenerationSocket('GridGenRun', input, { finish: onSettled, reused: false });
+        this.openGenerationSocket('GridGenRun', input, { finish: onSettled }, canSend);
     }
 
     /** Debounced haptic pulse on image completion. */

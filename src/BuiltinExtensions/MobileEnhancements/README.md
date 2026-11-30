@@ -22,7 +22,13 @@ A Models card trigger shows two whole lines, then an ellipsis. **more** opens th
 
 **Skip Navigation** moves keyboard focus into the main content. Model and History tiles support Enter and Space. Open sheets and the History viewer contain Tab navigation; Escape closes them and restores focus. The History viewer also supports Left and Right arrow navigation. Sheets, toasts, preview indicators, and viewer travel honor the device's reduced-motion setting.
 
-Genpage applies the saved mobile/desktop layout choice before first paint. The standalone client's fallback status polling pauses while hidden and reconciles the queue when the app returns. These changes require a server restart and client cache refresh before a running Release installation adopts them.
+Genpage applies the saved mobile/desktop layout choice before first paint.
+
+## /simple generation reconnect
+
+Each Simple tab opens a fresh session. The queue chip counts active generation and GridGen requests for the signed-in user, including work started before the tab opened. The Create canvas shows the job phase and the latest workflow percent or step when available. Status polling pauses while the page is hidden and resumes on return, even if the old socket appears open. After a disconnect, saved outputs appear in Images when the job completes.
+
+The cancel button sends the tracked job IDs to the server. Forwarded jobs require a remote Swarm build that supports job cancellation. The hub requires a restart to load the new API routes and Release-cached assets. Refresh Simple with its cache bypassed after the restart if the asset version has not changed.
 
 ## /simple model favorites
 

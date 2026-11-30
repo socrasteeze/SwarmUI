@@ -303,7 +303,7 @@ Smallest scope: [browsers.js](../src/wwwroot/js/genpage/helpers/browsers.js:428)
 - Genpage's bottom-panel drag writes height on each touch event. Coalesce to the latest coordinates once per frame while preserving follow-finger behavior. Avoid replacing upstream's panel system.
 - Genpage updates progress and preview images per message. Measure message rate first. If needed, coalesce intermediate display work per batch while always delivering final images, errors, and completion state.
 - `/simple` animates preview progress through a 300 ms width transition. Evaluate a left-origin `scaleX` progress strip and preserve visible progress under reduced-motion preferences.
-- `/simple`'s 3-second fallback status interval has no in-flight guard. Prevent overlapping requests on slow links and retain correct foreground/wake behavior.
+- `/simple` has one foreground status interval with an in-flight guard. Status covers the user's active jobs and refreshes on wake. Close/reopen and backend interruption still need live verification.
 
 Mostly extension-local, except the Genpage drag and preview paths. Low to medium implementation risk; generation state correctness is the main regression concern. Validate background/foreground transitions, interrupted requests, final-image replacement, multiple batches, and rapid gestures.
 

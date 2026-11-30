@@ -8,6 +8,8 @@ class MApp {
     init() {
         try {
             mState.load();
+            session_id = null;
+            this.wireHeader();
             getSession(() => {
                 genericRequest('ListT2IParams', { 'compact': true }, data => {
                     mState.loadParamMeta(data);
@@ -36,7 +38,6 @@ class MApp {
             mUI.registerTab('more', p => this.buildMore(p), null);
             mUI.initRouter();
             mUI.initKeyboardWatch();
-            this.wireHeader();
             this.watchForUpdate();
         }
         catch (e) {
@@ -56,7 +57,11 @@ class MApp {
     wireHeader() {
         let chip = document.querySelector('.m-queue-chip');
         mGen.onFrame((kind, data) => {
-            if (kind == 'status' && chip) {
+            if (kind == 'reconnecting' && chip) {
+                chip.textContent = 'Reconnecting';
+                chip.style.display = '';
+            }
+            else if (kind == 'status' && chip) {
                 chip.textContent = `${mGen.queueTotal}`;
                 chip.style.display = mGen.queueTotal > 0 ? '' : 'none';
             }

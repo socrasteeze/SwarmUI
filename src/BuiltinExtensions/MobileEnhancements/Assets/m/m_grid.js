@@ -326,7 +326,7 @@ class MGrid {
                 // More than three axes still forces Just Images inside outputType().
                 this.composite = MGrid.loadComposite();
                 let outputType = this.outputType();
-                mGen.runGrid(base, axes, { 'rows': this.rows, 'outputType': outputType }, action.finish);
+                mGen.runGrid(base, axes, { 'rows': this.rows, 'outputType': outputType }, action.finish, () => mCreate.actionLock == action);
                 let sheet = outputType == 'Just Images' ? ' No combined grid image.' : '';
                 mUI.note(`Grid started: ${this.totalImages()} images.${sheet}`);
                 onStarted();

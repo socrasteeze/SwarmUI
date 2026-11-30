@@ -1311,8 +1311,8 @@ check('four varying axes still start, as Just Images, and the count says there i
 
 const wiredOutput = await page.evaluate(() => {
     let sent = [];
-    let previous = window.makeWSRequest;
-    window.makeWSRequest = (route, data) => { sent.push({ route, outputType: data.outputType, axes: data.gridAxes.length }); };
+    let previous = mGen.openGenerationSocket;
+    mGen.openGenerationSocket = (route, data) => { sent.push({ route, outputType: data.outputType, axes: data.gridAxes.length }); };
     window.__realRunGrid({ prompt: 'a cat' }, [
         { mode: 'steps', vals: '20,30' },
         { mode: 'cfgscale', vals: '1,2' },
@@ -1325,7 +1325,7 @@ const wiredOutput = await page.evaluate(() => {
         { mode: 'scheduler', vals: 'normal,karras' }
     ], { outputType: 'Just Images' });
     window.__realRunGrid({ prompt: 'a cat' }, [{ mode: 'steps', vals: '20,30' }], {});
-    window.makeWSRequest = previous;
+    mGen.openGenerationSocket = previous;
     return sent;
 });
 check('runGrid sends Grid Image, Just Images, or Grid Image when the caller omits it',

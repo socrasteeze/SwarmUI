@@ -87,9 +87,9 @@ public class Session : IEquatable<Session>
     public TimeSpan TimeSinceLastUsed => TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref LastUsedTime));
 
     /// <summary>Use "using <see cref="GenClaim"/> claim = session.Claim(image_count);" to track generation requests pending on this session.</summary>
-    public GenClaim Claim(int gens = 0, int modelLoads = 0, int backendWaits = 0, int liveGens = 0)
+    public GenClaim Claim(int gens = 0, int modelLoads = 0, int backendWaits = 0, int liveGens = 0, string jobKind = null)
     {
-        return new(this, gens, modelLoads, backendWaits, liveGens);
+        return new(this, gens, modelLoads, backendWaits, liveGens, jobKind);
     }
 
     /// <summary>Helper to claim an amount of generations and dispose it automatically cleanly.</summary>
@@ -104,24 +104,71 @@ public class Session : IEquatable<Session>
         /// <summary>The relevant original session.</summary>
         public Session Sess;
 
-        /// <summary>Cancel token that cancels if the user wants to interrupt all generations.</summary>
-        public CancellationToken InterruptToken;
+        /// <summary>Cancel token shared by the queue and all backend work for this claim.</summary>
+        public readonly CancellationToken InterruptToken;
 
-        /// <summary>Token source to interrupt just this claim's set.</summary>
-        public CancellationTokenSource LocalClaimInterrupt = new();
+        /// <summary>Cancellation source linked to the session interrupt.</summary>
+        private readonly CancellationTokenSource ClaimInterrupt;
+
+        /// <summary>Serializes cancellation with disposal.</summary>
+        private readonly object LifetimeLock = new();
+
+        /// <summary>Whether this claim has completed and been removed.</summary>
+        private bool Disposed;
 
         /// <summary>Unique claim ID from an incremental number.</summary>
         public long ID = Interlocked.Increment(ref ClaimID);
 
-        /// <summary>If true, the running generations should stop immediately.</summary>
-        public bool ShouldCancel => InterruptToken.IsCancellationRequested || LocalClaimInterrupt.IsCancellationRequested;
+        /// <summary>Opaque job ID for tracked generation requests.</summary>
+        public readonly string JobId;
 
-        public GenClaim(Session session, int gens, int modelLoads, int backendWaits, int liveGens)
+        /// <summary>Public job kind, or null for claims that only provide internal counters.</summary>
+        public readonly string JobKind;
+
+        /// <summary>Identifier of the validated generation request.</summary>
+        public long RequestId;
+
+        /// <summary>Correlation ID set by a forwarding Swarm, when supplied.</summary>
+        public string ForwardedRequestId;
+
+        /// <summary>Whether generation tasks have ended and output assembly is in progress.</summary>
+        public volatile bool IsFinalizing;
+
+        /// <summary>Most recent scalar progress reported by an active batch of the job.</summary>
+        public volatile JobProgress Progress;
+
+        /// <summary>Whether an explicit job interrupt was requested.</summary>
+        public volatile bool JobInterruptRequested;
+
+        /// <summary>Scalar progress for an individual workflow in a generation request.</summary>
+        public sealed record JobProgress(double? Percent, double? CurrentPercent, int? Step, int? TotalSteps, bool IsLoading);
+
+        /// <summary>If true, the running generations should stop immediately.</summary>
+        public bool ShouldCancel => InterruptToken.IsCancellationRequested;
+
+        /// <summary>Registers a claim and captures the session's current interrupt token.</summary>
+        public GenClaim(Session session, int gens, int modelLoads, int backendWaits, int liveGens, string jobKind)
         {
             Sess = session;
-            InterruptToken = session.SessInterrupt.Token;
+            ClaimInterrupt = CancellationTokenSource.CreateLinkedTokenSource(session.SessInterrupt.Token);
+            InterruptToken = ClaimInterrupt.Token;
+            JobKind = jobKind;
+            JobId = jobKind is null ? null : Guid.NewGuid().ToString("N");
             Extend(gens, modelLoads, backendWaits, liveGens);
             session.Claims[ID] = this;
+        }
+
+        /// <summary>Stops this claim if it is still active.</summary>
+        public void Cancel(bool byJob = false)
+        {
+            lock (LifetimeLock)
+            {
+                if (!Disposed)
+                {
+                    JobInterruptRequested |= byJob;
+                    ClaimInterrupt.Cancel();
+                }
+            }
         }
 
         /// <summary>Increase the size of the claim.</summary>
@@ -146,9 +193,17 @@ public class Session : IEquatable<Session>
         /// <summary>Internal dispose route, called by 'using' statements.</summary>
         public void Dispose()
         {
-            Complete(WaitingGenerations, LoadingModels, WaitingBackends, LiveGens);
-            Sess.Claims.TryRemove(ID, out _);
-            LocalClaimInterrupt.Dispose();
+            lock (LifetimeLock)
+            {
+                if (Disposed)
+                {
+                    return;
+                }
+                Disposed = true;
+                Sess.Claims.TryRemove(ID, out _);
+                Complete(WaitingGenerations, LoadingModels, WaitingBackends, LiveGens);
+                ClaimInterrupt.Dispose();
+            }
             GC.SuppressFinalize(this);
         }
 

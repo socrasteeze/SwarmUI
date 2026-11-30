@@ -6,7 +6,8 @@ import { dirname, resolve } from 'path';
 import vm from 'vm';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const SOURCE = readFileSync(`${REPO}/src/BuiltinExtensions/MobileEnhancements/Assets/m/m_gen.js`, 'utf8');
+const readClient = name => readFileSync(`${REPO}/src/BuiltinExtensions/MobileEnhancements/Assets/m/${name}.js`, 'utf8');
+const SOURCE = readClient('m_gen');
 
 function check(name, condition, detail = '') {
     assert.equal(condition, true, name);
@@ -40,7 +41,7 @@ function makeTestSocket() {
             return id;
         },
         clearInterval(id) { intervals.delete(id); },
-        genericRequest(route, data, success, depth, failure) { requests.push({ route, success, failure }); },
+        genericRequest(route, data, success, depth, failure) { requests.push({ route, data, success, failure }); },
         showError(error) { errors.push(error); },
         mUI: { warn() { } },
         makeWSRequest() { return null; }
@@ -58,82 +59,60 @@ function makeTestSocket() {
     };
 }
 
-let hidden = makeTestSocket();
-hidden.socket.queueTotal = 1;
-hidden.socket.startPollingIfBusy();
-check('fallback baseline is 20 polls per minute', hidden.intervals.size == 1 && [...hidden.intervals.values()][0].delay == 3000);
-hidden.hide();
-check('hidden page stops the 20-polls-per-minute fallback', hidden.intervals.size == 0 && hidden.socket.pollTimer == null);
-hidden.socket.startPollingIfBusy();
-check('hidden page cannot restart fallback polling', hidden.intervals.size == 0);
+let fixture = makeTestSocket();
+fixture.socket.socket = { readyState: 1 };
+let events = [];
+fixture.socket.onFrame(kind => events.push(kind));
+fixture.wake();
+check('wake polls with an open socket', fixture.requests.length == 1 && fixture.requests[0].route == 'GetMyGenerationStatus');
+fixture.requests[0].success({ count: 1, jobs: [{ job_id: 'job-1' }] });
+check('active work starts one foreground timer', fixture.intervals.size == 1 && fixture.socket.queueTotal == 1);
+fixture.pageShow();
+check('pageshow reconciles with an open socket', fixture.requests.length == 2);
+fixture.requests[1].failure('offline');
+check('transport loss remains unknown and keeps polling', fixture.socket.jobs == null && fixture.intervals.size == 1 && events.includes('reconnecting') && fixture.errors.length == 0);
+[...fixture.intervals.values()][0].callback();
+fixture.requests[2].success({ count: 0, jobs: [] });
+check('completion after loss marks history and stops polling', events.includes('finished') && fixture.intervals.size == 0);
+fixture.hide();
+fixture.socket.jobs = null;
+fixture.socket.startPollingIfBusy();
+check('hidden pages do not poll', fixture.intervals.size == 0);
+fixture.wake();
+fixture.requests[3].success({ count: 1, jobs: [{ job_id: 'job-2' }] });
+fixture.socket.interrupt(() => {});
+check('interrupt sends tracked job IDs only', fixture.requests[4].route == 'InterruptMyGeneration' && fixture.requests[4].data.job_ids[0] == 'job-2');
 
-let wakeBusy = makeTestSocket();
-wakeBusy.socket.queueTotal = 1;
-let wakeEvents = 0;
-wakeBusy.socket.onFrame(kind => { if (kind == 'wake') { wakeEvents++; } });
-wakeBusy.wake();
-check('wake makes one immediate reconciliation request', wakeBusy.requests.length == 1 && wakeBusy.requests[0].route == 'GetCurrentStatus' && wakeEvents == 1);
-wakeBusy.requests[0].success({ status: { waiting_gens: 1 } });
-check('busy wake response restarts one fallback interval', wakeBusy.intervals.size == 1 && wakeBusy.socket.queueTotal == 1);
-
-let wakeIdle = makeTestSocket();
-wakeIdle.socket.queueTotal = 1;
-wakeIdle.wake();
-wakeIdle.requests[0].success({ status: { waiting_gens: 0, live_gens: 0, waiting_backends: 0 } });
-check('idle wake response leaves fallback stopped', wakeIdle.intervals.size == 0 && wakeIdle.socket.queueTotal == 0);
-
-let stale = makeTestSocket();
-stale.socket.queueTotal = 1;
-stale.wake();
-stale.hide();
-stale.requests[0].success({ status: { waiting_gens: 1 } });
-check('a pre-hide response cannot restart a hidden fallback timer', stale.intervals.size == 0 && !stale.socket.pollInFlight);
-
-let inFlightWake = makeTestSocket();
-inFlightWake.socket.queueTotal = 1;
-let inFlightWakeEvents = 0;
-inFlightWake.socket.onFrame(kind => { if (kind == 'wake') { inFlightWakeEvents++; } });
-inFlightWake.socket.startPollingIfBusy();
-[...inFlightWake.intervals.values()][0].callback();
-inFlightWake.hide();
-inFlightWake.wake();
-check('wake does not duplicate an interval request already in flight', inFlightWake.requests.length == 1 && inFlightWake.intervals.size == 0 && inFlightWakeEvents == 1);
-inFlightWake.requests[0].success({ status: { waiting_gens: 1 } });
-check('a late busy response restarts fallback after hide and wake', inFlightWake.intervals.size == 1 && !inFlightWake.socket.pollInFlight);
-
-let openSocket = makeTestSocket();
-openSocket.socket.queueTotal = 1;
-openSocket.socket.socket = { readyState: openSocket.context.WebSocket.OPEN };
-openSocket.wake();
-openSocket.socket.startPollingIfBusy();
-check('an open generation socket suppresses wake polls and fallback interval', openSocket.requests.length == 0 && openSocket.intervals.size == 0);
-
-let openedAfterTimer = makeTestSocket();
-openedAfterTimer.socket.queueTotal = 1;
-openedAfterTimer.socket.startPollingIfBusy();
-openedAfterTimer.socket.socket = { readyState: openedAfterTimer.context.WebSocket.OPEN };
-[...openedAfterTimer.intervals.values()][0].callback();
-check('an open generation socket stops an existing fallback timer before polling', openedAfterTimer.requests.length == 0 && openedAfterTimer.intervals.size == 0);
-
-let repeatedWake = makeTestSocket();
-repeatedWake.socket.queueTotal = 1;
-let repeatedWakeEvents = 0;
-repeatedWake.socket.onFrame(kind => { if (kind == 'wake') { repeatedWakeEvents++; } });
-repeatedWake.wake();
-repeatedWake.pageShow();
-repeatedWake.wake();
-check('visibilitychange and pageshow coalesce a pending wake poll but preserve wake notifications', repeatedWake.requests.length == 1 && repeatedWakeEvents == 3);
-
-let noSession = makeTestSocket();
-noSession.context.session_id = null;
-noSession.wake();
-check('no session sends no wake status request', noSession.requests.length == 0 && !noSession.socket.pollInFlight);
-
-let retry = makeTestSocket();
-retry.socket.queueTotal = 1;
-retry.wake();
-retry.requests[0].failure('temporary network failure');
-check('failed poll clears its in-flight guard and preserves the visible error', !retry.socket.pollInFlight && retry.errors.join() == 'temporary network failure');
-check('failed wake leaves one busy fallback retry timer', retry.intervals.size == 1);
-[...retry.intervals.values()][0].callback();
-check('the fallback interval retries after a failed wake poll', retry.requests.length == 2 && retry.socket.pollInFlight);
+let fresh = makeTestSocket();
+let chip = { textContent: '0', style: { display: 'none' } };
+fresh.context.document.querySelector = () => chip;
+fresh.context.mGen = fresh.socket;
+vm.runInContext(readClient('m_app').split('\nmApp = new MApp();')[0] + '\nnew MApp().wireHeader();', fresh.context);
+vm.runInContext(readClient('m_create').split('\nmCreate = new MCreate();')[0] + `
+    let classList = { toggle() {} };
+    this.create = Object.create(MCreate.prototype);
+    Object.assign(create, {
+        liveTiles: {},
+        previewWrap: { classList },
+        previewCanvas: { classList },
+        previewCanvasLabel: {},
+        previewCanvasBar: { classList, style: { setProperty() {} } },
+        previewGrid: { style: { setProperty() {} } },
+        lastCompleted: [],
+        previewBox: () => ({ width: 390, height: 160, gap: 5 })
+    });
+    mGen.onFrame((kind, data) => create.onFrame(kind, data));
+`, fresh.context);
+vm.runInContext(readClient('m_images').split('\nmImages = new MImages();')[0] + `
+    this.images = Object.create(MImages.prototype);
+    images.panel = { classList: { contains: () => true } };
+    images.refresh = () => { images.refreshed = true; };
+    mGen.onFrame((kind, data) => images.onFrame(kind, data));
+`, fresh.context);
+fresh.socket.pollStatus();
+fresh.requests[0].success({ count: 1, jobs: [{ job_id: 'previous-session-job', phase: 'running', percent: 42, step: 12, total_steps: 20 }] });
+check('a fresh session shows the recovered count and scalar progress with no socket',
+    chip.textContent == '1' && chip.style.display == '' && fresh.context.create.previewCanvasLabel.textContent == 'Running · 42% · Step 12/20');
+[...fresh.intervals.values()][0].callback();
+fresh.requests[1].success({ count: 0, jobs: [] });
+check('a recovered job disappearing refreshes visible Images', fresh.context.images.refreshed && chip.style.display == 'none');

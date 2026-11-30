@@ -702,21 +702,38 @@ public class GridGeneratorExtension : Extension
     public async Task<JObject> GridGenRun(WebSocket socket, Session session, JObject raw, string outputFolderName, bool doOverwrite, bool fastSkip, bool generatePage, bool publishGenMetadata, bool dryRun, bool weightOrder, string outputType, bool continueOnError, bool showOutputs, bool randomSeedPerGen = false)
     {
         Utilities.QuickGC();
-        using Session.GenClaim claim = session.Claim(gens: 1);
+        using Session.GenClaim claim = session.Claim(gens: 1, jobKind: "grid");
+        bool socketAvailable = true;
+        async Task send(JObject message, TimeSpan timeout)
+        {
+            if (!socketAvailable || socket.State != WebSocketState.Open)
+            {
+                return;
+            }
+            try
+            {
+                await socket.SendJson(message, timeout);
+            }
+            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or InvalidOperationException or IOException)
+            {
+                socketAvailable = false;
+            }
+        }
         T2IParamInput baseParams;
         try
         {
             baseParams = T2IAPI.RequestToParams(session, raw["baseParams"] as JObject, false);
+            Interlocked.Exchange(ref claim.RequestId, baseParams.UserRequestId);
             outputFolderName = CleanFolderName(outputFolderName);
         }
         catch (SwarmReadableErrorException ex)
         {
-            await socket.SendJson(new JObject() { ["error"] = ex.Message }, API.WebsocketTimeout);
+            await send(new JObject() { ["error"] = ex.Message }, API.WebsocketTimeout);
             return null;
         }
         async Task sendStatus()
         {
-            await socket.SendJson(BasicAPIFeatures.GetCurrentStatusRaw(session), API.WebsocketTimeout);
+            await send(BasicAPIFeatures.GetCurrentStatusRaw(session), API.WebsocketTimeout);
         }
         baseParams.Remove(T2IParamTypes.BatchSize);
         baseParams.Remove(T2IParamTypes.Images);
@@ -726,7 +743,9 @@ public class GridGeneratorExtension : Extension
         {
             baseParams.LockSeeds();
         }
-        await sendStatus();
+        JObject initialStatus = BasicAPIFeatures.GetCurrentStatusRaw(session);
+        initialStatus["job_id"] = claim.JobId;
+        await send(initialStatus, API.WebsocketTimeout);
         int gridRows = 0;
         if (raw.TryGetValue("gridRows", out JToken gridRowsTok))
         {
@@ -756,12 +775,12 @@ public class GridGeneratorExtension : Extension
             while (!mainRun.IsCompleted || data.GetActive().Any() || data.Generated.Any())
             {
                 await data.Signal.WaitAsync(TimeSpan.FromSeconds(1));
-                Program.GlobalProgramCancel.ThrowIfCancellationRequested();
                 while (data.Generated.TryDequeue(out JObject toSend))
                 {
-                    await socket.SendJson(toSend, API.WebsocketTimeout);
+                    await send(toSend, API.WebsocketTimeout);
                 }
             }
+            claim.IsFinalizing = true;
             if (mainRun.IsFaulted)
             {
                 throw mainRun.Exception;
@@ -972,7 +991,7 @@ public class GridGeneratorExtension : Extension
                     throw new SwarmReadableErrorException("Server failed to save an image.");
                 }
                 Logs.Verbose("Saved to file, send over websocket...");
-                await socket.SendJson(new JObject() { ["image"] = url, ["batch_index"] = $"{batchId}", ["request_id"] = $"{grid.InitialParams.UserRequestId}", ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata }, API.WebsocketTimeout);
+                await send(new JObject() { ["image"] = url, ["batch_index"] = $"{batchId}", ["request_id"] = $"{grid.InitialParams.UserRequestId}", ["metadata"] = string.IsNullOrWhiteSpace(metadata) ? null : metadata }, API.WebsocketTimeout);
             }
         }
         catch (Exception ex)
@@ -996,7 +1015,7 @@ public class GridGeneratorExtension : Extension
         if (err is not null)
         {
             Logs.Error($"GridGen stopped while running: {err}");
-            await socket.SendJson(err, TimeSpan.FromMinutes(1));
+            await send(err, TimeSpan.FromMinutes(1));
             return null;
         }
         WebhookManager.SendManualAtEndWebhook(baseParams);
@@ -1004,7 +1023,7 @@ public class GridGeneratorExtension : Extension
         claim.Complete(gens: 1);
         claim.Dispose();
         await sendStatus();
-        await socket.SendJson(new JObject() { ["success"] = "complete" }, API.WebsocketTimeout);
+        await send(new JObject() { ["success"] = "complete" }, API.WebsocketTimeout);
         return null;
     }
 }
