@@ -21,6 +21,8 @@
  *     back on. More than three varying axes forces Just Images and disables the control until the count drops.
  * 14. Random seed per gen sits by Grid Image, defaults off, persists on, and runGrid sends
  *     randomSeedPerGen true only when it is on. Off and omitted stay false.
+ * 15. The Preset axis lists every generation preset under its folder. It does not stop at the parameter
+ *     picker's 60-row cap. Search still filters, and a starred preset still leads inside its folder.
  * 13. The Create live preview picks columns from the box width and the cell aspect. A wide portrait preview
  *     uses at least three columns. A narrow box uses fewer. One image stays one column. Resizing updates it.
  * 4. LoRA axis values are extension-stripped, matching how a LoRA is named everywhere else in the client.
@@ -555,6 +557,123 @@ check('preset chips and the axis summary show the folder, and other axes stay un
     && presetFolders.samplerFolders == 0
     && presetFolders.stepLabels.join(',') == '4,8,16,20,30,40',
     JSON.stringify({ chips: presetFolders.chips, summary: presetFolders.summary, steps: presetFolders.stepLabels }));
+
+const presetUncapped = await page.evaluate(() => {
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    let previous = window.__gridPresets;
+    let presets = [];
+    for (let i = 0; i < 40; i++) {
+        presets.push({
+            title: `krea/Look ${String(i).padStart(2, '0')}`,
+            description: '',
+            param_map: {},
+            is_starred: i == 12
+        });
+    }
+    for (let i = 0; i < 25; i++) {
+        presets.push({
+            title: `krea-lf/Look ${String(i).padStart(2, '0')}`,
+            description: '',
+            param_map: {},
+            is_starred: false
+        });
+    }
+    for (let i = 0; i < 10; i++) {
+        presets.push({
+            title: `qwen2/Look ${String(i).padStart(2, '0')}`,
+            description: '',
+            param_map: {},
+            is_starred: false
+        });
+    }
+    presets.push({ title: 'Plain Root', description: '', param_map: {}, is_starred: false });
+    presets.push({ title: 'Other Root', description: '', param_map: {}, is_starred: true });
+    window.__gridPresets = presets;
+    mState.presets = presets;
+    mGrid.selected = {};
+    mGrid.open();
+    let card = [...__sheet().querySelectorAll('.m-grid-card')]
+        .find(c => c.querySelector('.m-grid-card-name').textContent == 'Preset');
+    card.open = true;
+    let readGroups = () => {
+        let groups = [];
+        let current = null;
+        for (let child of card.querySelector('.m-grid-preset-options').children) {
+            if (child.classList.contains('m-grid-folder')) {
+                current = { label: child.textContent, presets: [] };
+                groups.push(current);
+            }
+            else if (child.classList.contains('m-grid-option') && current) {
+                current.presets.push(child.dataset.preset);
+            }
+        }
+        return groups;
+    };
+    let listed = readGroups();
+    let footer = [...card.querySelectorAll('.m-list-count')].map(e => e.textContent);
+    let search = card.querySelector('.m-grid-search');
+    search.value = 'krea';
+    search.dispatchEvent(new Event('input'));
+    let krea = {
+        headers: [...card.querySelectorAll('.m-grid-folder')].map(e => e.textContent),
+        count: card.querySelectorAll('.m-grid-option').length,
+        footer: [...card.querySelectorAll('.m-list-count')].map(e => e.textContent)
+    };
+    search.value = 'krea-lf';
+    search.dispatchEvent(new Event('input'));
+    let lf = {
+        headers: [...card.querySelectorAll('.m-grid-folder')].map(e => e.textContent),
+        presets: [...card.querySelectorAll('.m-grid-option')].map(e => e.dataset.preset),
+        footer: [...card.querySelectorAll('.m-list-count')].map(e => e.textContent)
+    };
+    window.__gridPresets = previous;
+    mState.presets = previous || [];
+    return {
+        total: presets.length,
+        listed,
+        footer,
+        limit: typeof MPresets != 'undefined' ? MPresets.PickerLimit : null,
+        krea,
+        lf
+    };
+});
+const uncappedTitles = presetUncapped.listed.flatMap(group => group.presets);
+const uncappedByFolder = Object.fromEntries(presetUncapped.listed.map(group => [group.label, group.presets]));
+const kreaFolder = uncappedByFolder['krea'] || [];
+check('the preset axis lists every preset under its folder, with no 60-row cap footer',
+    presetUncapped.total > 60
+    && presetUncapped.limit == 60
+    && uncappedTitles.length == presetUncapped.total
+    && new Set(uncappedTitles).size == presetUncapped.total
+    && presetUncapped.listed.map(group => group.label).join(',') == 'krea,krea-lf,qwen2,Other'
+    && kreaFolder.length == 40
+    && (uncappedByFolder['krea-lf'] || []).length == 25
+    && (uncappedByFolder['qwen2'] || []).length == 10
+    && (uncappedByFolder['Other'] || []).join(',') == 'Other Root,Plain Root'
+    && kreaFolder.every(title => title.startsWith('krea/'))
+    && (uncappedByFolder['krea-lf'] || []).every(title => title.startsWith('krea-lf/'))
+    && presetUncapped.footer.length == 0,
+    JSON.stringify({
+        total: presetUncapped.total,
+        shown: uncappedTitles.length,
+        headers: presetUncapped.listed.map(group => group.label),
+        footer: presetUncapped.footer,
+        limit: presetUncapped.limit
+    }));
+check('a starred preset still leads its folder when the list is longer than 60',
+    kreaFolder[0] == 'krea/Look 12' && kreaFolder[1] == 'krea/Look 00',
+    kreaFolder.slice(0, 3).join(','));
+check('preset search still narrows a long list, and krea-lf does not open every krea preset',
+    presetUncapped.krea.headers.join(',') == 'krea,krea-lf'
+    && presetUncapped.krea.count == 65
+    && presetUncapped.krea.footer.length == 0
+    && presetUncapped.lf.headers.join(',') == 'krea-lf'
+    && presetUncapped.lf.presets.length == 25
+    && presetUncapped.lf.presets.every(title => title.startsWith('krea-lf/'))
+    && presetUncapped.lf.footer.length == 0,
+    JSON.stringify({ krea: presetUncapped.krea, lf: presetUncapped.lf.headers }));
 
 const gridLoraSearch = await page.evaluate(async () => {
     let calls = 0;

@@ -1057,11 +1057,9 @@ class MGrid {
                         ? 'No presets yet.' : 'No presets match.'));
                     return;
                 }
-                // Cap with the same starred-first order as before, then group what fit. A starred preset
-                // in a later folder still gets a slot; the header is only there so the short name is readable.
-                let limit = typeof MPresets != 'undefined' && MPresets.PickerLimit ? MPresets.PickerLimit : 60;
-                let shown = [...matches].sort(MGrid.comparePresets).slice(0, limit);
-                for (let group of MGrid.groupPresets(shown)) {
+                // Do not slice before grouping. A flat cap hid every preset past the first 60, including whole later folders.
+                // groupPresets keeps starred presets first inside each folder.
+                for (let group of MGrid.groupPresets(matches)) {
                     list.appendChild(mUI.el('div', 'm-grid-folder', group.label));
                     for (let preset of group.presets) {
                         let label = MGrid.presetButtonLabel(preset.title);
@@ -1075,10 +1073,6 @@ class MGrid {
                         button.addEventListener('click', () => toggle(preset.title));
                         list.appendChild(button);
                     }
-                }
-                if (matches.length > shown.length) {
-                    list.appendChild(mUI.el('div', 'm-list-count',
-                        `${matches.length - shown.length} more - search to narrow.`));
                 }
             };
             search.addEventListener('input', () => renderOptions());
