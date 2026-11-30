@@ -78,8 +78,6 @@ class MGrid {
         /** The grid sheet element while it is on screen, so a reset can rebuild it in place. */
         this.sheetContent = null;
         this.sheetClose = null;
-        /** True while a run is resolving its backend, so a double tap cannot start two grids. */
-        this.starting = false;
     }
 
     /** Drops every persisted Simple grid setting. An absent key is the default. */
@@ -281,7 +279,7 @@ class MGrid {
 
     /** Starts the grid on the backend the Generate button names. onStarted runs once it has been sent. */
     run(onStarted) {
-        if (this.starting) {
+        if (mCreate.actionLock) {
             return;
         }
         let axes = this.buildAxes();
@@ -294,18 +292,24 @@ class MGrid {
             mUI.warn('Type a prompt or pick a preset first.');
             return;
         }
-        this.starting = true;
+        let action = mCreate.beginAction();
         // Re-read on every run, as doGenerate does: a spoke's worker id changes whenever the spoke restarts.
         mState.refreshBackendTargets(() => {
+            if (mCreate.actionLock != action) {
+                return;
+            }
             mCreate.renderGenTarget();
             let target = mState.resolveGenTarget();
             if (target.fellBack) {
                 mUI.warn(`${MCreate.genTargetName(mState.genTarget, mState.backendTargets)} is not available - running here instead.`);
             }
             let start = (base) => {
-                this.starting = false;
+                if (mCreate.actionLock != action) {
+                    return;
+                }
                 let error = typeof mControlNet != 'undefined' ? mControlNet.validateGrid(base, this.valuesFor('preset')) : '';
                 if (error) {
+                    action.finish();
                     mUI.warn(error);
                     return;
                 }
@@ -322,13 +326,13 @@ class MGrid {
                 // More than three axes still forces Just Images inside outputType().
                 this.composite = MGrid.loadComposite();
                 let outputType = this.outputType();
-                mGen.runGrid(base, axes, { 'rows': this.rows, 'outputType': outputType });
+                mGen.runGrid(base, axes, { 'rows': this.rows, 'outputType': outputType }, action.finish);
                 let sheet = outputType == 'Just Images' ? ' No combined grid image.' : '';
                 mUI.note(`Grid started: ${this.totalImages()} images.${sheet}`);
                 onStarted();
             };
             if (typeof mControlNet != 'undefined' && mControlNet.isAnima(mState.mergedParams())) {
-                mControlNet.prepare(() => this.buildBase(), start, () => { this.starting = false; });
+                mControlNet.prepare(() => this.buildBase(), start, action.finish);
             }
             else {
                 start(this.buildBase());

@@ -1675,6 +1675,11 @@ button.m-header-link {
 .m-interrupt-idle {
     opacity: 0.45;
 }
+.m-generate-button:disabled,
+.m-interrupt-button:disabled {
+    opacity: 0.45;
+    filter: grayscale(1);
+}
 
 /* --- Sheets --- */
 .m-sheet-backdrop {

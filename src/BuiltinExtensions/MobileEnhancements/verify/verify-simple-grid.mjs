@@ -143,7 +143,10 @@ await page.evaluate(() => {
     // Intercepted rather than sent: this is the payload every check below reads.
     window.__grid = null;
     window.__realRunGrid = mGen.runGrid.bind(mGen);
-    mGen.runGrid = (base, axes, opts) => { window.__grid = { base, axes, opts: opts || null }; };
+    mGen.runGrid = (base, axes, opts, onSettled) => {
+        window.__grid = { base, axes, opts: opts || null };
+        onSettled();
+    };
 });
 
 // ---- Registration and shape ----
@@ -359,7 +362,11 @@ check('picking 2 rows persists and selects that choice',
 const rowForward = await page.evaluate(() => {
     window.__gridOpts = null;
     let orig = mGen.runGrid;
-    mGen.runGrid = (base, axes, opts) => { window.__gridOpts = opts || null; window.__grid = { base, axes }; };
+    mGen.runGrid = (base, axes, opts, onSettled) => {
+        window.__gridOpts = opts || null;
+        window.__grid = { base, axes };
+        onSettled();
+    };
     mGrid.selected = { steps: ['20', '30'] };
     mGrid.rows = 3;
     __sheet().querySelector('.m-grid-run').click();
@@ -878,9 +885,8 @@ const modeSetup = (selected, prompt = 'a cat') => page.evaluate(({ selected, pro
     }
     window.__grid = null;
     window.__single = 0;
-    mGen.generate = () => { window.__single++; };
+    mGen.generate = (input, onSettled) => { window.__single++; onSettled(); };
     mState.params['prompt'] = prompt;
-    mGrid.starting = false;
     mGrid.selected = selected;
     mCreate.renderGenTarget();
 }, { selected, prompt });
@@ -959,7 +965,7 @@ const pinned = await page.evaluate(async () => {
     };
     let runs = 0;
     let runGrid = mGen.runGrid;
-    mGen.runGrid = (base, axes, opts) => { runs++; runGrid(base, axes, opts); };
+    mGen.runGrid = (base, axes, opts, onSettled) => { runs++; runGrid(base, axes, opts, onSettled); };
     mCreate.doGenerate();
     mCreate.doGenerate();
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -1167,7 +1173,7 @@ const enterAdd = await page.evaluate(() => {
     mState.params.prompt = 'a cat';
     window.__grid = null;
     window.__single = 0;
-    mGen.generate = () => { window.__single++; };
+    mGen.generate = (input, onSettled) => { window.__single++; onSettled(); };
     mGrid.open();
     let card = name => [...__sheet().querySelectorAll('.m-grid-card')]
         .find(item => item.querySelector('.m-grid-card-name').textContent == name);
@@ -1241,7 +1247,6 @@ const folded = await page.evaluate(() => {
     }
     mState.params['prompt'] = 'a cat';
     mState.setLoras([]);
-    mGrid.starting = false;
     mGrid.selected = {
         preset: ['a/one', 'a/two', 'a/three', 'a/four', 'a/five'],
         loras: ['ill/style_a', 'ill/style_b'],
@@ -1281,7 +1286,6 @@ const justImages = await page.evaluate(() => {
         elem.remove();
     }
     mState.params['prompt'] = 'a cat';
-    mGrid.starting = false;
     mGrid.selected = {
         preset: ['a/one', 'a/two'],
         loras: ['ill/style_a', 'ill/style_b'],
@@ -1358,16 +1362,15 @@ await page.evaluate(() => {
     mGrid.sheetContent = null;
     mGrid.sheetClose = null;
     mState.params['prompt'] = 'a cat';
-    mGrid.starting = false;
     mGrid.selected = { steps: ['20', '30'] };
     mGrid.setActive(true);
     mCreate.renderGenTarget();
     window.__grid = null;
     window.__runs = 0;
     let orig = mGen.runGrid;
-    mGen.runGrid = (base, axes, opts) => {
+    mGen.runGrid = (base, axes, opts, onSettled) => {
         window.__runs++;
-        orig(base, axes, opts);
+        orig(base, axes, opts, onSettled);
     };
     // Dispatched on the button. A real mouse press in this harness lands on the page body: the preview
     // sits on top of the scrolled Generate row, so elementFromPoint never sees the button.
@@ -1395,7 +1398,6 @@ check('a short mouse click runs the saved grid once and does not open the sheet'
 await page.evaluate(() => {
     window.__grid = null;
     window.__runs = 0;
-    mGrid.starting = false;
     window.__pointer('pointerdown');
 });
 await page.waitForFunction(() => !!document.querySelector('.m-grid-card'));
@@ -1415,7 +1417,6 @@ await page.evaluate(() => {
     }
     window.__grid = null;
     window.__runs = 0;
-    mGrid.starting = false;
     window.__pointer('pointerdown');
     window.__pointer('pointermove', 40);
 });
@@ -1480,7 +1481,6 @@ const gridImage = await page.evaluate(() => {
     mGrid.selected = { steps: ['20', '30'], cfgscale: ['1', '2'] };
     mGrid.saveSelected();
     window.__grid = null;
-    mGrid.starting = false;
     mGrid.open();
     let row = () => [...__sheet().querySelectorAll('.m-grid-layout')]
         .find(item => item.querySelector('.m-grid-layout-label').textContent == 'Grid Image');
@@ -1503,7 +1503,6 @@ const gridImage = await page.evaluate(() => {
         }
         mGrid.sheetContent = null;
         mGrid.sheetClose = null;
-        mGrid.starting = false;
         mGrid.open();
     };
     let initial = read();

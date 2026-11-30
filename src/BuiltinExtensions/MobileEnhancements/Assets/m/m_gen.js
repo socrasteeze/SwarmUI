@@ -8,6 +8,8 @@ class MGenSocket {
     constructor() {
         /** The live generate WebSocket, or null. */
         this.socket = null;
+        /** The response callback for the latest batch on the reusable socket. */
+        this.socketAck = null;
         /** Aggregate queue counters from the latest status frame. */
         this.queueTotal = 0;
         /** Interval handle for the no-socket status polling fallback. */
@@ -45,15 +47,25 @@ class MGenSocket {
 
     /** Sends one generation batch. Reuses the open socket when possible, else opens a fresh one via
      * makeWSRequest (which injects session_id and handles invalid-session retry on open). */
-    generate(input) {
+    generate(input, onSettled) {
         this.acquireWakeLock();
         if (this.socket && this.socket.readyState == WebSocket.OPEN) {
             let data = Object.assign({}, input);
             data['session_id'] = session_id;
-            this.socket.send(JSON.stringify(data));
+            this.socketAck.finish = onSettled;
+            this.socketAck.reused = true;
+            try {
+                this.socket.send(JSON.stringify(data));
+            }
+            catch (err) {
+                this.socketAck.finish = null;
+                onSettled?.();
+                this.failed(err);
+            }
             return;
         }
-        this.socket = makeWSRequest('GenerateText2ImageWS', input, data => this.handleFrame(data), 0, err => this.failed(err));
+        this.socketAck = { finish: onSettled, reused: false };
+        this.socket = this.openGenerationSocket('GenerateText2ImageWS', input, this.socketAck);
         // The watcher is bound to the socket it was started for. Without that binding it tested `this.socket`,
         // which any other code path could null (onWake does) - and the null test then failed, so it
         // rescheduled itself forever. Every socket the session ever opened left one of those behind, each
@@ -71,6 +83,33 @@ class MGenSocket {
             setTimeout(closeWatch, 2000);
         };
         setTimeout(closeWatch, 2000);
+    }
+
+    /** Opens a generation socket and settles the button action on its first response or error. */
+    openGenerationSocket(route, input, ack) {
+        let settle = () => {
+            let finish = ack.finish;
+            ack.finish = null;
+            finish?.();
+        };
+        let fail = err => {
+            settle();
+            this.failed(err);
+        };
+        try {
+            return makeWSRequest(route, input, data => {
+                // The server sends status when it claims a batch. On a reused socket, progress and images
+                // may still belong to an earlier batch. A close notice does not acknowledge a new batch.
+                if (!data.socket_intention && (!ack.reused || data.status)) {
+                    settle();
+                }
+                this.handleFrame(data);
+            }, 0, fail);
+        }
+        catch (err) {
+            fail(err);
+            return null;
+        }
     }
 
     /** Surfaces a failed generation. This must show the error itself: passing an errorHandle to
@@ -144,11 +183,11 @@ class MGenSocket {
             }
         };
         genericRequest('InterruptAll', { 'other_sessions': false }, data => {
-            this.pollStatus();
             settle();
+            this.pollStatus();
         }, 0, error => {
-            this.pollStatus();
             settle();
+            this.pollStatus();
             mUI.warn(`Could not interrupt: ${error}`);
         });
     }
@@ -231,7 +270,7 @@ class MGenSocket {
      * rows value prefers that many values on Y when two+ axes are set, and is forwarded as gridRows so a
      * single-axis run can still reshape the contact sheet. Output lands in normal history under the fixed
      * `m-grid` folder - there is no per-run timestamp in the name. */
-    runGrid(baseParams, axes, opts = {}) {
+    runGrid(baseParams, axes, opts = {}, onSettled) {
         let rows = opts && opts.rows ? parseInt(opts.rows, 10) || 0 : 0;
         let sorted;
         if (rows > 0 && axes.length >= 2) {
@@ -277,7 +316,7 @@ class MGenSocket {
             input['gridRows'] = rows;
         }
         this.acquireWakeLock();
-        makeWSRequest('GridGenRun', input, data => this.handleFrame(data), 0, err => this.failed(err));
+        this.openGenerationSocket('GridGenRun', input, { finish: onSettled, reused: false });
     }
 
     /** Debounced haptic pulse on image completion. */

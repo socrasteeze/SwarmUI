@@ -20,6 +20,8 @@ class MCreate {
         this.liveTiles = {};
         /** Request id currently on display; a different one wipes the preview. */
         this.currentRequest = null;
+        /** The Generate or Stop action awaiting a response, or null. */
+        this.actionLock = null;
         /** [{url, metadata}] of the last batch that actually finished, for the cancelled-batch fallback. */
         this.lastCompleted = [];
         /** Covered param ids that have dedicated controls (everything else renders as an Advanced chip).
@@ -517,27 +519,7 @@ class MCreate {
         // hit Generate instead and queued another batch. An idle tap sends a harmless InterruptAll.
         this.interruptButton = mUI.el('button', 'm-interrupt-button m-interrupt-idle', '✕');
         this.interruptButton.setAttribute('aria-label', 'Cancel generation');
-        this.interruptButton.addEventListener('click', () => {
-            // Disabled for the round trip, so a second tap cannot fire a second InterruptAll at a queue the
-            // first one may already have emptied. Restored on both outcomes by the onSettled callback,
-            // because on success the button can legitimately still be on screen - another batch queued
-            // behind this one keeps queueTotal above zero - and would otherwise read "Interrupting..."
-            // for the rest of that batch.
-            if (this.interruptButton.disabled) {
-                return;
-            }
-            this.interruptButton.disabled = true;
-            this.interruptButton.textContent = '…';
-            mGen.interrupt(() => {
-                this.interruptButton.disabled = false;
-                this.interruptButton.textContent = '✕';
-            });
-            // Anything still in flight is never going to arrive, so drop it now rather than leaving it to
-            // be swept when the next batch happens to start. This is optimistic: if the interrupt is
-            // refused, the batch keeps running and its next progress frame rebuilds the tiles, while
-            // mGen.interrupt re-polls status to put the queue count back.
-            this.clearUnfinished();
-        });
+        this.interruptButton.addEventListener('click', () => this.doInterrupt());
         genBar.appendChild(this.interruptButton);
         // Generate and its target caret are one visual control (a split button), so they live in a wrapper
         // that owns the rounded corners - otherwise the caret reads as a separate action sitting beside
@@ -545,6 +527,7 @@ class MCreate {
         let genSplit = mUI.el('div', 'm-gen-split');
         this.genButton = mUI.el('button', 'm-generate-button', 'Generate');
         this.wireGenerateButton();
+        this.updateActionButtons();
         genSplit.appendChild(this.genButton);
         this.genTargetButton = mUI.el('button', 'm-gen-target');
         this.genTargetLabel = mUI.el('span', 'm-gen-target-label', '');
@@ -676,6 +659,55 @@ class MCreate {
     /** How long a press on Generate is held before the grid sheet opens, in milliseconds. */
     static GridHoldMs = 600;
 
+    /** Locks both buttons until this action settles or the safety timer expires. */
+    beginAction(stopping = false, onTimeout = null) {
+        if (this.actionLock) {
+            return null;
+        }
+        let action = { stopping };
+        action.finish = () => {
+            if (this.actionLock != action) {
+                return;
+            }
+            clearTimeout(timer);
+            this.actionLock = null;
+            this.updateActionButtons();
+        };
+        let timer = setTimeout(() => {
+            action.finish();
+            onTimeout?.();
+        }, 12000);
+        this.actionLock = action;
+        this.updateActionButtons();
+        return action;
+    }
+
+    /** Reflects the current lock even if the Create panel was built after a grid started. */
+    updateActionButtons() {
+        if (this.genButton) {
+            this.genButton.disabled = !!this.actionLock;
+            this.interruptButton.disabled = !!this.actionLock;
+            this.interruptButton.textContent = this.actionLock?.stopping ? '…' : '✕';
+        }
+    }
+
+    /** Stops the current session's queued and running batches. */
+    doInterrupt() {
+        let action = this.beginAction(true);
+        if (!action) {
+            return;
+        }
+        try {
+            mGen.interrupt(action.finish);
+        }
+        catch (err) {
+            action.finish();
+            throw err;
+        }
+        // If the interrupt is refused, progress can rebuild the unfinished tiles and mGen re-polls status.
+        this.clearUnfinished();
+    }
+
     /** Generate on a short press (the saved grid, in Grid mode); a 600ms hold opens the grid form.
      *
      * Pointer events cover mouse and touch. A second listener for touch or click would also run: browsers
@@ -696,7 +728,7 @@ class MCreate {
             }
         };
         this.genButton.addEventListener('pointerdown', (e) => {
-            if (e.button != 0 || tracking) {
+            if (e.button != 0 || tracking || this.actionLock) {
                 return;
             }
             held = false;
@@ -714,7 +746,9 @@ class MCreate {
             holdTimer = setTimeout(() => {
                 holdTimer = null;
                 held = true;
-                this.openGridSheet();
+                if (!this.actionLock) {
+                    this.openGridSheet();
+                }
             }, MCreate.GridHoldMs);
         });
         this.genButton.addEventListener('pointermove', (e) => {
@@ -737,11 +771,13 @@ class MCreate {
                 this.doGenerate();
             }
         });
-        this.genButton.addEventListener('pointercancel', () => {
+        let cancelPress = () => {
             tracking = false;
             cancelHold();
             moved = true;
-        });
+        };
+        this.genButton.addEventListener('pointercancel', cancelPress);
+        this.genButton.addEventListener('lostpointercapture', cancelPress);
         this.genButton.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
@@ -749,6 +785,9 @@ class MCreate {
      * For FL2VA same-frame presets, m_frame_prep.js scales Start/End to shortest-768 / *32 without padding
      * before the request is built so the phone does not have to pre-size frames by hand. */
     doGenerate() {
+        if (this.actionLock) {
+            return;
+        }
         this.flushPromptSave();
         if (typeof mGrid != 'undefined' && mGrid.isOn()) {
             mUI.clearError();
@@ -759,8 +798,19 @@ class MCreate {
             mGrid.runOrOpen();
             return;
         }
+        let preparing = false;
+        let action = this.beginAction(false, () => {
+            if (preparing) {
+                this.setPending(false);
+            }
+        });
+        let send = (input) => {
+            preparing = false;
+            mGen.generate(input, action.finish);
+        };
         let kick = (input) => {
             if (!`${input['prompt'] || ''}`.trim() && !input['promptimages'] && mState.activePresets.length == 0) {
+                action.finish();
                 mUI.warn('Type a prompt or pick a preset first.');
                 return;
             }
@@ -772,6 +822,7 @@ class MCreate {
             if (document.activeElement && document.activeElement.blur) {
                 document.activeElement.blur();
             }
+            preparing = true;
             this.setPending(true);
             // The snapshot is re-read on every send, not just when the picker opens. A spoke's worker id changes
             // whenever the spoke restarts (see mState.genTarget), so a snapshot taken before that restart would pin
@@ -779,6 +830,9 @@ class MCreate {
             // one local ListBackends call. Resolved here rather than in buildGenInput so the fallback notice fires
             // once per generation and not on every readout that rebuilds the input dict.
             mState.refreshBackendTargets(() => {
+                if (this.actionLock != action) {
+                    return;
+                }
                 this.renderGenTarget();
                 let target = mState.resolveGenTarget();
                 if (target.id == null) {
@@ -792,23 +846,36 @@ class MCreate {
                 }
                 if (typeof mControlNet != 'undefined' && mControlNet.isAnima(mState.mergedParams())) {
                     mControlNet.prepare(() => mState.buildGenInput(), prepared => {
+                        if (this.actionLock != action) {
+                            return;
+                        }
                         if (!prepared.controlnetimageinput && target.id != null) {
                             prepared.exactbackendid = target.id;
                         }
-                        mGen.generate(prepared);
-                    }, () => this.setPending(false));
+                        send(prepared);
+                    }, () => {
+                        if (this.actionLock == action) {
+                            this.setPending(false);
+                            action.finish();
+                        }
+                    });
                 }
                 else {
-                    mGen.generate(input);
+                    send(input);
                 }
             });
         };
         let afterPrep = () => {
             // Rebuild after prep so initimage/videoendimage pick up any scaled data URIs.
-            kick(mState.buildGenInput());
+            if (this.actionLock == action) {
+                kick(mState.buildGenInput());
+            }
         };
         if (typeof mFramePrep != 'undefined' && mFramePrep.isSameFramePreset()) {
             mFramePrep.prepareFramesForGenerate().then(() => {
+                if (this.actionLock != action) {
+                    return;
+                }
                 mState.save();
                 this.renderFrames();
                 afterPrep();

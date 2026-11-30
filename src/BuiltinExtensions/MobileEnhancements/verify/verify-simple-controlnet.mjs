@@ -452,7 +452,10 @@ await page.evaluate(() => __resetSheets());
 await configure();
 const sendPath = await page.evaluate(() => {
     let real = mGen.generate; let calls = [];
-    mGen.generate = input => calls.push(JSON.parse(JSON.stringify(input)));
+    mGen.generate = (input, onSettled) => {
+        calls.push(JSON.parse(JSON.stringify(input)));
+        onSettled();
+    };
     mState.control.selection = 'pose'; mState.control.image = null;
     mCreate.doGenerate(); let blocked = !mCreate.pending && calls.length == 0;
     __attach(); mCreate.doGenerate(); let payload = calls[0];
