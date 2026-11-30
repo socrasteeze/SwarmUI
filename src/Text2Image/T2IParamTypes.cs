@@ -731,11 +731,10 @@ public class T2IParamTypes
             "", IgnoreIf: "", IsAdvanced: true, Clean: (_, s) => CleanModelNameList(s), GetValues: (session) => CleanModelList(Program.T2IModelSets["LoRA"].ListModelNamesFor(session)), Group: GroupAdvancedModelAddons, VisibleNormally: false, ChangeWeight: 8, Subtype: "LoRA"
             ));
         LoraWeights = Register<List<string>>(new("LoRA Weights", "Weight values for the LoRA model list.\nComma separated list of weight numbers.\nMust match the length of the LoRAs input.",
-            // Fork edit: genpage slider capped to +/-2 (was +/-10) to match the /simple LoRA sheet's own
-            // hardcoded slider bounds (m_create.js). List-typed params aren't range-validated server-side
-            // (T2IParamTypes.ValidateParam only enforces Min/Max on INTEGER/DECIMAL), so the Clean below applies
-            // the same +/-2 bound to every entry path (API, presets, reused params, <lora:x:w> prompt syntax).
-            "", IgnoreIf: "", Min: -2, Max: 2, Step: 0.1, IsAdvanced: true, Group: GroupAdvancedModelAddons, VisibleNormally: false, Clean: (_, s) => ClampNumberList(s, -2, 2, "LoRA Weights")
+            // Server bound is upstream +/-10. ValidateParam only enforces Min/Max on INTEGER/DECIMAL, so Clean
+            // applies +/-10 on every entry path (API, presets, reused params, <lora:x:w> prompt syntax).
+            // /simple plus and minus still stop at +/-2; typed values on that sheet use this bound.
+            "", IgnoreIf: "", Min: -10, Max: 10, Step: 0.1, IsAdvanced: true, Group: GroupAdvancedModelAddons, VisibleNormally: false, Clean: (_, s) => ClampNumberList(s, -10, 10, "LoRA Weights")
             ));
         LoraTencWeights = Register<List<string>>(new("LoRA Tenc Weights", "Distinct weight values for the text encoders of LoRA model list.\nComma separated list of weight numbers.\nMust match the length of the LoRAs input.",
             "", IgnoreIf: "", Min: -10, Max: 10, Step: 0.1, IsAdvanced: true, Group: GroupAdvancedModelAddons, VisibleNormally: false

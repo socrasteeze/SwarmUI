@@ -3588,8 +3588,8 @@ class MCreate {
                 let input = document.createElement('input');
                 input.type = 'number';
                 // No inputMode='decimal' because many mobile keyboards omit the minus key on that layout.
-                input.min = '-2';
-                input.max = '2';
+                input.min = '-10';
+                input.max = '10';
                 input.step = '0.05';
                 input.value = `${loras[i].weight}`;
                 input.className = 'm-lora-weight-input';
@@ -3598,15 +3598,15 @@ class MCreate {
                 let plus = mUI.el('button', 'm-lora-weight-button', '+');
                 plus.setAttribute('aria-label', `Increase ${mUI.modelName(loras[i].name)} weight`);
                 weight.appendChild(plus);
-                let setWeight = (value) => {
+                // Typed values clamp to [-10, 10]. Plus and minus pass 2, so those buttons still stop at [-2, 2].
+                // Both snap to 0.05. A button press on a typed value outside +/-2 pulls it back to that stop.
+                let setWeight = (value, limit) => {
                     let next = parseFloat(value);
                     if (!Number.isFinite(next)) {
                         next = 0;
                     }
-                    // Type-in and +/- both clamp to [-2, 2] at 0.05 precision (finest).
-                    // +/- adds/subtracts the sheet-level step (0.05 or 0.5); type-in keeps any
-                    // 0.05-snapped value including negatives (e.g. -0.7 stays until +/-).
-                    next = Math.min(2, Math.max(-2, Math.round(next * 20) / 20));
+                    let bound = limit == null ? 10 : limit;
+                    next = Math.min(bound, Math.max(-bound, Math.round(next * 20) / 20));
                     if (Object.is(next, -0)) {
                         next = 0;
                     }
@@ -3615,8 +3615,8 @@ class MCreate {
                     cur[i].weight = next;
                     mState.setLoras(cur);
                 };
-                minus.addEventListener('click', () => setWeight((parseFloat(input.value) || 0) - weightStep));
-                plus.addEventListener('click', () => setWeight((parseFloat(input.value) || 0) + weightStep));
+                minus.addEventListener('click', () => setWeight((parseFloat(input.value) || 0) - weightStep, 2));
+                plus.addEventListener('click', () => setWeight((parseFloat(input.value) || 0) + weightStep, 2));
                 input.addEventListener('change', () => setWeight(input.value));
                 row.appendChild(weight);
                 listWrap.appendChild(row);

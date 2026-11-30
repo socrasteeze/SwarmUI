@@ -437,7 +437,7 @@ check('LoRA sheet shows 0.05/0.5 step toggle defaulting to 0.05',
         && loraStepUi.buttons[1].step == '0.5' && !loraStepUi.buttons[1].selected,
     JSON.stringify(loraStepUi));
 check('LoRA weight input has no decimal inputMode so mobile can type minus',
-    loraStepUi.hasInputMode == null && loraStepUi.min == '-2' && loraStepUi.max == '2',
+    loraStepUi.hasInputMode == null && loraStepUi.min == '-10' && loraStepUi.max == '10',
     JSON.stringify(loraStepUi));
 const loraNegative = await page.evaluate(() => {
     let input = document.querySelector('.m-lora-weight-input');
@@ -465,6 +465,39 @@ const loraMinus = await page.evaluate(() => ({
 }));
 check('LoRA minus with step 0.5 goes more negative',
     loraMinus.state == -0.7 && loraMinus.shown == '-0.7', JSON.stringify(loraMinus));
+const loraTypedHigh = await page.evaluate(() => {
+    let input = document.querySelector('.m-lora-weight-input');
+    input.value = '3';
+    input.dispatchEvent(new Event('change'));
+    return { state: mState.getLoras()[0].weight, shown: input.value };
+});
+check('LoRA type-in keeps weight 3', loraTypedHigh.state == 3 && loraTypedHigh.shown == '3', JSON.stringify(loraTypedHigh));
+await page.click('.m-lora-weight-picker .m-lora-weight-button:last-child');
+const loraButtonStop = await page.evaluate(() => ({
+    state: mState.getLoras()[0].weight,
+    shown: document.querySelector('.m-lora-weight-input').value
+}));
+check('LoRA plus still stops at 2', loraButtonStop.state == 2 && loraButtonStop.shown == '2', JSON.stringify(loraButtonStop));
+const loraTypedCap = await page.evaluate(() => {
+    let input = document.querySelector('.m-lora-weight-input');
+    input.value = '11';
+    input.dispatchEvent(new Event('change'));
+    let over = { state: mState.getLoras()[0].weight, shown: input.value };
+    input.value = '-11';
+    input.dispatchEvent(new Event('change'));
+    let under = { state: mState.getLoras()[0].weight, shown: input.value };
+    return { over, under };
+});
+check('LoRA type-in clamps past +/-10',
+    loraTypedCap.over.state == 10 && loraTypedCap.over.shown == '10'
+        && loraTypedCap.under.state == -10 && loraTypedCap.under.shown == '-10',
+    JSON.stringify(loraTypedCap));
+await page.click('.m-lora-weight-picker .m-lora-section-chip + .m-lora-weight-button');
+const loraMinusStop = await page.evaluate(() => ({
+    state: mState.getLoras()[0].weight,
+    shown: document.querySelector('.m-lora-weight-input').value
+}));
+check('LoRA minus still stops at -2', loraMinusStop.state == -2 && loraMinusStop.shown == '-2', JSON.stringify(loraMinusStop));
 await page.evaluate(() => {
     for (let elem of [...document.querySelectorAll('.m-sheet-backdrop')].reverse()) {
         elem.click();
