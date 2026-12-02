@@ -262,7 +262,7 @@ await page.getByRole('button', { name: 'Shots', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-path')?.textContent == 'E:\\Shots');
 await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
 let openedFolder = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.path == 'E:\\Shots'));
-check('an open Drives folder lists images recursively with an empty search', openedFolder.args.recursive == true && openedFolder.args.search == '' && openedFolder.args.limit == 48, JSON.stringify(openedFolder.args));
+check('an open Drives folder lists direct images with an empty search', openedFolder.args.recursive != true && openedFolder.args.search == '' && openedFolder.args.limit == 48, JSON.stringify(openedFolder.args));
 await page.getByRole('button', { name: 'Nested', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-path')?.textContent == 'E:\\Shots\\Nested');
 await page.locator('.m-imgbrowser-up').click();
@@ -326,7 +326,7 @@ check('empty search disables both paging buttons and retains navigation', await 
 await search.fill('');
 await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
 let clearedSearch = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder'));
-check('an empty Drives search still lists the folder recursively', clearedSearch.args.path == 'E:\\Shots' && clearedSearch.args.search == '' && clearedSearch.args.recursive == true, JSON.stringify(clearedSearch.args));
+check('clearing a Drives search lists only the current folder', clearedSearch.args.path == 'E:\\Shots' && clearedSearch.args.search == '' && clearedSearch.args.recursive != true, JSON.stringify(clearedSearch.args));
 check('Drives search keeps the 250ms debounce', await page.evaluate(() => {
     let before = window.__calls.length;
     let box = document.querySelector('.m-imgbrowser-search');
@@ -359,13 +359,14 @@ check('a capped Drives search tells the user to refine it', await page.locator('
 await search.fill('');
 await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
 await go('empty-folder');
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'No images in this folder or its subfolders.');
-check('an empty Drives folder says images include subfolders', await page.locator('.m-imgbrowser-status').textContent() == 'No images in this folder or its subfolders.');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'No images in this folder.');
+check('an empty Drives folder says it has no images', await page.locator('.m-imgbrowser-status').textContent() == 'No images in this folder.');
 let emptyFolder = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.path == 'empty-folder'));
-check('an empty Drives folder still requests the recursive listing', emptyFolder.args.recursive == true && emptyFolder.args.search == '', JSON.stringify(emptyFolder.args));
+check('an empty Drives folder lists only that folder', emptyFolder.args.recursive != true && emptyFolder.args.search == '', JSON.stringify(emptyFolder.args));
 await go('wide-tree');
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'First 5000 images - open a folder or search to narrow it');
-check('a capped Drives folder tells the user to open a folder or search', await page.locator('.m-imgbrowser-status').textContent() == 'First 5000 images - open a folder or search to narrow it');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == '1\u20131 of 500');
+let wideTree = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.path == 'wide-tree'));
+check('a direct Drives folder ignores a recursive cap flag', wideTree.args.recursive != true && wideTree.args.search == '' && await page.locator('.m-imgbrowser-status').textContent() == '1\u20131 of 500', JSON.stringify(wideTree.args));
 
 await go('folder-pages');
 await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-folder-row').length == 102);

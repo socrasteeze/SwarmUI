@@ -1,8 +1,9 @@
 /** MobileEnhancements standalone client - server-backed image folder browser for /simple.
  * Output lists Swarm output folders through ListImages and returns relative path entries. Drives, when the
  * user has browse_server_images, lists machine folders through ListSimpleImageFolder and returns image data.
- * A Drives folder lists images under that folder and its subfolders, keeps the server's capped sorted set, and shows each image's folder.
- * Search filters that set by filename. The drive list itself is not recursive.
+ * A Drives folder lists that folder's direct images and its direct subfolders. Paging covers the rest of those files.
+ * Search lists images under that folder and its subfolders, keeps the server's capped sorted set, and shows each image's folder.
+ * The drive list itself is not recursive.
  * Favorites hold Output-relative paths, or full host paths (D:\Pictures, \\server\share) that open in Drives.
  * An optional phone picker remains available for device images. */
 class MImageBrowser {
@@ -571,6 +572,8 @@ class MImageBrowser {
             status.textContent = 'Loading...';
             let search = searchInput.value.trim();
             let [sortBy, sortReverse] = MImageBrowser.SortModes[this.sortMode];
+            // An open folder lists its own images. Filename search is the only recursive Drives listing.
+            let recursiveListing = this.source == 'machine' && !!this.machinePath && !!search;
             let finishPage = data => {
                 let total = Number(data.total) || 0;
                 let lastOffset = Math.max(0, Math.ceil(total / MImageBrowser.PageSize) - 1) * MImageBrowser.PageSize;
@@ -586,14 +589,13 @@ class MImageBrowser {
                 pageLabel.textContent = `${page} / ${pages}`;
                 pageLabel.setAttribute('aria-label', `Page ${page} of ${pages}`);
                 let shown = grid.querySelectorAll('.m-imgbrowser-tile').length;
-                let machineFolder = this.source == 'machine' && this.machinePath;
                 let cap = Number(data.match_cap);
-                if (shown && machineFolder && cap > 0 && (data.truncated || total >= cap)) {
+                if (shown && recursiveListing && cap > 0 && (data.truncated || total >= cap)) {
                     status.textContent = search ? `First ${cap} matches - refine the search` : `First ${cap} images - open a folder or search to narrow it`;
                 }
                 else {
                     status.textContent = shown ? `${offset + 1}\u2013${offset + shown} of ${total}`
-                        : (search ? 'No matching images.' : (machineFolder ? 'No images in this folder or its subfolders.' : 'No images in this folder.'));
+                        : (search ? 'No matching images.' : 'No images in this folder.');
                 }
                 remember();
                 if (!restore) {
@@ -626,7 +628,7 @@ class MImageBrowser {
                     'path': this.machinePath, 'offset': offset, 'limit': MImageBrowser.PageSize,
                     'search': search, 'image_page': true, 'sortBy': sortBy, 'sortReverse': sortReverse
                 };
-                if (this.machinePath) {
+                if (recursiveListing) {
                     request.recursive = true;
                 }
                 genericRequest('ListSimpleImageFolder', request, data => {
