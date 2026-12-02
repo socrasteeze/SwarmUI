@@ -988,9 +988,9 @@ class MState {
         return map;
     }
 
-    /** Drops the laptop-fit suffix from a lowercased architecture folder with a base name. */
+    /** Drops a laptop suffix (-lf or -lt) from a lowercased architecture folder with a base name. */
     static archFolderFamily(name) {
-        if (name.length > 3 && name.endsWith('-lf')) {
+        if (name.length > 3 && (name.endsWith('-lf') || name.endsWith('-lt'))) {
             return name.slice(0, -3);
         }
         return name;
@@ -1023,10 +1023,8 @@ class MState {
         // disk paths, and 'Flux2/' vs a 'flux2/...' preset group is the same architecture, not a different one.
         let filterFolder = this.archFilter.toLowerCase();
         let filterFamily = MState.archFolderFamily(filterFolder);
-        let twinFolder = filterFolder == filterFamily ? `${filterFamily}-lf` : filterFamily;
         let groups = new Map(this.presetGroups().map(group => [group.toLowerCase(), group]));
         let classes = this.groupCompatClasses(this.archFilter);
-        let allowAlias = this.canAliasArchFolder(classes, groups.get(twinFolder));
         let folderClasses = this.folderCompatClasses();
         // Starred models are NOT exempt: Limited means Limited. A starred Flux LoRA under an ill filter
         // used to stay on screen with a star badge and look like the filter was broken. Favourites still
@@ -1034,7 +1032,11 @@ class MState {
         // restores the full list including starred other-arch rows.
         return models.filter(model => {
             let folder = MState.modelFolder(model.name).toLowerCase();
-            if (folder == filterFolder || (allowAlias && MState.archFolderFamily(folder) == filterFamily)) {
+            // Each laptop-suffix folder is its own twin. A missing -lf group has no classes, so
+            // canAliasArchFolder would allow it, and that must not also open a present -lt group
+            // whose checkpoint classes are disjoint.
+            let sameFamily = MState.archFolderFamily(folder) == filterFamily;
+            if (folder == filterFolder || (sameFamily && this.canAliasArchFolder(classes, groups.get(folder)))) {
                 return true;
             }
             // Other known preset-group folders are out (ill vs qwen vs anima), even when untagged.

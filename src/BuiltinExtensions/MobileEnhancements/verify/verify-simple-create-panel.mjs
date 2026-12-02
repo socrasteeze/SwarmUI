@@ -1192,6 +1192,83 @@ check('arch filter: qwen, qwen-lf and qwen2 retain separate folder families',
     && qwenFamilies['qwen'] == 'qwen/keep-or-hide.safetensors,qwen21/untagged.safetensors'
     && qwenFamilies['qwen2'] == 'qwen2/other.safetensors,qwen21/untagged.safetensors', JSON.stringify(qwenFamilies));
 
+// minimax-lt presets use the same checkpoint class as minimax, and the LoRAs live only in minimax/.
+const minimaxFamily = await page.evaluate(() => {
+    let state = new MState();
+    state.loadParamMeta({
+        models: {
+            'Stable-Diffusion': [['minimax/ckpt.safetensors', 'minimax-h3']],
+            'LoRA': [['minimax/keep.safetensors', 'minimax-h3/lora']]
+        },
+        model_classes: {
+            'minimax-h3': { compat_class: 'minimax-h3' },
+            'minimax-h3/lora': { compat_class: 'minimax-h3' }
+        }
+    });
+    state.presets = [
+        { title: 'minimax/base', param_map: { model: 'minimax/ckpt' } },
+        { title: 'minimax-lt/base', param_map: { model: 'minimax/ckpt' } },
+        { title: 'ill/base', param_map: {} }
+    ];
+    let rows = [
+        { name: 'minimax/keep.safetensors' },
+        { name: 'ill/hide.safetensors' },
+        { name: 'misc/unknown.safetensors' }
+    ];
+    let result = {};
+    for (let group of ['minimax-lt', 'minimax']) {
+        state.archFilter = group;
+        result[group] = state.filterByArch(rows, 'LoRA').map(row => row.name).join(',');
+    }
+    return result;
+});
+check('arch filter: minimax and minimax-lt retain the same folder family',
+    minimaxFamily['minimax-lt'] == 'minimax/keep.safetensors,misc/unknown.safetensors'
+    && minimaxFamily['minimax'] == minimaxFamily['minimax-lt'], JSON.stringify(minimaxFamily));
+
+// Qwen's LT folder uses Qwen Image 2.1, while the base folder uses Qwen Image 1.0.
+// No qwen-lf group: a missing -lf twin must not pull the disjoint -lt folder in.
+let qwenLtFamilies = await page.evaluate(() => {
+    let state = new MState();
+    state.loadParamMeta({
+        models: {
+            'Stable-Diffusion': [
+                ['qwen/ckpt.safetensors', 'qwen-image'],
+                ['qwen2/ckpt.safetensors', 'qwen-image-2.1']
+            ],
+            'LoRA': [['qwen/keep-or-hide.safetensors', 'qwen-image/lora']]
+        },
+        model_classes: {
+            'qwen-image': { compat_class: 'qwen-image' },
+            'qwen-image-2.1': { compat_class: 'qwen-image-2.1' },
+            'qwen-image/lora': { compat_class: 'qwen-image' }
+        }
+    });
+    state.presets = [
+        { title: 'qwen/base', param_map: { model: 'qwen/ckpt.safetensors' } },
+        { title: 'qwen-lt/base', param_map: { model: 'qwen2/ckpt.safetensors' } },
+        { title: 'qwen2/base', param_map: { model: 'qwen2/ckpt.safetensors' } },
+        { title: 'ill/base', param_map: {} }
+    ];
+    let rows = [
+        { name: 'qwen/keep-or-hide.safetensors' },
+        { name: 'qwen-lt/also.safetensors' },
+        { name: 'qwen2/other.safetensors' },
+        { name: 'qwen21/untagged.safetensors' },
+        { name: 'ill/hide.safetensors' }
+    ];
+    let result = {};
+    for (let group of ['qwen-lt', 'qwen', 'qwen2']) {
+        state.archFilter = group;
+        result[group] = state.filterByArch(rows, 'LoRA').map(row => row.name).join(',');
+    }
+    return result;
+});
+check('arch filter: qwen, qwen-lt and qwen2 retain separate folder families',
+    qwenLtFamilies['qwen-lt'] == 'qwen-lt/also.safetensors,qwen21/untagged.safetensors'
+    && qwenLtFamilies['qwen'] == 'qwen/keep-or-hide.safetensors,qwen21/untagged.safetensors'
+    && qwenLtFamilies['qwen2'] == 'qwen2/other.safetensors,qwen21/untagged.safetensors', JSON.stringify(qwenLtFamilies));
+
 // LoRA picker Limited mode hard-hides other known architecture folders (banner must match the list).
 const archHard = await page.evaluate(() => {
     mState.presets = [
