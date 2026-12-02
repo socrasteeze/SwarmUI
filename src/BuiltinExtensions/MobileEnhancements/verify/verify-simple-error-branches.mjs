@@ -296,16 +296,18 @@ check('a successful Delete still closes the viewer and refreshes the grid',
     !deleteOk.viewerOpen && deleteOk.refreshed, JSON.stringify(deleteOk));
 
 // ---- An unsaved image has no path to act on, and says so instead of calling ----
-await page.evaluate(() => {
+const unsaved = await page.evaluate(() => {
     window.__clearToast();
     window.__calls = [];
     for (let overlay of document.querySelectorAll('.m-viewer')) {
         overlay.remove();
     }
     mImages.openViewer({ src: 'x', fullsrc: '', url: 'data:image/gif;base64,x', metadata: '' }, 0);
+    // Measure the Star action in one turn, before a background status poll can run.
+    const before = window.__calls.length;
+    [...document.querySelectorAll('.m-viewer-action')].find(button => button.textContent == 'Star').click();
+    return { toast: window.__toastText(), calls: window.__calls.length - before };
 });
-await actionByLabel('Star');
-const unsaved = await page.evaluate(() => ({ toast: window.__toastText(), calls: window.__calls.length }));
 check('an unsaved image reports why rather than pressing a dead button',
     unsaved.calls == 0 && `${unsaved.toast}`.includes('cannot be starred'), JSON.stringify(unsaved));
 

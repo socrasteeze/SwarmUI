@@ -35,7 +35,7 @@ class MTagDexClass {
         MAutoComplete.prototype.getPossibleList = function (box) {
             let base = original.call(this, box);
             try {
-                return tagDexCore.augment(this, box, base, true);
+                return tagDexCore.augment(this, box, base, true, MAutoComplete.MaxChips);
             }
             catch (e) {
                 console.log(`[TagDex] Suggestion merge failed on /simple: ${e}`);
@@ -64,14 +64,14 @@ class MTagDexClass {
         mAutoComplete.registerPrefix('character', 'Booru character or artist trigger', (prefix) => {
             tagDexCore.ensureLoaded();
             if (tagDexCore.status != 'ready') {
-                return ['\nNo character data yet - get it from More > TagDex Datasets.'];
+                return ['\nNo character data.'];
             }
             if (!prefix || prefix.length < 2) {
-                return ['\nType at least two characters.'];
+                return [];
             }
             let hits = tagDexCore.match(prefix);
             let results = [];
-            for (let i = 0; i < hits.length && results.length < 20; i++) {
+            for (let i = 0; i < hits.length && results.length < MAutoComplete.MaxChips; i++) {
                 let record = tagDexCore.recordAt(hits[i]);
                 let comma = record.trigger.indexOf(',');
                 let primary = comma > 0 ? record.trigger.substring(0, comma) : record.trigger;
@@ -94,7 +94,7 @@ class MTagDexClass {
                     out.push(mode);
                 }
             }
-            return out.length ? out : ['\nUse "favorite" or "random".'];
+            return out;
         };
         mAutoComplete.registerPrefix('characters', 'Random female character with all her tags', modes);
         mAutoComplete.registerPrefix('artists', 'Random artist tag', modes);
@@ -215,7 +215,7 @@ class MTagDexClass {
         pager.style.display = 'none';
         wrap.appendChild(pager);
         panel.appendChild(wrap);
-        let ctx = { 'sources': [], 'source': '', 'characterSource': '', 'customPresent': false, 'offset': 0, 'pageSize': 50, 'total': 0, 'token': 0, 'timer': null, 'favoritesOnly': true, 'sortBy': this.sortMode() };
+        let ctx = { 'sources': [], 'source': '', 'characterSource': '', 'customPresent': false, 'offset': 0, 'pageSize': 100, 'total': 0, 'token': 0, 'timer': null, 'favoritesOnly': true, 'sortBy': this.sortMode() };
         let runSearch;
         // The dataset a search actually runs against: All Characters searches the character dataset.
         let datasetFor = () => ctx.source == MTagDexClass.AllSource ? ctx.characterSource : ctx.source;
@@ -229,7 +229,7 @@ class MTagDexClass {
                 results.appendChild(this.buildBrowseRow(records[i], dataset, () => runSearch()));
             }
             if (records.length == 0 && pinned.length == 0) {
-                results.appendChild(mUI.el('div', 'm-strip-empty', ctx.favoritesOnly ? 'No favorites yet - star characters to pin them here.' : 'No matches.'));
+                results.appendChild(mUI.el('div', 'm-strip-empty', ctx.favoritesOnly ? 'No favorites.' : 'No matches.'));
             }
             let first = ctx.offset + 1;
             let last = ctx.offset + records.length;
@@ -250,7 +250,7 @@ class MTagDexClass {
             let customOnly = isAll && !dataset && ctx.customPresent;
             if (!dataset && !customOnly) {
                 results.innerHTML = '';
-                status.textContent = 'No datasets. Download one from More.';
+                status.textContent = 'No datasets.';
                 pager.style.display = 'none';
                 return;
             }
@@ -462,11 +462,11 @@ class MTagDexClass {
         // `shown` is how many rows are already on screen, and it is the offset the next request asks for.
         // Load More used to instead re-ask from offset 0 with a bigger limit, which the server caps at 250 - so
         // the sheet ran out after five taps and looked like the end of a 45,000-row dataset.
-        let ctx = { 'sources': [], 'source': '', 'pageSize': 50, 'shown': 0, 'token': 0, 'timer': null, 'total': 0, 'favoritesOnly': false, 'sortBy': this.sortMode() };
+        let ctx = { 'sources': [], 'source': '', 'pageSize': 100, 'shown': 0, 'token': 0, 'timer': null, 'total': 0, 'favoritesOnly': false, 'sortBy': this.sortMode() };
         let runSearch = (append) => {
             if (!ctx.source) {
                 results.innerHTML = '';
-                status.textContent = 'No datasets. Download one from More.';
+                status.textContent = 'No datasets.';
                 more.style.display = 'none';
                 return;
             }

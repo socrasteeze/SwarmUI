@@ -1079,10 +1079,10 @@ class MCoach {
         nameInput.placeholder = 'Profile name';
         let posInput = mUI.el('input', 'm-coach-custom-input');
         posInput.type = 'text';
-        posInput.placeholder = 'Positive prefix (comma-separated)';
+        posInput.placeholder = 'Positive prefix';
         let negInput = mUI.el('input', 'm-coach-custom-input');
         negInput.type = 'text';
-        negInput.placeholder = 'Negative suggested (comma-separated)';
+        negInput.placeholder = 'Suggested negatives';
         let save = mUI.el('button', 'm-coach-custom-save', 'Save custom profile');
         save.addEventListener('click', () => {
             let name = nameInput.value.trim();
@@ -1126,15 +1126,6 @@ class MCoach {
             row.appendChild(button);
         }
         section.appendChild(row);
-        if (current == 'natural') {
-            section.appendChild(mUI.el('div', 'm-coach-tip',
-                'Use ordinary capitalization for names, write at least two sentences, and describe each '
-                + "character's appearance in multi-character scenes. The coach will not rewrite this text."));
-        }
-        else if (current == 'hybrid') {
-            section.appendChild(mUI.el('div', 'm-coach-tip',
-                'The coach manages only known prefix/artist/LoRA items here. The freeform caption block is left untouched.'));
-        }
         return section;
     }
 
@@ -1146,7 +1137,7 @@ class MCoach {
         let rows = this.advisories(resolved);
         if (rows.length == 0) {
             section.appendChild(mUI.el('div', 'm-coach-empty',
-                resolved.profile ? 'Nothing to fix right now.' : 'Pick a profile above to see setup advice.'));
+                resolved.profile ? 'No advisories.' : 'No profile.'));
             return section;
         }
         for (let row of rows) {
@@ -1190,18 +1181,12 @@ class MCoach {
     }
 
     /** Phase-4 "Tag tools" section: the normalization preview action and the ordered-draft composer. Both are
-     * Tags-mode-only - the section shows a tip instead of the controls otherwise, since neither action is
+     * Tags-mode-only - the section is hidden otherwise, since neither action is
      * meaningful (or, per product rule, permitted) against prose or a hybrid caption block. */
     buildTagToolsSection(rerender) {
         let section = mUI.el('div', 'm-coach-section');
         section.appendChild(mUI.el('div', 'm-coach-section-title', 'Tag tools'));
-        if (this.currentMode() != 'tags') {
-            section.appendChild(mUI.el('div', 'm-coach-tip', 'Switch to Tags mode to normalize tags or build an ordered draft.'));
-            return section;
-        }
         let normRow = mUI.el('div', 'm-coach-advisory-row');
-        normRow.appendChild(mUI.el('span', 'm-coach-advisory-text',
-            'Normalize tags: lowercase, underscores to spaces (score_* and LoRA trigger text kept literal)'));
         let normBtn = mUI.el('button', 'm-coach-apply-button', 'Normalize');
         normBtn.addEventListener('click', () => this.confirmNormalize('prompt', 'positive', rerender));
         normRow.appendChild(normBtn);
@@ -1362,7 +1347,9 @@ class MCoach {
             content.appendChild(this.buildProfileSection(resolved, rerender));
             content.appendChild(this.buildModeSection(rerender));
             content.appendChild(this.buildSetupSection(resolved, rerender));
-            content.appendChild(this.buildTagToolsSection(rerender));
+            if (this.currentMode() == 'tags') {
+                content.appendChild(this.buildTagToolsSection(rerender));
+            }
             content.appendChild(this.buildLoraSection(resolved));
         }
         finally {

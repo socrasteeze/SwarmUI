@@ -614,7 +614,7 @@ class MCreate {
         this.promptCompletionHost = mUI.el('div', 'm-prompt-completion');
         promptWrap.appendChild(this.promptCompletionHost);
         this.promptBox = mUI.el('textarea', 'm-prompt-box');
-        this.promptBox.placeholder = 'Type your prompt, or paste an image...';
+        this.promptBox.placeholder = 'Prompt';
         this.promptBox.rows = 3;
         this.promptBox.addEventListener('input', () => {
             mState.setParam('prompt', this.promptBox.value);
@@ -982,7 +982,7 @@ class MCreate {
         let name = MCreate.genTargetName(mState.genTarget, mState.backendTargets);
         let grid = typeof mGrid != 'undefined' && mGrid.isOn();
         this.genTargetLabel.textContent = grid ? `Grid ${name}` : name;
-        this.genTargetButton.title = `Generating on: ${name}. Tap to change.`;
+        this.genTargetButton.title = `Generating on ${name}`;
         // The count is on the button because a tap now starts every image in the grid.
         this.genButton.textContent = !grid ? 'Generate'
             : mGrid.isReady() ? `Run Grid (${mGrid.totalImages()})` : 'Set Up Grid';
@@ -1264,7 +1264,7 @@ class MCreate {
     /** ListModels limit for one visible LoRA row. The search is that file's stem, inside its folder. */
     static LoraRowFetchLimit = 10;
 
-    /** Wait before painting a burst of visible-row metadata, so 48 responses share a few updates. */
+    /** Coalesces visible-row metadata responses into fewer paint updates. */
     static LoraMetaPaintMs = 80;
 
     /** Trailing delay for LoRA search. Clearing the field renders on the same turn. */
@@ -1369,7 +1369,7 @@ class MCreate {
     }
 
     /** Number of rows on one picker page. */
-    static PickerPageSize = 48;
+    static PickerPageSize = 100;
 
     /** Adds explicit Previous/Next controls for a picker result set. */
     buildPager(page, total, onPage) {
@@ -1397,7 +1397,7 @@ class MCreate {
         if (shown >= total) {
             return mUI.el('div', 'm-list-count', `${total} ${noun}`);
         }
-        return mUI.el('div', 'm-list-count', `Showing ${shown} of ${total} ${noun} - search to narrow it down`);
+        return mUI.el('div', 'm-list-count', `${shown} of ${total} ${noun}`);
     }
 
     /** Failed-list row with a working Retry, for the model/LoRA sheets. Without this a failed ListModels left
@@ -1493,8 +1493,8 @@ class MCreate {
         }
         let row = mUI.el('button', 'm-arch-note');
         row.textContent = state.showAll
-            ? `Showing all - tap to limit to ${mState.archFilter}`
-            : `Limited to ${mState.archFilter}, ${list.length - narrowed.length} hidden - tap to show all`;
+            ? `Filter by ${mState.archFilter}`
+            : `Show all (${list.length - narrowed.length} outside ${mState.archFilter})`;
         row.addEventListener('click', () => {
             state.showAll = !state.showAll;
             rerender();
@@ -1516,8 +1516,8 @@ class MCreate {
         let row = mUI.el('button', 'm-arch-note');
         let compat = mState.activeModelCompats().join(' + ');
         row.textContent = state.showAll
-            ? `Showing all - tap to limit to what ${compat} can load`
-            : `Limited to ${compat}, ${list.length - narrowed.length} hidden - tap to show all`;
+            ? `Filter by ${compat}`
+            : `Show all (${list.length - narrowed.length} outside ${compat})`;
         row.addEventListener('click', () => {
             state.showAll = !state.showAll;
             rerender();
@@ -1532,7 +1532,7 @@ class MCreate {
         content.appendChild(mUI.el('div', 'm-sheet-title', 'Model'));
         let search = document.createElement('input');
         search.type = 'text';
-        search.placeholder = 'Search checkpoints...';
+        search.placeholder = 'Search checkpoints';
         search.className = 'm-lora-search';
         content.appendChild(search);
         let results = mUI.el('div', 'm-model-results');
@@ -3535,9 +3535,6 @@ class MCreate {
         renderRows = () => {
             listWrap.innerHTML = '';
             let loras = mState.getLoras();
-            if (loras.length == 0) {
-                listWrap.appendChild(mUI.el('div', 'm-strip-empty', 'No active LoRAs.'));
-            }
             let activeModels = [];
             for (let i = 0; i < loras.length; i++) {
                 let row = mUI.el('div', 'm-lora-row');
@@ -3634,7 +3631,7 @@ class MCreate {
         let addWrap = mUI.el('div', 'm-lora-add-wrap');
         let search = document.createElement('input');
         search.type = 'text';
-        search.placeholder = 'Search LoRAs to add...';
+        search.placeholder = 'Search LoRAs';
         search.className = 'm-lora-search';
         addWrap.appendChild(search);
         let sortRow = mUI.el('div', 'm-lora-sort');
@@ -3756,7 +3753,7 @@ class MCreate {
             if (search.value.trim() && compat.list.length != this.loraList.length) {
                 let hidden = MCreate.filterModels(this.loraList, search.value).filter(m => !active.has(MState.stripModelExt(m.name))).length - matches.length;
                 if (hidden > 0) {
-                    let reveal = mUI.el('button', 'm-arch-note', `${hidden} more match${hidden == 1 ? '' : 'es'} outside the filters - tap to show all`);
+                    let reveal = mUI.el('button', 'm-arch-note', `Show ${hidden} filtered match${hidden == 1 ? '' : 'es'}`);
                     reveal.addEventListener('click', () => {
                         archState.showAll = true;
                         compatState.showAll = true;

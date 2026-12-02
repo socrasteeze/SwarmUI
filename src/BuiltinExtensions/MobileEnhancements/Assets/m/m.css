@@ -1001,13 +1001,6 @@ button.m-header-link {
     color: var(--text-soft);
     font-size: 11px;
 }
-.m-ac-help {
-    border-style: dashed;
-    color: var(--text-soft);
-    white-space: normal;
-    max-width: 85vw;
-    padding: 0.3rem 0.7rem;
-}
 
 /* --- Create panel layout --- */
 /* Children are pinned to their natural height - without flex:0 0 auto the flex default would shrink the
@@ -1772,7 +1765,7 @@ button.m-header-link {
 
 /* --- LoRA sheet --- */
 .m-lora-row {
-    padding: 0.5rem 0;
+    padding: 0.25rem 0;
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
 }
 .m-lora-row-top {
@@ -1861,7 +1854,7 @@ button.m-header-link {
 .m-lora-search {
     width: 100%;
     box-sizing: border-box;
-    margin-top: 0.7rem;
+    margin-top: 0.25rem;
     padding: 0.5rem;
 }
 /* Under the search, not beside it: the field stays full width so iOS does not zoom, and the sort
@@ -1899,7 +1892,7 @@ button.m-header-link {
 }
 .m-list-count {
     color: var(--text-soft);
-    padding: 0.5rem 0.2rem;
+    padding: 0.2rem;
     text-align: center;
 }
 .m-model-plain-row {
@@ -2123,20 +2116,13 @@ button.m-header-link {
     min-height: 0;
     overflow: hidden;
 }
-.m-grid-intro,
-.m-grid-hint {
-    color: var(--text-soft);
-    font-size: 12px;
-    margin-bottom: 0.4rem;
-}
-.m-grid-sheet > .m-sheet-title,
-.m-grid-sheet > .m-grid-intro {
+.m-grid-sheet > .m-sheet-title {
     flex: 0 0 auto;
 }
 .m-grid-cards {
     display: flex;
     flex-direction: column;
-    /* Fills the band between the intro and the sticky footer. Selected LoRA chips used to push the count
+    /* Fills the band between the title and the sticky footer. Selected LoRA chips used to push the count
        and Run Grid below the fold (and overscroll-behavior:contain ate the parent scroll that would have
        reached them); flex shrink + this scroller keeps the footer on screen. */
     flex: 1 1 auto;
@@ -2195,26 +2181,22 @@ button.m-header-link {
     color: var(--emphasis);
 }
 .m-grid-card-body {
-    padding: 0 0.2rem 0.6rem 0.2rem;
+    padding: 0 0.2rem 0.3rem;
 }
-/* One fixed-height line that scrolls sideways. It sits above the option list, so a chip row that grew would
-   move the list out from under the finger on every pick, and iOS has no scroll anchoring to absorb that. */
+/* Keep selected values below the controls so the first pick does not move the tapped option. */
 .m-grid-chosen {
     display: flex;
     align-items: center;
     gap: 0.3rem;
     height: 32px;
-    margin-bottom: 0.4rem;
+    margin-top: 0.2rem;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
 }
+.m-grid-chosen:empty,
 .m-grid-chosen::-webkit-scrollbar {
     display: none;
-}
-.m-grid-chosen .m-strip-empty {
-    padding-block: 0;
-    white-space: nowrap;
 }
 /* Cuts a long name from the start, because the end is where the version is. Right-to-left only moves the
    cut; text-align keeps a short name on the left, and the bdi inside keeps the name itself in order. */
@@ -2584,7 +2566,7 @@ button.m-header-link {
     min-width: 0;
 }
 .m-models-search {
-    margin: 0 0 0.5rem 0;
+    margin: 0 0 0.25rem;
     min-height: 44px;
     font-size: max(16px, 100%);
 }
@@ -3241,12 +3223,6 @@ button.m-header-link {
 .m-imgbrowser > :not(.m-imgbrowser-body) {
     flex-shrink: 0;
 }
-.m-imgbrowser > .m-imgbrowser-hint {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-    margin-bottom: 0;
-}
 .m-imgbrowser-title-row {
     display: flex;
     align-items: center;
@@ -3457,8 +3433,7 @@ button.m-header-link {
     .m-imgbrowser-sources {
         grid-column: 1;
     }
-    .m-imgbrowser-favorites,
-    .m-imgbrowser > .m-imgbrowser-hint {
+    .m-imgbrowser-favorites {
         grid-column: 2;
     }
 }
@@ -3618,11 +3593,6 @@ button.m-header-link {
     color: var(--text-soft);
     font-size: 12px;
     padding: 0.2rem 0;
-}
-.m-imgbrowser-hint {
-    color: var(--text-soft);
-    font-size: 12px;
-    margin-bottom: 0.4rem;
 }
 .m-imgbrowser-roots-list,
 .m-imgbrowser-add-row {

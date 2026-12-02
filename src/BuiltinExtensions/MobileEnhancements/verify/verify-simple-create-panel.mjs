@@ -602,7 +602,7 @@ const tagDexTypeahead = await page.evaluate(() => {
         setTextContent(box, prompt);
         setTextSelRange(box, prompt.length, prompt.length);
         box.dispatchEvent(new Event('input'));
-        let chip = document.querySelector('.m-ac-chip:not(.m-ac-help)');
+        let chip = document.querySelector('.m-ac-chip');
         chip.click();
         return getTextContent(box);
     };
@@ -956,7 +956,7 @@ await page.evaluate(pixel => {
     localStorage.setItem('models_LoRA_sort_by', 'Name');
     localStorage.setItem('models_LoRA_sort_reverse', 'false');
     mState.starredModels = {};
-    mCreate.indexLoras(Array.from({ length: 110 }, (_, i) => ({
+    mCreate.indexLoras(Array.from({ length: 214 }, (_, i) => ({
         name: `paged_${String(i).padStart(3, '0')}.safetensors`, preview_image: pixel
     })));
     document.querySelector('.m-lora-sheet .m-lora-search').value = '';
@@ -967,22 +967,22 @@ let pickerPage = await page.evaluate(() => ({
     status: document.querySelector('.m-lora-results .m-pagination-status').textContent,
     previous: document.querySelector('.m-lora-results .m-pagination-button').disabled
 }));
-check('LoRA picker starts on an explicit 48-row page', pickerPage.rows == 48 && pickerPage.status == 'Page 1 of 3' && pickerPage.previous, JSON.stringify(pickerPage));
+check('LoRA picker starts on an explicit 100-row page', pickerPage.rows == 100 && pickerPage.status == 'Page 1 of 3' && pickerPage.previous, JSON.stringify(pickerPage));
 await page.click('.m-lora-results .m-pagination-button:last-child');
 pickerPage = await page.evaluate(() => ({
     first: document.querySelector('.m-lora-results .m-model-name').textContent,
     rows: document.querySelectorAll('.m-lora-results .m-model-result').length,
     status: document.querySelector('.m-lora-results .m-pagination-status').textContent
 }));
-check('LoRA picker Next reaches the second distinct page', pickerPage.first == 'paged_048' && pickerPage.rows == 48 && pickerPage.status == 'Page 2 of 3', JSON.stringify(pickerPage));
-await page.fill('.m-lora-sheet .m-lora-search', 'paged_109');
+check('LoRA picker Next reaches the second distinct page', pickerPage.first == 'paged_100' && pickerPage.rows == 100 && pickerPage.status == 'Page 2 of 3', JSON.stringify(pickerPage));
+await page.fill('.m-lora-sheet .m-lora-search', 'paged_213');
 await page.waitForTimeout(M_SEARCH_WAIT);
 pickerPage = await page.evaluate(() => ({
     rows: document.querySelectorAll('.m-lora-results .m-model-result').length,
     name: document.querySelector('.m-lora-results .m-model-name')?.textContent,
     hidden: document.querySelector('.m-lora-results .m-pagination').hidden
 }));
-check('LoRA search resets to page one and can reach a last-page item', pickerPage.rows == 1 && pickerPage.name == 'paged_109' && pickerPage.hidden, JSON.stringify(pickerPage));
+check('LoRA search resets to page one and can reach a last-page item', pickerPage.rows == 1 && pickerPage.name == 'paged_213' && pickerPage.hidden, JSON.stringify(pickerPage));
 await page.fill('.m-lora-sheet .m-lora-search', '');
 await page.click('.m-lora-results .m-pagination-button:last-child');
 await page.locator('.m-lora-sort select').selectOption('Title');
@@ -994,7 +994,7 @@ await page.click('.m-lora-results .m-model-result');
 pickerPage = await page.evaluate(() => ({
     status: document.querySelector('.m-lora-results .m-pagination-status').textContent,
     rows: document.querySelectorAll('.m-lora-results .m-model-result').length,
-    active: mState.getLoras().some(row => row.name == 'paged_096.safetensors')
+    active: mState.getLoras().some(row => row.name == 'paged_200.safetensors')
 }));
 check('selecting on the final LoRA page removes that row and keeps a valid page', pickerPage.status == 'Page 3 of 3' && pickerPage.rows == 13 && pickerPage.active, JSON.stringify(pickerPage));
 
@@ -1490,7 +1490,7 @@ check('any-model compat: classes are deduped, a refiner alone counts, and none m
     && JSON.stringify(anyModel.refinerOnly) == '["qwen-image"]'
     && anyModel.none.length == 0 && anyModel.noneFilter == 6, JSON.stringify(anyModel));
 check('any-model compat: the Limited label names every class the filter used',
-    anyModel.label == 'Limited to stable-diffusion-xl-v1 + qwen-image, 2 hidden - tap to show all', anyModel.label);
+    anyModel.label == 'Show all (2 outside stable-diffusion-xl-v1 + qwen-image)', anyModel.label);
 
 // A model's own known compat class outranks folder and preset-group inference. Anima, 2.9B, and 3.8B are
 // one family, so a known LoRA of any of those classes stays when any Anima checkpoint is selected. Unknown
@@ -1720,7 +1720,7 @@ const wordSearch = await page.evaluate(async () => {
     search.value = 'aria zen';
     search.dispatchEvent(new Event('input'));
     await new Promise(resolve => setTimeout(resolve, MCreate.SearchDebounceMs + 100));
-    let hint = [...sheet.querySelectorAll('.m-arch-note')].map(e => e.textContent).find(t => t.includes('outside the filters'));
+    let hint = [...sheet.querySelectorAll('.m-arch-note')].map(e => e.textContent).find(t => t.includes('filtered match'));
     out.hint = hint || null;
     if (hint) {
         [...sheet.querySelectorAll('.m-arch-note')].find(e => e.textContent == hint).click();
@@ -1738,7 +1738,7 @@ check('a trigger-only term does not match', wordSearch.trigger.length == 0 && wo
 check('a folder-only term does not match', wordSearch.folderOnly.length == 0, JSON.stringify(wordSearch.folderOnly));
 check('filename and title match, and an extension word does not', wordSearch.fileOnly.length == 1 && wordSearch.titleOnly.length == 1
     && wordSearch.caseFile.length == 1 && wordSearch.extOnly.length == 0, JSON.stringify(wordSearch));
-check('a search the filters hide says so and can reveal it', wordSearch.hint == '1 more match outside the filters - tap to show all'
+check('a search the filters hide says so and can reveal it', wordSearch.hint == 'Show 1 filtered match'
     && wordSearch.afterReveal == 1, JSON.stringify(wordSearch));
 
 const searchRank = await page.evaluate(async () => {
@@ -1929,7 +1929,7 @@ const loadMore = await page.evaluate(async () => {
 check('Load More walks past the 250-row request cap to the end of the dataset',
     loadMore.rows == 400 && loadMore.unique == 400 && loadMore.last == 'Char 399', JSON.stringify(loadMore));
 check('Load More appends distinct pages rather than re-fetching the first rows',
-    loadMore.taps == 7, JSON.stringify(loadMore));
+    loadMore.taps == 3, JSON.stringify(loadMore));
 check('the sheet status counts what is loaded against the real total, and Load More hides at the end',
     loadMore.status == '400 matches' && loadMore.moreHidden, JSON.stringify(loadMore));
 await page.evaluate(() => {

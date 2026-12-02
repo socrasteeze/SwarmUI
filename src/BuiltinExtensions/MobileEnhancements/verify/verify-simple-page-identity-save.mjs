@@ -30,21 +30,15 @@ async function runChecks() {
         elem.dispatchEvent(new Event(type));
     };
     let writes = [];
-    let nativeSet = localStorage.setItem.bind(localStorage);
-    let nativeGet = localStorage.getItem.bind(localStorage);
-    let memory = {};
-    localStorage.setItem = (key, value) => {
-        memory[key] = String(value);
+    let storage = typeof Storage == 'undefined' ? localStorage : Storage.prototype;
+    let nativeSet = storage.setItem;
+    storage.setItem = function(key, value) {
         writes.push(key);
-        try {
-            nativeSet(key, value);
-        }
-        catch (e) { /* the node shim has no separate native store */ }
+        return nativeSet.call(this, key, value);
     };
-    localStorage.getItem = (key) => Object.prototype.hasOwnProperty.call(memory, key) ? memory[key] : nativeGet(key);
     let saved = () => JSON.parse(localStorage.getItem('m_client_state') || '{}');
     let requests = [];
-    let total = 60;
+    let total = 112;
     genericRequest = (route, data, success) => {
         requests.push({ route: route, data: data });
         if (route == 'ListImages') {
@@ -424,6 +418,12 @@ function elementShim() {
         requestAnimationFrame(callback) {
             return setTimeout(() => callback(Date.now()), 0);
         },
+        getComputedStyle(node) {
+            return { rowGap: '0px', getPropertyValue: key => node.style[key] || '' };
+        },
+        ResizeObserver: class ResizeObserver {
+            observe() { }
+        },
         cancelAnimationFrame(id) {
             clearTimeout(id);
         },
@@ -493,7 +493,7 @@ let playwrightLog = '';
 let browser = null;
 try {
     let playwright = await import('playwright');
-    browser = await playwright.chromium.launch({ timeout: 20000 });
+    browser = await playwright.chromium.launch({ executablePath: process.env.SWARM_CHROMIUM, timeout: 20000 });
     let page = await browser.newPage();
     await page.route('http://simple.test/**', route => route.fulfill({
         status: 200,
@@ -526,6 +526,9 @@ try {
     playwrightLog = `PASS  playwright ran the shipped scripts\n${browserResult.history.join('\n')}\n${browserResult.identity.join('\n')}\n${browserResult.save.join('\n')}\n`;
 }
 catch (error) {
+    if (browser) {
+        process.exitCode = 1;
+    }
     playwrightLog = `Playwright did not run the checks.\n${error && error.stack ? error.stack : error}\n`;
 }
 finally {

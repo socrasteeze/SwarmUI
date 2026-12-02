@@ -40,21 +40,21 @@ let report = await page.evaluate(() => {
     return { args: window.__pending.args, label: mImages.sortMode };
 });
 check('legacy Newest label migrates and sends backend descending Date semantics', report.label == 'Newest First' && report.args.sortBy == 'Date' && report.args.sortReverse == false, JSON.stringify({ label: report.label, args: report.args }));
-await page.evaluate(rows => window.__pending.success({ folders: ['zeta', 'Starred', 'alpha', 'beta', 'gamma'], files: rows, total: 125, next_offset: 48 }), files(0, 48));
+await page.evaluate(rows => window.__pending.success({ folders: ['zeta', 'Starred', 'alpha', 'beta', 'gamma'], files: rows, total: 229, next_offset: 100 }), files(0, 100));
 report = await page.evaluate(() => ({ tiles: document.querySelectorAll('.m-image-tile-cell').length, status: mImages.pageStatus.textContent, columns: getComputedStyle(mImages.grid).gridTemplateColumns.split(' ').length, firstFolder: mImages.folderChips.firstElementChild.textContent }));
-check('first image page is 48 square tiles in three columns with Starred first', report.tiles == 48 && report.status == 'Page 1 of 3 · 125' && report.columns == 3 && report.firstFolder == 'Starred', JSON.stringify(report));
+check('first image page is 100 square tiles in three columns with Starred first', report.tiles == 100 && report.status == 'Page 1 of 3 · 229' && report.columns == 3 && report.firstFolder == 'Starred', JSON.stringify(report));
 
 let seen = await page.evaluate(() => mImages.entries.map(entry => entry.src));
 await page.click('.m-pagination-button:last-child');
 report = await page.evaluate(() => { window.__pending = window.__requests.shift(); return window.__pending.args; });
-check('Next requests offset 48', report.offset == 48 && report.limit == 48, JSON.stringify(report));
-await page.evaluate(rows => window.__pending.success({ folders: [], files: rows, total: 125, next_offset: 96 }), files(48, 48));
+check('Next requests offset 100', report.offset == 100 && report.limit == 100, JSON.stringify(report));
+await page.evaluate(rows => window.__pending.success({ folders: [], files: rows, total: 229, next_offset: 200 }), files(100, 100));
 seen.push(...await page.evaluate(() => mImages.entries.map(entry => entry.src)));
 await page.click('.m-pagination-button:last-child');
-await page.evaluate(rows => window.__requests.shift().success({ folders: [], files: rows, total: 125, next_offset: null }), files(96, 29));
+await page.evaluate(rows => window.__requests.shift().success({ folders: [], files: rows, total: 229, next_offset: null }), files(200, 29));
 seen.push(...await page.evaluate(() => mImages.entries.map(entry => entry.src)));
 report = await page.evaluate(() => ({ tiles: document.querySelectorAll('.m-image-tile-cell').length, status: mImages.pageStatus.textContent, next: mImages.nextPage.disabled }));
-check('final image page is 29 and traversal has no gaps or repeats', report.tiles == 29 && report.status == 'Page 3 of 3 · 125' && report.next && seen.length == 125 && new Set(seen).size == 125, JSON.stringify(report));
+check('final image page is 29 and traversal has no gaps or repeats', report.tiles == 29 && report.status == 'Page 3 of 3 · 229' && report.next && seen.length == 229 && new Set(seen).size == 229, JSON.stringify(report));
 
 await page.selectOption('.m-images-bar select', 'Name A-Z');
 report = await page.evaluate(() => window.__requests.shift().args);

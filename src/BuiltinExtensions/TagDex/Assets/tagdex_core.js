@@ -385,7 +385,7 @@ class TagDexCoreClass {
      * The only thing required of `host` is findLastWordIndex(), which both PromptTabCompleteClass and MAutoComplete
      * expose identically. Using the host's own copy is load-bearing: the caller computes the splice offset with its
      * findLastWordIndex, so a divergent copy here would splice at the wrong place. */
-    augment(host, box, base, plainOnly = false) {
+    augment(host, box, base, plainOnly = false, limit = 50) {
         if (this.status != 'ready' || !this.prefs.typeahead_enabled) {
             return base;
         }
@@ -441,9 +441,9 @@ class TagDexCoreClass {
             return base;
         }
         let merged = front.concat(base || []).concat(backfill);
-        // Never exceed upstream's own popover cap.
-        if (merged.length > 50) {
-            merged = merged.slice(0, 50);
+        // Each host bounds its own suggestion list.
+        if (merged.length > limit) {
+            merged = merged.slice(0, limit);
         }
         return merged;
     }

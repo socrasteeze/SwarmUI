@@ -21,8 +21,8 @@ class MImageBrowser {
         'Name Z-A': ['Name', false]
     };
 
-    /** Forty-eight images: sixteen mobile rows or twelve desktop rows. */
-    static PageSize = 48;
+    /** Maximum number of images displayed per page. */
+    static PageSize = 100;
 
     /** Default roots under the user OutputPath. Paths are ListImages-relative (empty = output root). */
     static DefaultRoots = [
@@ -591,7 +591,7 @@ class MImageBrowser {
                 let shown = grid.querySelectorAll('.m-imgbrowser-tile').length;
                 let cap = Number(data.match_cap);
                 if (shown && recursiveListing && cap > 0 && (data.truncated || total >= cap)) {
-                    status.textContent = search ? `First ${cap} matches - refine the search` : `First ${cap} images - open a folder or search to narrow it`;
+                    status.textContent = search ? `First ${cap} matches` : `First ${cap} images`;
                 }
                 else {
                     status.textContent = shown ? `${offset + 1}\u2013${offset + shown} of ${total}`
@@ -815,8 +815,6 @@ class MImageBrowser {
         closeBtn.setAttribute('aria-label', 'Close');
         titleRow.appendChild(closeBtn);
         content.appendChild(titleRow);
-        content.appendChild(mUI.el('div', 'm-imgbrowser-hint',
-            'Use a path inside Output, or a full path like D:\\Pictures for another drive.'));
         let list = mUI.el('div', 'm-imgbrowser-roots-list');
         content.appendChild(list);
         let close = null;
@@ -839,7 +837,7 @@ class MImageBrowser {
                 let pathInput = document.createElement('input');
                 pathInput.type = 'text';
                 pathInput.className = 'm-imgbrowser-root-path';
-                pathInput.placeholder = 'path (empty = output root)';
+                pathInput.placeholder = 'Folder path';
                 pathInput.value = roots[i].path;
                 pathInput.addEventListener('input', () => {
                     roots[i].path = pathInput.value;
@@ -885,7 +883,6 @@ class MImageBrowser {
             if (folders.length == 0) {
                 return;
             }
-            suggest.appendChild(mUI.el('div', 'm-imgbrowser-hint', 'Tap a top-level folder to add it:'));
             let chips = mUI.el('div', 'm-imgbrowser-roots');
             for (let folder of folders) {
                 let chip = mUI.el('button', 'm-folder-chip', folder);

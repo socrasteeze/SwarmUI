@@ -27,7 +27,7 @@
  * 16. The Grid Generate sheet opens taller than the 75dvh cap used by other sheets. Dragging the grip
  *     up reaches a full-screen detent. Other sheets keep that cap.
  * 15. The Preset axis lists every generation preset under its folder. It does not stop at the parameter
- *     picker's 60-row cap. Search still filters, and a starred preset still leads inside its folder.
+ *     picker's 100-row cap. Search still filters, and a starred preset still leads inside its folder.
  * 13. The Create live preview picks columns from the box width and the cell aspect. A wide portrait preview
  *     uses at least three columns. A narrow box uses fewer. One image stays one column. Resizing updates it.
  * 4. LoRA axis values are extension-stripped, matching how a LoRA is named everywhere else in the client.
@@ -171,11 +171,15 @@ check('the requested axes are offered, and only those',
 const startState = await page.evaluate(() => ({
     count: __sheet().querySelector('.m-grid-count').textContent,
     disabled: __sheet().querySelector('.m-grid-run').disabled,
+    hints: __sheet().querySelectorAll('.m-grid-intro, .m-grid-hint').length,
+    emptyStrips: [...__sheet().querySelectorAll('.m-grid-chosen')].every(e => getComputedStyle(e).display == 'none'),
     summaries: [...__sheet().querySelectorAll('.m-grid-card-summary')].map(e => e.textContent)
 }));
 check('it opens with nothing set and Run unavailable',
-    startState.disabled && startState.count == 'No axes set yet.'
+    startState.disabled && startState.count == 'No axes selected.'
     && startState.summaries.every(s => s == 'off'), JSON.stringify(startState));
+
+check('the grid omits axis instructions and collapses empty selection strips', startState.hints == 0 && startState.emptyStrips, JSON.stringify(startState));
 
 // ---- Sampler and Scheduler read the server's own value lists ----
 const samplerOptions = await page.evaluate(() => {
@@ -570,7 +574,7 @@ const presetUncapped = await page.evaluate(() => {
     }
     let previous = window.__gridPresets;
     let presets = [];
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 80; i++) {
         presets.push({
             title: `krea/Look ${String(i).padStart(2, '0')}`,
             description: '',
@@ -648,13 +652,13 @@ const presetUncapped = await page.evaluate(() => {
 const uncappedTitles = presetUncapped.listed.flatMap(group => group.presets);
 const uncappedByFolder = Object.fromEntries(presetUncapped.listed.map(group => [group.label, group.presets]));
 const kreaFolder = uncappedByFolder['krea'] || [];
-check('the preset axis lists every preset under its folder, with no 60-row cap footer',
-    presetUncapped.total > 60
-    && presetUncapped.limit == 60
+check('the preset axis lists every preset under its folder, with no 100-row cap footer',
+    presetUncapped.total > 100
+    && presetUncapped.limit == 100
     && uncappedTitles.length == presetUncapped.total
     && new Set(uncappedTitles).size == presetUncapped.total
     && presetUncapped.listed.map(group => group.label).join(',') == 'krea,krea-lf,qwen2,Other'
-    && kreaFolder.length == 40
+    && kreaFolder.length == 80
     && (uncappedByFolder['krea-lf'] || []).length == 25
     && (uncappedByFolder['qwen2'] || []).length == 10
     && (uncappedByFolder['Other'] || []).join(',') == 'Other Root,Plain Root'
@@ -668,12 +672,12 @@ check('the preset axis lists every preset under its folder, with no 60-row cap f
         footer: presetUncapped.footer,
         limit: presetUncapped.limit
     }));
-check('a starred preset still leads its folder when the list is longer than 60',
+check('a starred preset still leads its folder when the list is longer than 100',
     kreaFolder[0] == 'krea/Look 12' && kreaFolder[1] == 'krea/Look 00',
     kreaFolder.slice(0, 3).join(','));
 check('preset search still narrows a long list, and krea-lf does not open every krea preset',
     presetUncapped.krea.headers.join(',') == 'krea,krea-lf'
-    && presetUncapped.krea.count == 65
+    && presetUncapped.krea.count == 105
     && presetUncapped.krea.footer.length == 0
     && presetUncapped.lf.headers.join(',') == 'krea-lf'
     && presetUncapped.lf.presets.length == 25
@@ -840,7 +844,7 @@ check('a Prompt Replace key with no replacement values is not ready',
     state.disabled && state.count == '1 image', JSON.stringify(state));
 state = await gridState({ promptreplace: [' || '] });
 check('a blank Prompt Replace axis is not ready',
-    state.disabled && state.count == 'No axes set yet.', JSON.stringify(state));
+    state.disabled && state.count == 'No axes selected.', JSON.stringify(state));
 state = await gridState({ promptreplace: ['ARTISTS || @a || @b'], steps: ['20', '30'] });
 check('Prompt Replace cells still multiply with another axis',
     !state.disabled && state.count == '6 images, no combined grid image', JSON.stringify(state));
@@ -895,7 +899,7 @@ const layoutShifts = await page.evaluate(async () => {
         elem.remove();
     }
     let rows = [];
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
         rows.push({ name: `ill/a_rather_long_lora_name_for_wrapping_${`${i}`.padStart(2, '0')}.safetensors`,
             title: '', compat_class: 'anima-2.9b', architecture: 'anima-2.9b/lora' });
     }
@@ -926,8 +930,9 @@ const layoutShifts = await page.evaluate(async () => {
         shifts.push({ row: row().getBoundingClientRect().top - before.top, list: list.scrollTop - before.list,
             cards: cards.scrollTop - before.cards, sheet: sheet.getBoundingClientRect().top - before.sheet });
     }
-    return { shifts, picked: mGrid.valuesFor('loras').length };
+    return { options: list.querySelectorAll('.m-grid-option').length, shifts, picked: mGrid.valuesFor('loras').length };
 });
+check('grid LoRA search renders at most 100 matches', layoutShifts.options == 100, String(layoutShifts.options));
 check('six LoRA picks are all recorded', layoutShifts.picked == 6, `${layoutShifts.picked}`);
 check('picking a LoRA leaves the tapped row, both scrollers and the sheet where they were',
     layoutShifts.shifts.every(s => Math.abs(s.row) < 1 && s.list == 0 && s.cards == 0 && Math.abs(s.sheet) < 1),
@@ -1262,7 +1267,7 @@ check('resetParams leaves the filename prefix and non-grid client prefs',
 check('an open grid sheet and the Generate button return to the empty Single defaults',
     gridReset.before.button == 'Run Grid (4)' && gridReset.before.target == 'Grid Hub'
     && gridReset.button == 'Generate' && gridReset.target == 'Hub'
-    && gridReset.count == 'No axes set yet.' && gridReset.runDisabled
+    && gridReset.count == 'No axes selected.' && gridReset.runDisabled
     && gridReset.summariesOff && gridReset.allCollapsed
     && gridReset.rowsChooser == 0 && gridReset.gridImage == false
     && gridReset.seed == 'Random Seed' && gridReset.seedOn == false, JSON.stringify(gridReset));

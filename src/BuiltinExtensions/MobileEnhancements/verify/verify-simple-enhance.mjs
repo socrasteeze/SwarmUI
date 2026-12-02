@@ -145,7 +145,7 @@ const enabledUnhealthy = await page.evaluate(() => {
         disabledClass: mEnhance.pillEl.classList.contains('m-enhance-pill-disabled') };
 });
 check('resolved profile with unhealthy endpoint still enables Enhance',
-    enabledUnhealthy.enabled && !enabledUnhealthy.disabledClass && enabledUnhealthy.title.includes('not reachable'),
+    enabledUnhealthy.enabled && !enabledUnhealthy.disabledClass && enabledUnhealthy.title == 'No Prompt Enhance writer endpoint is currently reachable.',
     JSON.stringify(enabledUnhealthy));
 
 const enabledHealthy = await page.evaluate(() => {
@@ -156,7 +156,7 @@ const enabledHealthy = await page.evaluate(() => {
     return { enabled: mEnhance.buttonEnabled, title: mEnhance.pillEl.title };
 });
 check('resolved profile with healthy endpoint enables Enhance',
-    enabledHealthy.enabled && enabledHealthy.title.includes('Rewrite'), JSON.stringify(enabledHealthy));
+    enabledHealthy.enabled && enabledHealthy.title == 'Profile: Anima', JSON.stringify(enabledHealthy));
 
 // Frame handling / apply against a synthetic open sheet (no real websocket).
 const frames = await page.evaluate(() => {

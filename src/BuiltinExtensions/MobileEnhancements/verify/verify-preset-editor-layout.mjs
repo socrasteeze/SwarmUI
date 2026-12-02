@@ -57,7 +57,6 @@ try {
     await simple.setContent('<!doctype html><html><head></head><body></body></html>');
     await simple.addStyleTag({ path: `${M}/m.css` });
     await simple.addScriptTag({ content: `
-        window.mState = { paramMeta: {}, params: {}, presets: [], activePresets: [], models: { 'Stable-Diffusion': [] }, changed() {} };
         window.MCreate = {
             paramLabel(key) {
                 let meta = mState.paramMeta[key];
@@ -69,6 +68,7 @@ try {
         window.permissions = { hasPermission: () => true };
     ` });
     await simple.addScriptTag({ path: `${M}/m_ui.js` });
+    await simple.addScriptTag({ path: `${M}/m_state.js` });
     await simple.addScriptTag({ path: `${M}/m_presets.js` });
 
     const order = await simple.evaluate(async () => {
@@ -107,8 +107,8 @@ try {
         let pickerKeys = [...picker.querySelectorAll('.m-preset-row-sub')].map(row => row.textContent);
         return { rows, video, pickerKeys };
     });
-    check('simple editor lists prompt then negative prompt, then the other keys alphabetically',
-        JSON.stringify(order.rows) == JSON.stringify(['prompt', 'negativeprompt', 'cfgscale', 'overrideoutpathformat', 'sampler']),
+    check('simple editor lists prompt then negative prompt, then the grouped generation and output fields',
+        JSON.stringify(order.rows) == JSON.stringify(['prompt', 'negativeprompt', 'cfgscale', 'sampler', 'overrideoutpathformat']),
         JSON.stringify(order.rows));
     check('simple editor video section stays in its own order',
         JSON.stringify(order.video) == JSON.stringify(['videoframes']),
@@ -175,7 +175,8 @@ try {
         mPresets.openEditor({ title: 'Add', description: '', is_starred: false, param_map: { steps: '20' } }, () => {});
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         let sheet = [...document.querySelectorAll('.m-sheet')].find(elem => elem.querySelector('.m-edit-save-button'));
-        [...sheet.querySelectorAll('button')].find(button => button.textContent == 'Use current Create settings').click();
+        [...sheet.querySelectorAll('button')].find(button => button.textContent == 'Capture Settings').click();
+        document.querySelector('.m-preset-capture-list').closest('.m-sheet').querySelector('.m-edit-save-button').click();
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -199,7 +200,7 @@ try {
             text: captured.text
         };
     });
-    check('simple prompt textarea grows after Use current and remove re-render the rows',
+    check('simple prompt textarea grows after capture and remove re-render the rows',
         rerender.fits && rerender.height > 40 && rerender.text > 40, JSON.stringify(rerender));
     check('simple preset scripts produced no page errors', simpleErrors.length == 0, simpleErrors.join(' | '));
     await simple.close();

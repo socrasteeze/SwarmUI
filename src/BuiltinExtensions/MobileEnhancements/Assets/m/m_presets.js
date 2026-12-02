@@ -24,7 +24,7 @@ class MPresets {
         'controlnetimageinput', 'controlnettwoimageinput', 'controlnetthreeimageinput', 'session_id'];
 
     /** How many rows the parameter picker renders at once. Truncation is reported rather than silent. */
-    static PickerLimit = 60;
+    static PickerLimit = 100;
 
     /** Replaces each run of title whitespace with one underscore while preserving folder slashes. */
     static normalizeTitle(title) {
@@ -173,7 +173,7 @@ class MPresets {
             });
             if (list.length == 0) {
                 results.appendChild(mUI.el('div', 'm-strip-empty', mState.presets.length == 0
-                    ? 'No presets yet.' : 'No presets match that search.'));
+                    ? 'No presets.' : 'No presets match.'));
                 return;
             }
             for (let preset of list) {
@@ -222,7 +222,7 @@ class MPresets {
         content.appendChild(mUI.el('div', 'm-preset-label', 'Title'));
         let titleInput = mUI.el('input', 'm-preset-field');
         titleInput.type = 'text';
-        titleInput.placeholder = controlOnly ? 'ControlNet/Anima/Pose' : 'Anima/Portrait';
+        titleInput.setAttribute('aria-label', 'Title');
         titleInput.value = preset ? preset.title : '';
         let composingTitle = false;
         /** Normalizes direct edits without moving the current selection. */
@@ -256,7 +256,7 @@ class MPresets {
         content.appendChild(mUI.el('div', 'm-preset-label', 'Description'));
         let descInput = mUI.el('input', 'm-preset-field');
         descInput.type = 'text';
-        descInput.placeholder = 'Optional';
+        descInput.setAttribute('aria-label', 'Description');
         descInput.value = preset ? (preset.description || '') : '';
         content.appendChild(descInput);
         content.appendChild(mUI.el('div', 'm-preset-label', 'Output Root'));
@@ -264,7 +264,7 @@ class MPresets {
         rootInput.type = 'text';
         rootInput.autocomplete = 'off';
         rootInput.spellcheck = false;
-        rootInput.placeholder = 'Blank uses the server output folder';
+        rootInput.setAttribute('aria-label', 'Output Root');
         rootInput.value = preset ? (preset.output_root || '') : '';
         content.appendChild(rootInput);
         let starred = preset ? !!preset.is_starred : false;
@@ -338,7 +338,7 @@ class MPresets {
             };
             if (Object.keys(working).length == 0) {
                 paramList.appendChild(mUI.el('div', 'm-strip-empty',
-                    'No parameters. A preset with none does nothing.'));
+                    'No parameters.'));
             }
             for (let key of keys) {
                 let row = mUI.el('div', 'm-preset-param-row');
@@ -905,7 +905,7 @@ class MPresets {
             }
             if (keys.length > shown.length) {
                 results.appendChild(mUI.el('div', 'm-list-count',
-                    `${keys.length - shown.length} more - search to narrow.`));
+                    `${keys.length - shown.length} more`));
             }
         };
         search.addEventListener('input', () => render());

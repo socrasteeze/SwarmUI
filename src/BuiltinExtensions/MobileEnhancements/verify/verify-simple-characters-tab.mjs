@@ -68,14 +68,14 @@ await page.route('**/*', async route => {
     }
     return route.fulfill({ contentType: 'application/javascript', body: '' });
 });
-// Server stub: a 120-row character dataset with real offset/limit/search/favorites semantics, so the
+// Server stub: a 220-row character dataset with real offset/limit/search/favorites semantics, so the
 // pagination logic under test runs against honest totals rather than a one-row echo.
 await page.addInitScript(() => {
     window.showError = function (message) { window.__err = message; };
     window.getUserSetting = () => '';
     window.__requests = [];
     window.__favorites = new Set(['char_007', 'aria_(robot)']);
-    window.__dataset = Array.from({ length: 120 }, (unused, i) => ({
+    window.__dataset = Array.from({ length: 220 }, (unused, i) => ({
         name: `char_${`${i}`.padStart(3, '0')}`,
         display: `Char ${i}`,
         trigger: `char_${`${i}`.padStart(3, '0')}, series`,
@@ -171,7 +171,7 @@ await page.waitForFunction(() => typeof mCreate != 'undefined' && typeof mTagDex
 const nav = await page.evaluate(() => ({
     items: [...document.querySelectorAll('.m-nav-item')].map(btn => btn.dataset.mdest),
     panel: !!document.querySelector('.m-panel[data-mtab="characters"]'),
-    headerMore: document.querySelector('.m-header-link')?.getAttribute('href'),
+    headerMore: document.querySelector('a.m-header-link')?.getAttribute('href'),
 }));
 check('Characters is the fourth nav slot, More is not in the nav', nav.items.join(',') == 'create,images,models,characters', nav.items.join(','));
 check('the characters panel exists', nav.panel);
@@ -199,7 +199,7 @@ check('the Characters tab opens on All Characters with favorited custom characte
 check('the Characters tab opens on favorites', opening.pressed == 'true' && opening.cards.length == 1
     && opening.cards[0] == "Char 7", JSON.stringify(opening));
 await page.evaluate(() => document.querySelector('.m-tagdex-tab .m-tagdex-favorite-filter').click());
-await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 50);
+await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 100);
 const unfiltered = await page.evaluate(() => [...document.querySelectorAll('.m-tagdex-tab .m-tagdex-custom-card')].length);
 check('with favorites off, every custom character is pinned', unfiltered == 2, `${unfiltered} pinned`);
 
@@ -211,8 +211,8 @@ const firstPage = await page.evaluate(() => ({
     pagerVisible: document.querySelector('.m-tagdex-pager').style.display != 'none',
     firstName: document.querySelector('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card) .m-tagdex-card-name').textContent,
 }));
-check('page one holds exactly one bounded page of cards', firstPage.cards == 50, `${firstPage.cards} cards`);
-check('status names the window and the total', firstPage.status.includes('1') && firstPage.status.includes('50') && firstPage.status.includes('120'), firstPage.status);
+check('page one holds exactly one bounded page of cards', firstPage.cards == 100, `${firstPage.cards} cards`);
+check('status names the window and the total', firstPage.status.includes('1') && firstPage.status.includes('100') && firstPage.status.includes('220'), firstPage.status);
 check('pager shows 1 / 3 with Prev disabled', firstPage.label.trim() == '1 / 3' && firstPage.prevDisabled && firstPage.pagerVisible, firstPage.label);
 
 // ---- Next walks the offset; the last page clamps ----
@@ -223,7 +223,7 @@ const pageTwo = await page.evaluate(() => ({
     firstName: document.querySelector('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card) .m-tagdex-card-name').textContent,
     prevDisabled: document.querySelector('.m-tagdex-pager .m-tagdex-page-button').disabled,
 }));
-check('Next fetches the next offset, not a longer list', pageTwo.firstName == 'Char 50' && !pageTwo.prevDisabled, pageTwo.firstName);
+check('Next fetches the next offset, not a longer list', pageTwo.firstName == 'Char 100' && !pageTwo.prevDisabled, pageTwo.firstName);
 await page.click(nextButton);
 await page.waitForFunction(() => document.querySelector('.m-tagdex-page-label').textContent.trim() == '3 / 3');
 const lastPage = await page.evaluate(() => ({
@@ -244,12 +244,12 @@ check('search narrows from page one and hides the pager for one page of results'
 
 // ---- A stale offset clamps to the last real page ----
 // The one real flow that refetches at an unchanged offset is unstarring in the favorites view (search and
-// the filter buttons all restart from page one). Star 51 rows, walk to favorites page 2, unstar its only
-// row: the refetch happens at offset 50 of a 50-row list, and must land on page 1/1 rather than an empty 2/2.
+// the filter buttons all restart from page one). Star 101 rows, walk to favorites page 2, unstar its only
+// row: the refetch happens at offset 100 of a 100-row list, and must land on page 1/1 rather than an empty 2/2.
 await page.fill('.m-tagdex-tab .m-tagdex-search', '');
 await page.waitForFunction(() => document.querySelector('.m-tagdex-page-label').textContent.trim() == '1 / 3');
 await page.evaluate(() => {
-    window.__favorites = new Set(window.__dataset.slice(0, 51).map(row => row.name));
+    window.__favorites = new Set(window.__dataset.slice(0, 101).map(row => row.name));
     document.querySelectorAll('.m-tagdex-tab .m-tagdex-favorite-filter').forEach(button => button.click());
 });
 await page.waitForFunction(() => document.querySelector('.m-tagdex-page-label').textContent.trim() == '1 / 2');
@@ -257,7 +257,7 @@ await page.click(nextButton);
 await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 1
     && document.querySelector('.m-tagdex-page-label').textContent.trim() == '2 / 2');
 await page.evaluate(() => document.querySelector('.m-tagdex-tab .m-tagdex-favorite-button').click());
-await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 50);
+await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 100);
 const clamped = await page.evaluate(() => ({
     label: document.querySelector('.m-tagdex-page-label').textContent.trim(),
     pagerVisible: document.querySelector('.m-tagdex-pager').style.display != 'none',
@@ -268,7 +268,7 @@ await page.evaluate(() => {
     window.__favorites = new Set(['char_007', 'aria_(robot)']);
     document.querySelectorAll('.m-tagdex-tab .m-tagdex-favorite-filter').forEach(button => button.click());
 });
-await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 50);
+await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 100);
 
 // ---- My Characters: a normal dataset in the picker, with cards that carry your own tags and LoRAs ----
 const customList = await page.evaluate(async () => {
@@ -507,7 +507,7 @@ const favorites = await page.evaluate(() => ({
 }));
 check('favorites filter shows only starred rows, marked as starred', favorites.name == 'Char 7' && favorites.starred == '★', JSON.stringify(favorites));
 await page.evaluate(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-favorite-filter').forEach(button => button.click()));
-await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 50);
+await page.waitForFunction(() => document.querySelectorAll('.m-tagdex-tab .m-tagdex-card:not(.m-tagdex-custom-card)').length == 100);
 
 // ---- Card tap inserts the trigger into the Create prompt ----
 await page.evaluate(() => document.querySelector('.m-tagdex-tab .m-tagdex-card-main').click());

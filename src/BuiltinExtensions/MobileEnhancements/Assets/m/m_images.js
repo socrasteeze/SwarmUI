@@ -38,7 +38,7 @@ class MImages {
     }
 
     /** Direct-folder page size. ListImages treats 1–250 as a page and 0 as the whole folder. */
-    static PageSize = 48;
+    static PageSize = 100;
 
     /** Builds the Images panel once. */
     build(panel) {
@@ -276,7 +276,7 @@ class MImages {
             tile.setAttribute('aria-label', entry.src || entry.fullsrc || 'Image');
             let img = document.createElement('img');
             img.loading = 'lazy';
-            // Off the main thread: a page is 48 images, and synchronous decode of that many at once is a
+            // Off the main thread: a page can hold 100 images, and synchronous decode of that many at once is a
             // visible scroll stall on a phone.
             img.decoding = 'async';
             img.src = entry.thumb;

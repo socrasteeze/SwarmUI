@@ -72,8 +72,8 @@ let report = await page.evaluate(async () => {
     function pad(n) {
         return String(n).padStart(4, '0');
     }
-    let pageA = names('queue/a', 48);
-    let pageB = names('queue/b', 48);
+    let pageA = names('queue/a', 100);
+    let pageB = names('queue/b', 100);
     mCreate.ensureLoraMetadata(pageA, () => {}, 'unit');
     let afterA = {
         inFlight: mCreate.loraFetchInFlight,
@@ -101,16 +101,16 @@ let report = await page.evaluate(async () => {
     return { afterA, afterB };
 });
 check('a visible page starts at most 4 row fetches',
-    report.afterA.inFlight == 4 && report.afterA.pending == 4 && report.afterA.queued == 44 && report.afterA.depth
+    report.afterA.inFlight == 4 && report.afterA.pending == 4 && report.afterA.queued == 96 && report.afterA.depth
     && report.afterA.path == 'queue' && report.afterA.search == 'a-0000',
     JSON.stringify(report.afterA));
 check('paging away drops queued row fetches and keeps the cap',
-    report.afterB.inFlight == 4 && report.afterB.pending == 4 && report.afterB.queued == 48
+    report.afterB.inFlight == 4 && report.afterB.pending == 4 && report.afterB.queued == 100
     && report.afterB.droppedA && report.afterB.queuedAreB && report.afterB.max <= 4,
     JSON.stringify(report.afterB));
 
 report = await page.evaluate(async () => {
-    let count = 548;
+    let count = 620;
     let entries = [];
     for (let i = 0; i < count; i++) {
         entries.push([`pack/lora-${String(i).padStart(4, '0')}.safetensors`, '']);
@@ -139,8 +139,8 @@ report = await page.evaluate(async () => {
             item.ok({ files, total: count, returned: 500, truncated: true });
             return;
         }
-        if (args.search == 'lora-0528') {
-            item.ok({ files: [{ name: 'pack/lora-0528-other.safetensors', title: 'Other', preview_image: window.__pixel }], total: 1, returned: 1, truncated: false });
+        if (args.search == 'lora-0600') {
+            item.ok({ files: [{ name: 'pack/lora-0600-other.safetensors', title: 'Other', preview_image: window.__pixel }], total: 1, returned: 1, truncated: false });
             return;
         }
         let name = `${args.path}/${args.search}.safetensors`;
@@ -156,7 +156,7 @@ report = await page.evaluate(async () => {
         let buttons = [...document.querySelectorAll('.m-lora-results .m-pagination-button')];
         buttons[buttons.length - 1].click();
     };
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 6; i++) {
         next();
     }
     let mid = {
@@ -211,17 +211,17 @@ report = await page.evaluate(async () => {
             sameNode: rowIds.includes(row)
         };
     });
-    let miss = described.find(row => row.name == 'pack/lora-0528.safetensors');
-    let hit = described.find(row => row.name == 'pack/lora-0529.safetensors');
+    let miss = described.find(row => row.name == 'pack/lora-0600.safetensors');
+    let hit = described.find(row => row.name == 'pack/lora-0601.safetensors');
     document.querySelector('.m-lora-results .m-pagination-button').click();
     next();
     let retrySearches = window.__pending.map(item => item.args.search).concat(mCreate.loraFetchQueue.map(item => item.job.search));
     while (window.__pending.length > 0) {
         answer(window.__pending.shift());
     }
-    let retriedMiss = retrySearches.includes('lora-0528');
+    let retriedMiss = retrySearches.includes('lora-0600');
     let clicked = false;
-    let hitRow = [...document.querySelectorAll('.m-lora-results .m-model-result')].find(row => row.dataset.loraName == 'pack/lora-0530.safetensors');
+    let hitRow = [...document.querySelectorAll('.m-lora-results .m-model-result')].find(row => row.dataset.loraName == 'pack/lora-0602.safetensors');
     let clickError = '';
     if (hitRow) {
         try {
@@ -231,7 +231,7 @@ report = await page.evaluate(async () => {
             clickError = `${error}`;
         }
     }
-    clicked = mState.getLoras().some(row => row.name == 'pack/lora-0530.safetensors');
+    clicked = mState.getLoras().some(row => row.name == 'pack/lora-0602.safetensors');
     let activeThumb = document.querySelector('.m-lora-row img');
     let activeTitle = document.querySelector('.m-lora-row .m-model-name');
     return {
@@ -255,22 +255,22 @@ report = await page.evaluate(async () => {
     };
 });
 check('page past the first 500 is the one that asks for row metadata',
-    report.mid.page == 'Page 12 of 12' && report.mid.inFlight == 4 && report.mid.pending == 4
-    && report.mid.queued.length == 20 && report.mid.queued.every(search => search >= 'lora-0528')
-    && report.mid.started.every(search => search < 'lora-0528') && report.mid.max <= 4,
+    report.mid.page == 'Page 7 of 7' && report.mid.inFlight == 4 && report.mid.pending == 4
+    && report.mid.queued.length == 20 && report.mid.queued.every(search => search >= 'lora-0600')
+    && report.mid.started.every(search => search < 'lora-0600') && report.mid.max <= 4,
     JSON.stringify(report.mid));
 check('those rows gain lazy thumbnails and titles in place, once',
     report.paints >= 1 && report.paints <= 4 && report.count == 20
-    && report.hit && report.hit.title == 'Title lora-0529' && report.hit.preview
+    && report.hit && report.hit.title == 'Title lora-0601' && report.hit.preview
     && report.hit.loading == 'lazy' && report.hit.decoding == 'async' && report.hit.sameNode
-    && report.miss && report.miss.src == '' && report.miss.title == 'lora-0528',
+    && report.miss && report.miss.src == '' && report.miss.title == 'lora-0600',
     JSON.stringify({ paints: report.paints, hit: report.hit, miss: report.miss, count: report.count }));
 check('a LoRA with no matching preview is not fetched again', !report.retriedMiss, JSON.stringify(report.retriedMiss));
 check('metadata paint keeps the search caret and the row click',
     report.focus.active && report.focus.start == 1 && report.focus.end == 4 && report.clicked,
     JSON.stringify({ focus: report.focus, clicked: report.clicked }));
 check('the active LoRA row uses the metadata that just landed',
-    report.active.preview && report.active.title == 'Title lora-0530',
+    report.active.preview && report.active.title == 'Title lora-0602',
     JSON.stringify(report.active));
 
 report = await page.evaluate(async () => {

@@ -71,14 +71,14 @@ await page.addInitScript(pixel => {
         let respond = data => setTimeout(() => callback(data), 0);
         let reject = message => setTimeout(() => fail && fail(message), 0);
         if (route == 'ListImages') {
-            if (window.__failNext && args.offset == 48) {
+            if (window.__failNext && args.offset == 100) {
                 return reject('temporary page error');
             }
             if (args.path == 'empty-output') {
                 return respond({ folders: [], files: [], total: 0, next_offset: null });
             }
             let images = args.path == 'paged-output'
-                ? Array.from({ length: 130 }, (_, i) => ({ src: `output-${i}.png`, metadata: '' }))
+                ? Array.from({ length: 230 }, (_, i) => ({ src: `output-${i}.png`, metadata: '' }))
                 : [{ src: 'output.png', metadata: '' }];
             images = images.filter(file => file.src.toLowerCase().includes((args.search || '').toLowerCase()));
             let offset = args.offset || 0;
@@ -116,7 +116,7 @@ await page.addInitScript(pixel => {
                         files: [{ name: 'cap.png', path: 'E:\\Shots\\wide\\cap.png', rel_dir: 'wide' }],
                         total: 500, match_cap: 5000, truncated: true, next_offset: null });
                 }
-                let files = Array.from({ length: 102 }, (_, i) => ({ name: `shot-${i}.png`, path: `E:\\Shots\\shot-${i}.png` }));
+                let files = Array.from({ length: 206 }, (_, i) => ({ name: `shot-${i}.png`, path: `E:\\Shots\\shot-${i}.png` }));
                 files = files.filter(file => file.name.toLowerCase().includes((args.search || '').toLowerCase()));
                 let data = { path, parent: 'E:\\', folders: [{ name: 'Nested', path: 'E:\\Shots\\Nested' }],
                     files: files.slice(args.offset, args.offset + args.limit), total: files.length,
@@ -260,34 +260,34 @@ await page.getByRole('button', { name: 'E:', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-path')?.textContent == 'E:\\');
 await page.getByRole('button', { name: 'Shots', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-path')?.textContent == 'E:\\Shots');
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 let openedFolder = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.path == 'E:\\Shots'));
-check('an open Drives folder lists direct images with an empty search', openedFolder.args.recursive != true && openedFolder.args.search == '' && openedFolder.args.limit == 48, JSON.stringify(openedFolder.args));
+check('an open Drives folder lists direct images with an empty search', openedFolder.args.recursive != true && openedFolder.args.search == '' && openedFolder.args.limit == 100, JSON.stringify(openedFolder.args));
 await page.getByRole('button', { name: 'Nested', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-path')?.textContent == 'E:\\Shots\\Nested');
 await page.locator('.m-imgbrowser-up').click();
 check('drive, nested-folder, and Up navigation preserve server paths', await page.locator('.m-imgbrowser-path').textContent() == 'E:\\Shots');
 await go('E:\\A folder\\caf\u00e9 #1 & two', true);
 let unicodeCall = await page.evaluate(() => window.__calls.filter(c => c.route == 'ListSimpleImageFolder' && c.args.path == 'E:\\A folder\\caf\u00e9 #1 & two').at(-1));
-check('Go accepts a Windows path with Unicode, spaces, #, and ampersand', unicodeCall.args.path == 'E:\\A folder\\caf\u00e9 #1 & two' && unicodeCall.args.offset == 0 && unicodeCall.args.limit == 48 && unicodeCall.args.image_page, JSON.stringify(unicodeCall));
+check('Go accepts a Windows path with Unicode, spaces, #, and ampersand', unicodeCall.args.path == 'E:\\A folder\\caf\u00e9 #1 & two' && unicodeCall.args.offset == 0 && unicodeCall.args.limit == 100 && unicodeCall.args.image_page, JSON.stringify(unicodeCall));
 await go('\\\\files.example\\media');
 check('Go accepts a UNC path', await page.locator('.m-imgbrowser-path').textContent() == '\\\\files.example\\media');
 
 await go('E:\\Shots');
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 await page.getByRole('button', { name: 'Next Page', exact: true }).click();
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-48.png');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-100.png');
 let secondPage = await page.locator('.m-imgbrowser-tile-name').allTextContents();
 await page.getByRole('button', { name: 'Next Page', exact: true }).click();
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-96.png');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-200.png');
 let lastPage = await page.locator('.m-imgbrowser-tile-name').allTextContents();
-check('Next replaces pages and disables at the final image page', secondPage.length == 48 && new Set(secondPage).size == 48
+check('Next replaces pages and disables at the final image page', secondPage.length == 100 && new Set(secondPage).size == 100
     && lastPage.length == 6 && await page.getByRole('button', { name: 'Next Page' }).isDisabled(), JSON.stringify({ second: secondPage.length, last: lastPage.length }));
 await page.getByRole('button', { name: 'Previous Page', exact: true }).click();
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-48.png');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-100.png');
 await page.getByRole('button', { name: 'Previous Page', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-0.png');
-check('Prev returns to the first page without duplicate tiles', await page.locator('.m-imgbrowser-tile').count() == 48
+check('Prev returns to the first page without duplicate tiles', await page.locator('.m-imgbrowser-tile').count() == 100
     && await page.getByRole('button', { name: 'Previous Page' }).isDisabled());
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile img')?.src.startsWith('data:image/'));
 let previews = await page.evaluate(() => ({ peak: window.__previewPeak, visible: [...document.querySelectorAll('.m-imgbrowser-tile img')].filter(i => i.src.startsWith('data:image/')).length }));
@@ -300,13 +300,13 @@ check('Prev and Next remain fixed while the image grid scrolls', Math.abs(fixedB
 await page.getByRole('button', { name: 'Next Page' }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-page')?.textContent == '2 / 3');
 let placeBeforeSearch = await page.evaluate(() => mImageBrowser.sessionPlaces['machine\nE:\\Shots\nName A-Z']);
-check('Drives page memory is the folder and sort, not the search', placeBeforeSearch?.offset == 48, JSON.stringify(placeBeforeSearch));
+check('Drives page memory is the folder and sort, not the search', placeBeforeSearch?.offset == 100, JSON.stringify(placeBeforeSearch));
 let search = page.getByRole('searchbox', { name: 'Search Filenames' });
-await search.fill('SHOT-100');
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-100.png');
+await search.fill('SHOT-205');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'shot-205.png');
 check('filename search reaches images beyond page one and resets the page', await page.locator('.m-imgbrowser-page').textContent() == '1 / 1'
     && await page.locator('.m-imgbrowser-tile').count() == 1 && await page.getByRole('button', { name: 'Previous Page' }).isDisabled());
-let recursiveCall = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.search == 'SHOT-100'));
+let recursiveCall = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder' && call.args.search == 'SHOT-205'));
 check('a Drives filename search requests recursive results', recursiveCall.args.recursive == true && recursiveCall.args.sortBy == 'Name', JSON.stringify(recursiveCall.args));
 let searchPlaces = await page.evaluate(() => Object.keys(mImageBrowser.sessionPlaces).filter(key => key.split('\n')[1] == 'E:\\Shots'));
 check('a Drives search keeps one page memory for the folder', searchPlaces.length == 1 && searchPlaces[0] == 'machine\nE:\\Shots\nName A-Z', JSON.stringify(searchPlaces));
@@ -324,7 +324,7 @@ await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?
 check('empty search disables both paging buttons and retains navigation', await page.getByRole('button', { name: 'Previous Page' }).isDisabled()
     && await page.getByRole('button', { name: 'Next Page' }).isDisabled() && await page.getByRole('button', { name: 'Nested', exact: true }).count() == 1);
 await search.fill('');
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 let clearedSearch = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListSimpleImageFolder'));
 check('clearing a Drives search lists only the current folder', clearedSearch.args.path == 'E:\\Shots' && clearedSearch.args.search == '' && clearedSearch.args.recursive != true, JSON.stringify(clearedSearch.args));
 check('Drives search keeps the 250ms debounce', await page.evaluate(() => {
@@ -354,10 +354,10 @@ await page.waitForFunction(() => {
     return call && call.args.sortBy == 'Name';
 });
 await search.fill('capped-search');
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'First 5000 matches - refine the search');
-check('a capped Drives search tells the user to refine it', await page.locator('.m-imgbrowser-status').textContent() == 'First 5000 matches - refine the search');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'First 5000 matches');
+check('a capped Drives search reports the match cap', await page.locator('.m-imgbrowser-status').textContent() == 'First 5000 matches');
 await search.fill('');
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 await go('empty-folder');
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent == 'No images in this folder.');
 check('an empty Drives folder says it has no images', await page.locator('.m-imgbrowser-status').textContent() == 'No images in this folder.');
@@ -459,10 +459,10 @@ check('phone fallback remains a data entry path', phonePick?.kind == 'data' && `
 
 await page.evaluate(() => { mImageBrowser.source = 'output'; mImageBrowser.path = 'paged-output'; });
 await openBrowser();
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 await page.getByRole('button', { name: 'Next Page' }).click();
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-48.png');
-check('Output uses server pages instead of appending or truncating history', await page.locator('.m-imgbrowser-tile').count() == 48
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-100.png');
+check('Output uses server pages instead of appending or truncating history', await page.locator('.m-imgbrowser-tile').count() == 100
     && await page.locator('.m-imgbrowser-page').textContent() == '2 / 3');
 await page.getByRole('searchbox', { name: 'Search Filenames' }).fill('OUTPUT-120');
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-120.png');
@@ -471,14 +471,14 @@ check('Output filename search finds an image past the original page', await page
 let outputSearch = await page.evaluate(() => [...window.__calls].reverse().find(call => call.route == 'ListImages' && call.args.search == 'OUTPUT-120'));
 check('Output search stays in the current folder', outputSearch.args.recursive != true && outputSearch.args.search == 'OUTPUT-120', JSON.stringify(outputSearch.args));
 await page.getByRole('searchbox', { name: 'Search Filenames' }).fill('');
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 await page.evaluate(() => { window.__failNext = true; });
 await page.getByRole('button', { name: 'Next Page' }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-status')?.textContent.includes('temporary page error'));
 await page.evaluate(() => { window.__failNext = false; });
 await page.getByRole('button', { name: 'Previous Page' }).click();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-0.png');
-check('Prev recovers from a failed page request', await page.locator('.m-imgbrowser-tile').count() == 48);
+check('Prev recovers from a failed page request', await page.locator('.m-imgbrowser-tile').count() == 100);
 let requestsBeforeClose = await page.evaluate(() => window.__calls.filter(call => call.route == 'ListImages').length);
 await page.getByRole('searchbox', { name: 'Search Filenames' }).fill('pending');
 await page.locator('.m-imgbrowser-close').click();
@@ -499,7 +499,7 @@ await page.evaluate(() => { mImageBrowser.path = 'paged-output'; mImageBrowser.s
 await openBrowser();
 await page.waitForFunction(() => document.querySelector('.m-imgbrowser-page')?.textContent == '1 / 3');
 await page.getByRole('button', { name: 'Next Page' }).click();
-await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-48.png');
+await page.waitForFunction(() => document.querySelector('.m-imgbrowser-tile-name')?.textContent == 'output-100.png');
 let keptScroll = await page.locator('.m-imgbrowser-grid').evaluate(grid => { grid.scrollTop = 80; return grid.scrollTop; });
 check('the image grid can leave the top of the page', keptScroll > 0, `${keptScroll}`);
 await page.locator('.m-imgbrowser-close').click();
@@ -512,7 +512,7 @@ let kept = await page.evaluate(() => ({
     place: mImageBrowser.sessionPlaces['output\npaged-output\nName A-Z'],
     stored: localStorage.getItem('m_client_img_browser_place')
 }));
-check('reopening the image browser keeps the page and scroll for this page load', kept.page == '2 / 3' && kept.scroll == keptScroll && kept.place?.offset == 48 && !kept.stored, JSON.stringify(kept));
+check('reopening the image browser keeps the page and scroll for this page load', kept.page == '2 / 3' && kept.scroll == keptScroll && kept.place?.offset == 100 && !kept.stored, JSON.stringify(kept));
 await page.locator('.m-imgbrowser-close').click();
 await page.waitForTimeout(320);
 await page.evaluate(() => { mImageBrowser.sessionPlaces = {}; });
@@ -533,7 +533,7 @@ for (let width of [360, 768, 1024, 1440]) {
     await openBrowser();
     await drives();
     await shots();
-    await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+    await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
     let geometry = await page.evaluate(() => {
         let grid = document.querySelector('.m-imgbrowser-grid');
         let pager = document.querySelector('.m-imgbrowser-pager');
@@ -572,7 +572,7 @@ await page.setViewportSize({ width: 680, height: 420 });
 await openBrowser();
 await drives();
 await shots();
-await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 48);
+await page.waitForFunction(() => document.querySelectorAll('.m-imgbrowser-tile').length == 100);
 let shortViewport = await page.evaluate(() => {
     let pager = document.querySelector('.m-imgbrowser-pager').getBoundingClientRect();
     let grid = document.querySelector('.m-imgbrowser-grid').getBoundingClientRect();

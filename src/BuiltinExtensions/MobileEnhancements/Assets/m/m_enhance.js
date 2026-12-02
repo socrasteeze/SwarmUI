@@ -490,7 +490,7 @@ class MEnhance {
             knownDown = true;
         }
         let reason = data.unavailable_reason || (knownDown ? 'No Prompt Enhance writer endpoint is currently reachable.'
-            : `Profile: ${display}. Rewrite this prompt with a local writer LLM for the currently loaded model.`);
+            : `Profile: ${display}`);
         this.setButtonEnabled(true, reason);
     }
 

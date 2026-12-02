@@ -45,7 +45,7 @@ class MAutoComplete {
     /** How many chips the strip will build at once. The strip is a single horizontal scroller, so anything
      * past the first handful is already unreachable in practice; this only exists to stop an uncapped
      * `<prefix:` completer from building thousands of elements per keystroke. */
-    static MaxChips = 60;
+    static MaxChips = 100;
 
     /** A stalled enrichment request must not disable autocomplete for the rest of the page lifetime. */
     static LoadTimeoutMs = 15000;
@@ -153,71 +153,51 @@ class MAutoComplete {
         }, 0, () => { });
     }
 
-    /** Registers a '<name:' completer. selfStanding tags take no argument (eg '<break>'). */
-    registerPrefix(name, description, completer, selfStanding = false) {
-        this.prefixes[name] = { 'name': name, 'description': description, 'completer': completer, 'selfStanding': selfStanding, 'isAlt': false };
+    /** Registers a '<name:' completer. The description argument preserves the extension registration API. */
+    registerPrefix(name, description, completer = () => [], selfStanding = false) {
+        this.prefixes[name] = { 'name': name, 'completer': completer, 'selfStanding': selfStanding, 'isAlt': false };
     }
 
     /** Registers an alias of an existing prefix. */
     registerAltPrefix(name, copyFrom) {
         let data = this.prefixes[copyFrom];
-        this.prefixes[name] = { 'name': name, 'description': data.description, 'completer': data.completer, 'selfStanding': data.selfStanding, 'isAlt': true };
+        this.prefixes[name] = { 'name': name, 'completer': data.completer, 'selfStanding': data.selfStanding, 'isAlt': true };
     }
 
     /** The prompt-syntax tag set, ported from the genpage. Completers that needed genpage-only globals are
      * rewired onto mState (models/presets/wildcards/param metadata all arrive from ListT2IParams). */
     registerPrefixes() {
-        this.registerPrefix('random', 'Select from a set of random words to include', (prefix) => {
-            return ['\nComma-separated list to choose from, like "<random:cat,dog,elephant>".', '\nUse "||" instead of "," if your values contain commas. "1-5" picks a number in a range.'];
-        });
-        this.registerPrefix('random[2-4]', 'Selects multiple options from a set of random words', (prefix) => {
-            return ['\nLike "<random[2]:cat,dog,elephant>" to pick two.'];
-        });
-        this.registerPrefix('alternate', 'Alternate between multiple words or phrases', (prefix) => {
-            return ['\nComma-separated list, like "<alternate:cat,dog>".'];
-        });
-        this.registerPrefix('fromto[0.5]', 'Have the prompt change after a given timestep', (prefix) => {
-            return ['\nBrackets take a timestep (10 for step 10, 0.5 for halfway).', '\n"<fromto[10]:cat,dog>" switches from "cat" to "dog" at step 10.'];
-        });
-        this.registerPrefix('wildcard', 'Select a random line from a wildcard file', (prefix) => {
+        this.registerPrefix('random');
+        this.registerPrefix('random[2-4]');
+        this.registerPrefix('alternate');
+        this.registerPrefix('fromto[0.5]');
+        this.registerPrefix('wildcard', '', (prefix) => {
             // Genpage also completes lines WITHIN a file; that needs an async fetch plus its <AUTO-RETRY>
             // protocol, which is deliberately not ported. File names complete, contents do not.
             return this.getOrderedMatches(mState.wildcards || [], prefix.toLowerCase());
         });
         this.registerAltPrefix('wc', 'wildcard');
-        this.registerPrefix('wildcard[2-4]', 'Select multiple random lines from a wildcard file', (prefix) => {
+        this.registerPrefix('wildcard[2-4]', '', (prefix) => {
             return this.getOrderedMatches(mState.wildcards || [], prefix.toLowerCase());
         });
-        this.registerPrefix('repeat[3]', 'Repeat a value several times', (prefix) => {
-            return ['\n"<repeat[3]:very> big" gives "very very very big".'];
-        });
-        this.registerPrefix('preset', 'Forcibly apply a preset onto the current generation', (prefix) => {
+        this.registerPrefix('repeat[3]');
+        this.registerPrefix('preset', '', (prefix) => {
             return this.getOrderedMatches(mState.presets.map(p => p.title), prefix.toLowerCase());
         });
         this.registerAltPrefix('p', 'preset');
-        this.registerPrefix('param', 'Read a raw parameter value', (prefix) => {
-            return ['\nFor example "<param:cfgscale>" reads the value of CFG Scale.'];
-        });
-        this.registerPrefix('param[param_id]', 'Set a raw parameter value directly', (prefix) => {
-            return ['\nFor example "<param[cfgscale]:1>" sets CFG Scale to 1.'];
-        });
-        this.registerPrefix('embed', 'Use a pretrained CLIP TI Embedding', (prefix) => {
+        this.registerPrefix('param');
+        this.registerPrefix('param[param_id]');
+        this.registerPrefix('embed', '', (prefix) => {
             return this.matchModelNames('Embedding', prefix.toLowerCase());
         });
         this.registerAltPrefix('embedding', 'embed');
-        this.registerPrefix('lora', 'Forcibly apply a pretrained LoRA model', (prefix) => {
+        this.registerPrefix('lora', '', (prefix) => {
             return this.matchModelNames('LoRA', prefix.toLowerCase());
         });
-        this.registerPrefix('region', 'Apply a different prompt to a sub-region within the image', (prefix) => {
-            return ['\nx,y,width,height eg "0.25,0.25,0.5,0.5"', '\nor x,y,width,height,strength. "region:background" for background only.'];
-        });
-        this.registerPrefix('object', 'Select a sub-region and inpaint over it with a different prompt', (prefix) => {
-            return ['\nx,y,width,height eg "0.25,0.25,0.5,0.5"', '\nor x,y,width,height,strength,strength2.'];
-        });
-        this.registerPrefix('extend', 'Use an Image2Video model to extend a video repeatedly', (prefix) => {
-            return ['\nInput is a frame count, then a prompt, eg "<extend:81> the cat runs".'];
-        });
-        this.registerPrefix('segment', 'Automatically segment an area by CLIP matcher and inpaint it', (prefix) => {
+        this.registerPrefix('region');
+        this.registerPrefix('object');
+        this.registerPrefix('extend');
+        this.registerPrefix('segment', '', (prefix) => {
             let prefixLow = prefix.toLowerCase();
             if (prefixLow.startsWith('yolo-')) {
                 let meta = mState.paramMeta['yolomodelinternal'];
@@ -225,31 +205,21 @@ class MAutoComplete {
                     return this.getOrderedMatches(meta.values.map(m => `yolo-${m}`), prefixLow);
                 }
             }
-            return ['\nText to match in the image, like "<segment:face>".', '\nOr "<segment:text,creativity,threshold>" eg "face,0.6,0.5".', '\nUse the "yolo-" prefix to use a YOLOv8 seg model.'];
+            return [];
         });
-        this.registerPrefix('setvar[var_name]', 'Store text for reference later in the prompt', (prefix) => {
-            return ['\nSave into a named variable, eg "<setvar[colors]: red and blue>", then use "<var:colors>".'];
+        this.registerPrefix('setvar[var_name]');
+        this.registerPrefix('var', '', (prefix, prompt) => {
+            return this.scanNames(prompt, /<setvar\[(.*?)\]:/g, '<setvar[', prefix.toLowerCase(), true);
         });
-        this.registerPrefix('var', 'Reference a previously saved variable', (prefix, prompt) => {
-            return this.scanNames(prompt, /<setvar\[(.*?)\]:/g, '<setvar[', prefix.toLowerCase(), true)
-                || ['\nRecall a value saved with <setvar[name]:...>, used like "<var:name>".'];
+        this.registerPrefix('setmacro[macro_name]');
+        this.registerPrefix('macro', '', (prefix, prompt) => {
+            return this.scanNames(prompt, /<setmacro\[(.*?)\]:/g, '<setmacro[', prefix.toLowerCase(), false);
         });
-        this.registerPrefix('setmacro[macro_name]', 'Store raw text for reference later in the prompt', (prefix) => {
-            return ['\nSave raw content, eg "<setmacro[color]:<random:red|blue>>", then use "<macro:color>".'];
-        });
-        this.registerPrefix('macro', 'Reference a previously saved macro', (prefix, prompt) => {
-            return this.scanNames(prompt, /<setmacro\[(.*?)\]:/g, '<setmacro[', prefix.toLowerCase(), false)
-                || ['\nRecall a macro saved with <setmacro[name]:...>, used like "<macro:name>".'];
-        });
-        this.registerPrefix('clear', 'Automatically clear part of the image to transparent', (prefix) => {
-            return ['\nText to match in the image, like "<clear:background>".'];
-        });
-        for (let [name, desc] of [['break', 'Split this prompt across multiple lines of conditioning'], ['base', 'Prompt text used only for the Base pass'], ['refiner', 'Prompt text used only for the Refine/Upscale pass'], ['pixeldecoder', 'Prompt text used only for the PiD pixel-decoder upscale pass'], ['video', 'Prompt text that replaces the prompt for the image-to-video pass'], ['videoswap', 'Prompt text for the image-to-video Swap pass'], ['trigger', "Fills with the current model or LoRA's trigger phrase(s)"]]) {
-            this.registerPrefix(name, desc, (prefix) => [], true);
+        this.registerPrefix('clear');
+        for (let name of ['break', 'base', 'refiner', 'pixeldecoder', 'video', 'videoswap', 'trigger']) {
+            this.registerPrefix(name, '', () => [], true);
         }
-        this.registerPrefix('comment', 'Add a discarded personal comment', (prefix) => {
-            return ['\nA personal comment - not treated as part of the real prompt.'];
-        });
+        this.registerPrefix('comment');
     }
 
     /** Model names for a subtype, from the ListT2IParams models map ([[name, classId], ...]).
@@ -298,7 +268,7 @@ class MAutoComplete {
         return prefixed.concat(contained);
     }
 
-    /** Finds previously-declared setvar/setmacro names in the prompt. Returns null when there are none. */
+    /** Finds previously-declared setvar/setmacro names in the prompt. */
     scanNames(prompt, pattern, openTag, prefixLow, allowComma) {
         let possible = [];
         let matches = prompt.match(pattern);
@@ -313,7 +283,7 @@ class MAutoComplete {
                 }
             }
         }
-        return possible.length == 0 ? null : possible;
+        return possible;
     }
 
     /** Matches-containing first, prefix matches before the rest. Ported verbatim. */
@@ -401,8 +371,8 @@ class MAutoComplete {
                     doSortList(containList);
                     baseList = startWithList.concat(startWithAltList).concat(containList);
                 }
-                if (baseList.length > 50) {
-                    baseList = baseList.slice(0, 50);
+                if (baseList.length > MAutoComplete.MaxChips) {
+                    baseList = baseList.slice(0, MAutoComplete.MaxChips);
                 }
             }
             this.lastWord = word;
@@ -420,7 +390,7 @@ class MAutoComplete {
         let colon = content.indexOf(':');
         if (colon == -1) {
             content = content.toLowerCase();
-            return Object.keys(this.prefixes).filter(p => p.toLowerCase().startsWith(content) && !this.prefixes[p].isAlt).map(p => [p, this.prefixes[p].description]);
+            return Object.keys(this.prefixes).filter(p => p.toLowerCase().startsWith(content) && !this.prefixes[p].isAlt).map(p => this.prefixes[p]);
         }
         let prefix = content.substring(0, colon);
         let suffix = content.substring(colon + 1);
@@ -430,7 +400,7 @@ class MAutoComplete {
         // Bound the list BEFORE the map. Chip building already caps at MaxChips, but that only stopped the DOM
         // blowing up - every entry past the cap was still being formatted into a throwaway template string on
         // every keystroke. On the fork owner's library a bare `<lora:` matches all ~18.5k LoRAs, so this map
-        // was allocating ~18.5k strings per keypress on the phone's main thread purely to discard all but 60.
+        // was allocating ~18.5k strings per keypress on the phone's main thread purely to discard all but the visible chips.
         // MaxChips is the honest bound: nothing beyond it can ever be displayed. The completer's own ordering
         // (prefix matches first, then contains-matches) runs before this, so slicing keeps the BEST matches
         // rather than an arbitrary set - which is why this caps here and not inside the completers.
@@ -487,7 +457,7 @@ class MAutoComplete {
      *
      * "Are chips showing" is NOT a usable test, and assuming it was is what broke natural-language prompts:
      * the matcher's default mode matches any entry CONTAINING the typed word, so every ordinary English word
-     * returns a full 50 suggestions. Typing 'Remove the right subject' and pressing return therefore rewrote
+     * returns a full list of suggestions. Typing 'Remove the right subject' and pressing return therefore rewrote
      * the last word into a booru tag ('...right to left', '...background sex'), silently destroying an edit
      * instruction. The genpage popover has the same hazard - it auto-selects its first row and Enter takes it
      * - so it is not a safe model to copy here.
@@ -520,8 +490,8 @@ class MAutoComplete {
         if (!strip) {
             return;
         }
-        // Help entries (the '\n'-prefixed hints) are spans, not buttons, and have nothing to apply.
-        let chips = strip.querySelectorAll('.m-ac-chip:not(.m-ac-help)');
+        // Extension status messages are spans, so the keyboard can only apply a suggestion.
+        let chips = strip.querySelectorAll('.m-ac-chip');
         if (chips.length == 0) {
             return;
         }
@@ -591,7 +561,7 @@ class MAutoComplete {
         let prompt = getTextContent(box).substring(0, getTextSelRange(box)[0]);
         let lastBrace = prompt.lastIndexOf('<');
         let wordIndex = this.findLastWordIndex(prompt);
-        // getPossibleList caps its own word-match list at 50, but the `<prefix:` completers do not cap at all:
+        // getPossibleList caps its own word-match list at MaxChips, but the `<prefix:` completers do not cap at all:
         // typing a bare `<lora:` on this install returned 18,561 entries, and building that many chip elements
         // on every keystroke will lock up a phone. Only a handful are ever reachable in a horizontal strip.
         let shown = Math.min(possible.length, MAutoComplete.MaxChips);
@@ -605,7 +575,7 @@ class MAutoComplete {
         // signal the user has about whether return is about to edit their prompt or insert a newline, so
         // showing it when Enter is inert would be worse than showing nothing. Deliberately subtle: it means
         // "return will apply this", not "already applied", and those must not look alike.
-        let first = strip.querySelector('.m-ac-chip:not(.m-ac-help)');
+        let first = strip.querySelector('.m-ac-chip');
         if (first && this.enterWouldAccept(box)) {
             first.classList.add('m-ac-sel');
         }
@@ -617,12 +587,14 @@ class MAutoComplete {
         let label = val;
         let apply = val;
         let index = lastBrace;
-        let clickable = true;
         let className = 'm-ac-chip';
         let hint = '';
-        if (typeof val == 'object' && !Array.isArray(val)) {
+        if (typeof val == 'object') {
             label = val.clean || val.name || '';
             apply = val.name;
+            if ('selfStanding' in val) {
+                apply = val.selfStanding ? `<${val.name}>` : `<${val.name}:`;
+            }
             if ('tag' in val) {
                 className = `m-ac-chip tag-text tag-type-${val.tag}`;
                 index = wordIndex;
@@ -631,23 +603,13 @@ class MAutoComplete {
                 hint = val.count_display;
             }
         }
-        else if (Array.isArray(val)) {
-            label = val[0];
-            hint = val[1];
-            apply = this.prefixes[val[0]].selfStanding ? `<${val[0]}>` : `<${val[0]}:`;
-        }
         else if (val.startsWith('\n')) {
-            clickable = false;
-            label = val.substring(1);
-            className = 'm-ac-chip m-ac-help';
+            return mUI.el('span', 'm-ac-status', val.substring(1));
         }
-        let chip = mUI.el(clickable ? 'button' : 'span', className);
+        let chip = mUI.el('button', className);
         chip.appendChild(mUI.el('span', 'm-ac-chip-label', label));
         if (hint) {
             chip.appendChild(mUI.el('span', 'm-ac-chip-hint', hint));
-        }
-        if (!clickable) {
-            return chip;
         }
         // Keep the caret (and therefore the keyboard) where it is. Without this the tap moves focus to the
         // chip, which on iOS dismisses the keyboard - and the keyboard going down is what un-pins the strip,

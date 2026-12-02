@@ -75,7 +75,7 @@ class TagDexCharacterEditorClass {
     }
 
     /** Builds one attached-LoRA row: name (with suggestions), weight, remove, and the LoRA's own tags. */
-    loraRow(lora, names, lowered, onRemove) {
+    loraRow(lora, names, lowered, limit, onRemove) {
         let row = document.createElement('div');
         row.className = 'tagdex-editor-lora';
         let head = document.createElement('div');
@@ -108,7 +108,7 @@ class TagDexCharacterEditorClass {
         tags.autocomplete = 'off';
         tags.setAttribute('aria-label', 'LoRA tags');
         name.addEventListener('input', () => {
-            let matches = this.suggest(names, lowered, name.value, TagDexCharacterEditorClass.MaxSuggestions);
+            let matches = this.suggest(names, lowered, name.value, limit);
             suggestions.replaceChildren();
             for (let i = 0; i < matches.length; i++) {
                 let pick = this.action(matches[i].replace(/\.safetensors$/i, ''), () => {
@@ -159,7 +159,7 @@ class TagDexCharacterEditorClass {
         rows.className = 'tagdex-editor-lora-list';
         let loraRows = [];
         let addRow = lora => {
-            let row = this.loraRow(lora, names, lowered, () => {
+            let row = this.loraRow(lora, names, lowered, simple ? 100 : TagDexCharacterEditorClass.MaxSuggestions, () => {
                 loraRows.splice(loraRows.indexOf(row), 1);
                 row.remove();
             });

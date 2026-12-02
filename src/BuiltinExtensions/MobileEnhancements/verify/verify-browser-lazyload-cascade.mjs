@@ -325,19 +325,20 @@ try {
     const enrichMethod = extractMethod(CREATE, '    enrichLoraMetadata(onDone) {');
     const enqueueMethod = extractMethod(CREATE, '    enqueueLoraFetch(job, done) {');
     const pumpMethod = extractMethod(CREATE, '    pumpLoraFetch() {');
+    const staleMethod = extractMethod(CREATE, '    loraMetaJobStale(job) {');
     const parallel = staticNumber('MetadataFetchParallel');
     const depth = staticNumber('ListDepth');
     const limit = staticNumber('LoraCacheLimit');
     check('metadata fetch parallelism is 4', parallel == 4, `${parallel}`);
     check('LoRA metadata page size is 500', limit == 500, `${limit}`);
-    let enrich = await page.evaluate(async ({ enrichMethod, enqueueMethod, pumpMethod, parallel, depth, limit }) => {
+    let enrich = await page.evaluate(async ({ enrichMethod, enqueueMethod, pumpMethod, staleMethod, parallel, depth, limit }) => {
         window.MCreate = {
             ListDepth: depth,
             MetadataFetchParallel: parallel,
             LoraCacheLimit: limit,
             loraSortSetting: () => ({ mode: 'Name', reverse: false })
         };
-        let Host = new Function(`return class Host { ${enqueueMethod} ${pumpMethod} ${enrichMethod} }`)();
+        let Host = new Function(`return class Host { ${enqueueMethod} ${pumpMethod} ${enrichMethod} ${staleMethod} }`)();
         let jobs = [];
         let outstanding = 0;
         let maxOutstanding = 0;
@@ -421,7 +422,7 @@ try {
             path: first.path,
             guard
         };
-    }, { enrichMethod, enqueueMethod, pumpMethod, parallel, depth, limit });
+    }, { enrichMethod, enqueueMethod, pumpMethod, staleMethod, parallel, depth, limit });
 
     check('enrichLoraMetadata issues one capped ListModels request',
         enrich.maxOutstanding <= 4 && enrich.outstanding == 0 && enrich.jobsLeft == 0

@@ -343,7 +343,7 @@ class MModels {
     }
 
     /** Number of cards on one explicit page. */
-    static PageSize = 48;
+    static PageSize = 100;
 
     /** Sort choices shared with Classic. */
     static SortModes = [['Name', 'Name'], ['Title', 'Title'], ['DateCreated', 'Date Created'], ['DateModified', 'Date Modified']];
@@ -383,7 +383,7 @@ class MModels {
             this.grid.appendChild(this.buildCard(models[i]));
         }
         if (!this.showingSearch && this.folderHasMore) {
-            let more = mUI.el('div', 'm-models-search-count m-list-count', `Showing ${this.folderServerFiles.length} of ${this.folderTotal} - search or open a subfolder to see more`);
+            let more = mUI.el('div', 'm-models-search-count m-list-count', `${this.folderServerFiles.length} of ${this.folderTotal}`);
             let button = mUI.el('button', 'm-model-plain-row', 'Load more');
             button.type = 'button';
             button.addEventListener('click', () => this.loadMoreFolder());
@@ -391,7 +391,7 @@ class MModels {
             this.grid.appendChild(more);
         }
         else if (!this.showingSearch && this.folderIncomplete) {
-            this.grid.appendChild(mUI.el('div', 'm-models-search-count m-list-count', 'The server capped this folder listing. Search or open a narrower folder to find more models.'));
+            this.grid.appendChild(mUI.el('div', 'm-models-search-count m-list-count', 'Folder listing truncated.'));
         }
         this.pager.hidden = models.length <= MModels.PageSize;
         this.prevPage.disabled = this.page == 0;
@@ -474,9 +474,11 @@ class MModels {
         }
         matches = mState.compatFirst(mState.starredFirst(matches, this.subtype), this.subtype);
         this.renderPage(matches);
-        let count = mCreate.buildCountRow(matches.length, matches.length, isLora ? 'LoRAs' : 'checkpoints');
-        count.classList.add('m-models-search-count');
-        this.grid.appendChild(count);
+        if (this.pager.hidden) {
+            let count = mCreate.buildCountRow(matches.length, matches.length, isLora ? 'LoRAs' : 'checkpoints');
+            count.classList.add('m-models-search-count');
+            this.grid.appendChild(count);
+        }
     }
 
     /** Loads the list the current search needs, once, then redraws if the search is still showing. */

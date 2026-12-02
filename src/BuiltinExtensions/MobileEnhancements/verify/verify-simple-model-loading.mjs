@@ -42,19 +42,19 @@ await page.addScriptTag({ content: MODELS });
 await page.evaluate(() => { mModels.build(document.querySelector('.m-panel')); mModels.refresh(); });
 let report = await page.evaluate(() => {
     let request = window.__requests.shift();
-    let files = Array.from({ length: 125 }, (_, i) => ({ name: `Model-${String(i).padStart(3, '0')}`, local: false, starred: i == 124 }));
+    let files = Array.from({ length: 229 }, (_, i) => ({ name: `Model-${String(i).padStart(3, '0')}`, local: false, starred: i == 228 }));
     request.success({ files, folders: ['anima', 'character', 'trained', 'style', 'concepts'] });
     return { cards: document.querySelectorAll('.m-model-card').length, status: mModels.pageStatus.textContent, prev: mModels.prevPage.disabled, next: mModels.nextPage.disabled, first: document.querySelector('.m-model-name').textContent };
 });
-check('first folder page is explicit, bounded, and favourites-first', report.cards == 48 && report.status == 'Page 1 of 3 · 125' && report.prev && !report.next && report.first == 'Model-124', JSON.stringify(report));
+check('first folder page is explicit, bounded, and favourites-first', report.cards == 100 && report.status == 'Page 1 of 3 · 229' && report.prev && !report.next && report.first == 'Model-228', JSON.stringify(report));
 let seen = await page.evaluate(() => [...document.querySelectorAll('.m-model-name')].map(el => el.textContent));
 await page.click('.m-pagination-button:last-child');
 seen.push(...await page.evaluate(() => [...document.querySelectorAll('.m-model-name')].map(el => el.textContent)));
 await page.click('.m-pagination-button:last-child');
 seen.push(...await page.evaluate(() => [...document.querySelectorAll('.m-model-name')].map(el => el.textContent)));
 report = await page.evaluate(() => ({ cards: document.querySelectorAll('.m-model-card').length, status: mModels.pageStatus.textContent, next: mModels.nextPage.disabled }));
-check('Next reaches the final folder page', report.cards == 29 && report.status == 'Page 3 of 3 · 125' && report.next, JSON.stringify(report));
-check('page traversal reaches every row once', seen.length == 125 && new Set(seen).size == 125, `rows=${seen.length}, unique=${new Set(seen).size}`);
+check('Next reaches the final folder page', report.cards == 29 && report.status == 'Page 3 of 3 · 229' && report.next, JSON.stringify(report));
+check('page traversal reaches every row once', seen.length == 229 && new Set(seen).size == 229, `rows=${seen.length}, unique=${new Set(seen).size}`);
 report = await page.evaluate(() => {
     localStorage.setItem('models_Stable-Diffusion_sort_by', 'DateModified');
     localStorage.setItem('models_Stable-Diffusion_sort_reverse', 'true');
@@ -159,7 +159,7 @@ report = await page.evaluate(() => {
 });
 check('Unknown keeps unclassified models reachable', report.join(',') == 'unclassified.safetensors', JSON.stringify(report));
 report = await page.evaluate(() => {
-    mCreate.modelList = Array.from({ length: 65 }, (_, i) => ({ name: `nested/checkpoint-${String(i).padStart(3, '0')}`, local: false, architecture: 'anima' }));
+    mCreate.modelList = Array.from({ length: 117 }, (_, i) => ({ name: `nested/checkpoint-${String(i).padStart(3, '0')}`, local: false, architecture: 'anima' }));
     mCreate.modelList.push({ name: 'flux', architecture: 'flux', local: false });
     mModels.toggle.querySelector('[data-subtype="Stable-Diffusion"]').click();
     let initial = mModels.architectureSelect.value;
@@ -169,7 +169,7 @@ report = await page.evaluate(() => {
     mModels.nextPage.click();
     return { initial, first, last: document.querySelectorAll('.m-model-card').length, status: mModels.pageStatus.textContent };
 });
-check('checkpoint architecture is independent and filtered results retain every page', report.initial == '' && report.first.cards == 48 && report.first.status == 'Page 1 of 2 · 65' && report.last == 17 && report.status == 'Page 2 of 2 · 65', JSON.stringify(report));
+check('checkpoint architecture is independent and filtered results retain every page', report.initial == '' && report.first.cards == 100 && report.first.status == 'Page 1 of 2 · 117' && report.last == 17 && report.status == 'Page 2 of 2 · 117', JSON.stringify(report));
 report = await page.evaluate(() => {
     mModels.toggle.querySelector('[data-subtype="LoRA"]').click();
     let restored = mModels.architectureSelect.value;

@@ -25,26 +25,19 @@ class MGrid {
      * comma-joined stack of LoRAs. Joining LoRAs with ',' would silently turn one three-LoRA stack into
      * three separate single-LoRA cells. */
     static Axes = [
-        { key: 'preset', mode: 'gridgenpresets', label: 'Preset', kind: 'preset', separator: '||',
-            hint: 'One cell per preset, on top of the Create tab. The preset wins where they disagree. {value} in the preset is the current prompt.' },
-        { key: 'loras', mode: 'loras', label: 'LoRAs', kind: 'lora', separator: '||',
-            hint: 'One cell per LoRA, stacked on top of the Create tab LoRAs. Same name -> grid wins. Weight is left at the model default.' },
+        { key: 'preset', mode: 'gridgenpresets', label: 'Preset', kind: 'preset', separator: '||' },
+        { key: 'loras', mode: 'loras', label: 'LoRAs', kind: 'lora', separator: '||' },
         { key: 'loraweights', mode: 'loraweights', label: 'LoRA Strength', kind: 'number', separator: ',', needsLora: true,
-            hint: 'Applies to the LoRAs axis above, so pick the LoRA there.',
             quick: ['0.25', '0.5', '0.75', '1', '1.25', '1.5'] },
-        { key: 'loraconfinement', mode: 'lorasectionconfinement', label: 'LoRA Section', kind: 'choice', separator: ',', needsLora: true,
-            hint: 'Where the LoRAs axis applies: the full generation, the base stage, or the refiner.' },
-        { key: 'promptreplace', mode: 'gridgenpromptreplace', label: 'Prompt Replace', kind: 'text', separator: '||',
-            hint: 'The first value is the text to find in the prompt, and it stays as the first cell. Each other value replaces it. Paste a key || value || value list to set the whole axis.' },
+        { key: 'loraconfinement', mode: 'lorasectionconfinement', label: 'LoRA Section', kind: 'choice', separator: ',', needsLora: true },
+        { key: 'promptreplace', mode: 'gridgenpromptreplace', label: 'Prompt Replace', kind: 'text', separator: '||' },
         { key: 'aspectratio', mode: 'aspectratio', label: 'Aspect Ratio', kind: 'choice', separator: ',', skip: 'Custom' },
         { key: 'steps', mode: 'steps', label: 'Steps', kind: 'number', separator: ',',
             quick: ['4', '8', '16', '20', '30', '40'] },
         { key: 'cfgscale', mode: 'cfgscale', label: 'CFG Scale', kind: 'number', separator: ',',
             quick: ['1', '1.5', '2', '3.5', '5', '7'] },
-        { key: 'sampler', mode: 'sampler', label: 'Sampler', kind: 'choice', separator: ',',
-            hint: 'Euler, DPM++, ER-SDE and the rest live here.' },
-        { key: 'scheduler', mode: 'scheduler', label: 'Scheduler', kind: 'choice', separator: ',',
-            hint: 'Pairs with the Sampler above - normal, karras, beta.' }
+        { key: 'sampler', mode: 'sampler', label: 'Sampler', kind: 'choice', separator: ',' },
+        { key: 'scheduler', mode: 'scheduler', label: 'Scheduler', kind: 'choice', separator: ',' }
     ];
 
     /** Axis values. Absent means no axes. */
@@ -516,9 +509,6 @@ class MGrid {
             title.id = titleId;
         }
         content.appendChild(title);
-        content.appendChild(mUI.el('div', 'm-grid-intro',
-            'Runs every combination of the axes you fill in. Everything else comes from the Create tab as it '
-            + 'stands right now.'));
         let cards = mUI.el('div', 'm-grid-cards');
         content.appendChild(cards);
         let summaries = {};
@@ -556,7 +546,6 @@ class MGrid {
         footer.appendChild(count);
         let seedChip = mUI.el('button', 'm-grid-seed-chip', 'Random Seed');
         seedChip.type = 'button';
-        seedChip.title = 'On gives each cell its own seed when Seed is -1. Off reuses one seed for the grid.';
         let paintSeed = () => {
             seedChip.classList.toggle('m-selected', this.randomSeedPerGen);
             seedChip.setAttribute('aria-pressed', this.randomSeedPerGen ? 'true' : 'false');
@@ -581,11 +570,11 @@ class MGrid {
             let needsLora = this.needsLoraAxis();
             let combined = total >= 2 && this.outputType() == 'Just Images' ? ', no combined grid image' : '';
             count.textContent = needsLora ? 'Pick a LoRA in the LoRAs axis first.'
-                : total == 0 ? 'No axes set yet.'
+                : total == 0 ? 'No axes selected.'
                 : `${total} image${total == 1 ? '' : 's'}${combined}`;
             paintSeed();
             // Disabled rather than hidden, and the count above says why: a Run button that vanishes reads as
-            // a bug, while one that is visibly unavailable next to "No axes set yet" explains itself.
+            // a bug, while one that is visibly unavailable next to "No axes selected" explains itself.
             runButton.disabled = !this.isReady();
         };
         renderSummaries();
@@ -758,18 +747,10 @@ class MGrid {
 
     /** Fills one axis card. Each kind gets the picker its values actually need. */
     buildAxisBody(axis, body, onChange) {
-        if (axis.hint) {
-            body.appendChild(mUI.el('div', 'm-grid-hint', axis.hint));
-        }
         let chosen = mUI.el('div', 'm-grid-chosen');
-        body.appendChild(chosen);
         let renderChosen = () => {
             chosen.innerHTML = '';
             let values = this.valuesFor(axis.key);
-            if (values.length == 0) {
-                chosen.appendChild(mUI.el('div', 'm-strip-empty', 'Nothing picked - this axis is off.'));
-                return;
-            }
             for (let value of values) {
                 let chip = axis.kind == 'lora' ? mUI.el('span', 'm-grid-chip') : mUI.el('span', 'm-grid-chip', MGrid.valueLabel(axis, value));
                 if (axis.kind == 'lora') {
@@ -819,7 +800,7 @@ class MGrid {
             let input = mUI.el('input', 'm-grid-custom-input');
             input.type = 'text';
             input.inputMode = axis.kind == 'text' ? 'text' : 'decimal';
-            input.placeholder = axis.kind == 'text' ? 'Add a value' : 'Other values, comma separated';
+            input.placeholder = axis.kind == 'text' ? 'Value' : 'Values';
             customRow.appendChild(input);
             let add = mUI.el('button', 'm-grid-add-button', 'Add');
             add.type = 'button';
@@ -910,7 +891,7 @@ class MGrid {
                     .filter(preset => MGrid.presetMatches(preset, term));
                 if (matches.length == 0) {
                     list.appendChild(mUI.el('div', 'm-strip-empty', presets.length == 0
-                        ? 'No presets yet.' : 'No presets match.'));
+                        ? 'No presets.' : 'No presets match.'));
                     return;
                 }
                 // Do not slice before grouping. A flat cap hid every preset past the first 60, including whole later folders.
@@ -992,7 +973,7 @@ class MGrid {
                 }
                 if (matches.length > shown.length) {
                     list.appendChild(mUI.el('div', 'm-list-count',
-                        `${matches.length - shown.length} more - search to narrow.`));
+                        `${matches.length - shown.length} more`));
                 }
             };
             MCreate.bindSearchInput(search, () => {
@@ -1037,11 +1018,12 @@ class MGrid {
                 }
             }
         }
+        body.appendChild(chosen);
         renderChosen();
     }
 
     /** How many LoRA rows the picker renders at once. Truncation is reported, never silent. */
-    static LoraLimit = 40;
+    static LoraLimit = 100;
 
     /** A value as it reads on a chip: the last path segment, so 'ill/style/foo' is 'foo'. */
     static shortValue(value) {
