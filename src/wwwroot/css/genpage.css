@@ -1521,6 +1521,10 @@ body.small-window > .tab-content.tab-hundred {
     width: 100%;
     resize: none;
 }
+.large-window .alt_prompt_textbox {
+    resize: vertical;
+    overflow: auto;
+}
 #alt_negativeprompt_textbox {
     margin-top: 6px;
 }

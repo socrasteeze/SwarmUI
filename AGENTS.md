@@ -1169,6 +1169,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- `src/wwwroot/css/genpage.css` and `src/wwwroot/js/genpage/gentab/layout.js` preserve native vertical resizing of the two Classic prompt boxes in large windows. Small windows use the upstream autosizing behavior.
+
 - `src/Accounts/Session.cs`, `src/WebAPI/API.cs`, `T2IAPI.cs`, `src/Text2Image/T2IEngine.cs`, `src/Backends/SwarmSwarmBackend.cs`, and the ComfyUI, GridGenerator, and MobileEnhancements extensions. **Simple generation reconnect (SB-55 A).** Generation claims carry an opaque job ID and the latest scalar progress. `/simple` polls `GetMyGenerationStatus` across the user's sessions and sends the observed IDs to `InterruptMyGeneration`. The claim token reaches the backend queue, the Comfy prompt, and the corresponding forwarded Swarm job. Generation and GridGen finish saving when the client socket drops. Recheck these paths together after upstream changes to generation or socket handling.
 
 - `src/Accounts/Session.cs`, `src/Text2Image/T2IEngine.cs`, `T2IParamInput.cs`, `src/WebAPI/T2IAPI.cs`, and the GridGenerator and MobileEnhancements extensions. **Simple live preview reattach (SB-55 B).** `WatchMyGenerationWS` sends the current job state and tile previews to an authorized owner. The hub samples the latest backend frames and releases buffered data when workflows end. Grid tiles use the cell, split run, and backend index within the job. Simple uses the watch stream when it lacks the original generation stream, and Images reads saved finals from history.

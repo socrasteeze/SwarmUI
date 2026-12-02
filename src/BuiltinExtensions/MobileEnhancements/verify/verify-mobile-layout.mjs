@@ -7,9 +7,9 @@
  * no shell CSS survives, the keyboard inset has no dead zone, the prompt bar lands flush above the
  * keyboard, mobile height math subtracts body padding, and the Simple/Comfy top tabs stay visible.
  *
- * Runs the REAL shipped source: the two layout.js methods under test are extracted from the file by
+ * Runs the REAL shipped source: the layout.js methods under test are extracted from the file by
  * brace-matching (not retyped), and the real genpage.css + mobile.css are injected verbatim. The
- * viewport is a 430x932 phone, so window.innerHeight is genuinely 932 and geometry assertions are real.
+ * viewport is a 430x932 phone. A second fixture forces Classic large-window mode to test native prompt resizing.
  *
  * Requires playwright + a chromium build; neither is a repo dependency, so this is opt-in tooling
  * rather than part of the CI gate. Run from the repo root:
@@ -210,6 +210,60 @@ check('bottom tab links clear a 34px home-indicator inset',
     tabClearance.linkGap >= 34 && tabClearance.barBottom <= tabClearance.inner - 34,
     JSON.stringify(tabClearance));
 
+// Exercise the native textarea grip against the shipped Classic sizing method.
+await page.setContent('<body class="large-window"><main style="width:320px"><textarea id="alt_prompt_textbox" class="alt_prompt_textbox" rows="1"></textarea><textarea id="alt_negativeprompt_textbox" class="alt_prompt_textbox" rows="1"></textarea></main></body>');
+await page.addStyleTag({ content: genpageCss });
+function shippedFunction(file, name) {
+    return readFileSync(`${REPO}/src/wwwroot/js/${file}`, 'utf8').match(new RegExp(`^function ${name}\\([^]*?^}`, 'm'))[0];
+}
+await page.addScriptTag({ content: `
+    let jitterDebug = false;
+    function internalSiteJsGetUserSetting() { return '10'; }
+    ${shippedFunction('util.js', 'roundTo')}
+    ${shippedFunction('site.js', 'dynamicSizeTextBox')}
+    let sizing = { ${extractMethod(layoutSrc, 'sizePromptBox')} };
+    let boxes = [...document.querySelectorAll('textarea')];
+    function resizePrompts() { for (let box of boxes) { sizing.sizePromptBox(box); } }
+    resizePrompts();
+    let observer = new ResizeObserver(resizePrompts);
+    for (let box of boxes) { observer.observe(box); }
+` });
+async function dragGrip(box, delta) {
+    const rect = await box.boundingBox();
+    const x = rect.x + rect.width - 3, y = rect.y + rect.height - 3;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + delta, { steps: 4 });
+    await page.mouse.up();
+    return box.evaluate(el => {
+        resizePrompts();
+        return el.offsetHeight;
+    });
+}
+for (const box of await page.locator('textarea').all()) {
+    check('Classic large-window grip enabled', await box.evaluate(el => getComputedStyle(el).resize == 'vertical'));
+    await box.fill('line\n'.repeat(6));
+    await page.evaluate(() => resizePrompts());
+    const auto = await box.evaluate(el => el.offsetHeight);
+    const dragged = await dragGrip(box, -40);
+    check('shorter drag survives layout with scrollable text', dragged < auto - 25 &&
+        await box.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY == 'auto'));
+    await box.fill('line\n'.repeat(60));
+    await page.evaluate(() => resizePrompts());
+    check('later input grows within MaxPromptLines', await box.evaluate((el, floor) =>
+        el.offsetHeight > floor && parseFloat(getComputedStyle(el).height) <= 160, dragged));
+    const taller = await dragGrip(box, 70);
+    await box.fill('short');
+    await page.evaluate(() => resizePrompts());
+    check('taller drag survives text deletion', taller > 200 && await box.evaluate(el => el.offsetHeight) == taller);
+}
+await page.evaluate(() => {
+    document.body.className = 'small-window';
+    sizing.isSmallWindow = true;
+    resizePrompts();
+});
+check('small-window restores autosize and hides both grips', await page.evaluate(() =>
+    boxes.every(el => getComputedStyle(el).resize == 'none' && el.offsetHeight < 100)));
 await browser.close();
 
 const failed = results.filter(r => !r.pass);

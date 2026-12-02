@@ -759,6 +759,30 @@ class GenTabLayout {
         localStorage.setItem('barspot_leftShut', `${this.leftShut}`);
     }
     
+    /** Auto-size a Classic prompt while preserving its most recent desktop drag. */
+    sizePromptBox(elem) {
+        if (this.isSmallWindow) {
+            delete elem.promptResize;
+        }
+        else if (elem.lastPromptHeight && elem.style.height != elem.lastPromptHeight) {
+            // The native grip writes an inline height between layout passes.
+            elem.promptResize = {height: elem.style.height, overflow: elem.scrollHeight - elem.clientHeight};
+        }
+        if (elem.promptResize) {
+            let {height, overflow} = elem.promptResize;
+            elem.style.height = height;
+            let growth = elem.scrollHeight - elem.clientHeight - overflow;
+            if (growth > 0) {
+                let maxLines = parseInt(internalSiteJsGetUserSetting('maxpromptlines', '10'));
+                elem.style.height = `max(${height}, min(${maxLines}rem, calc(${height} + ${growth}px)))`;
+            }
+        }
+        else {
+            dynamicSizeTextBox(elem);
+        }
+        elem.lastPromptHeight = elem.style.height;
+    }
+
     /** Signal a possible update to the size of the prompt box. */
     altPromptSizeHandle() {
         if (!this.isSmallWindow) {
@@ -789,8 +813,8 @@ class GenTabLayout {
         fixTabHeights();
         tweakNegativePromptBox();
         if (this.altRegion.style.display != 'none') {
-            dynamicSizeTextBox(this.altText);
-            dynamicSizeTextBox(this.altNegText);
+            this.sizePromptBox(this.altText);
+            this.sizePromptBox(this.altNegText);
             if (!this.isSmallWindow) {
                 this.altRegion.style.top = `calc(-${this.altText.offsetHeight + this.altNegText.offsetHeight + this.altImageRegion.offsetHeight}px - 1rem - 7px)`;
             }
