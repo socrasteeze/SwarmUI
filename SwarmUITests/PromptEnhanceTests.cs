@@ -23,6 +23,13 @@ public class PromptEnhanceTests : SwarmUITest
         Setup();
     }
 
+    /// <summary>Drops a test writer-parent override so later tests stay on the live backend list.</summary>
+    [TearDown]
+    public void ResetWriterParentLookup()
+    {
+        PromptEnhanceEndpoints.ResetParentBackendId();
+    }
+
     /// <summary>Builds a minimal <see cref="T2IModel"/> for resolution tests, with an optional class/compat
     /// class ID pair. The handler is deliberately null: <see cref="T2IModel"/> only stores it, never reads it.</summary>
     private static T2IModel MakeModel(string name, string classId = null, string compatId = null)
@@ -1190,6 +1197,45 @@ public class PromptEnhanceTests : SwarmUITest
         finally
         {
             PromptEnhanceEndpoints.Endpoints = prior;
+        }
+    }
+
+    /// <summary>A spoke child that is not listed in the endpoint file uses the nearest ancestor that has writers.
+    /// Its own enabled writers still win. A cycle or a missing parent keeps the original empty scope.</summary>
+    [Test]
+    public void ForBackend_ChildUsesParentWriterScope()
+    {
+        List<PromptEnhanceEndpoint> prior = PromptEnhanceEndpoints.Endpoints;
+        try
+        {
+            PromptEnhanceEndpoints.Endpoints =
+            [
+                new PromptEnhanceEndpoint("desktop", "http://127.0.0.1:11434", "ollama", "writer", "30m", 120, true, Backends: [0]),
+                new PromptEnhanceEndpoint("preferred", "http://192.0.2.10:11434", "ollama", "writer", "30m", 120, true, Backends: [18, -2], Machine: "laptop"),
+                new PromptEnhanceEndpoint("alternate", "http://192.0.2.11:11434", "ollama", "writer", "30m", 120, true, Backends: [18, -2])
+            ];
+            PromptEnhanceEndpoints.ParentBackendId = id => id switch
+            {
+                -1 => 18,
+                -3 => -1,
+                -2 => 0,
+                -4 => -5,
+                -5 => -4,
+                _ => null
+            };
+            Assert.That(PromptEnhanceEndpoints.ForBackend(-1).ConvertAll(endpoint => endpoint.ID), Is.EqualTo(new[] { "preferred", "alternate" }));
+            Assert.That(PromptEnhanceEndpoints.UnreachableMessage(-1), Is.EqualTo("Can't enhance: laptop Ollama is unavailable"));
+            Assert.That(PromptEnhanceEndpoints.ForBackend(-3).ConvertAll(endpoint => endpoint.ID), Is.EqualTo(new[] { "preferred", "alternate" }));
+            Assert.That(PromptEnhanceEndpoints.ForBackend(-2).ConvertAll(endpoint => endpoint.ID), Is.EqualTo(new[] { "preferred", "alternate" }));
+            Assert.That(PromptEnhanceEndpoints.ForBackend(-4), Is.Empty);
+            Assert.That(PromptEnhanceEndpoints.UnreachableMessage(-4), Is.EqualTo("Can't enhance: backend -4 Ollama is unavailable"));
+            Assert.That(PromptEnhanceEndpoints.ForBackend(-9), Is.Empty);
+            Assert.That(PromptEnhanceEndpoints.UnreachableMessage(-9), Is.EqualTo("Can't enhance: backend -9 Ollama is unavailable"));
+        }
+        finally
+        {
+            PromptEnhanceEndpoints.Endpoints = prior;
+            PromptEnhanceEndpoints.ResetParentBackendId();
         }
     }
 

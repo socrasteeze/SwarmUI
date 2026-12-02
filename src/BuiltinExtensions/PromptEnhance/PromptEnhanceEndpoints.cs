@@ -1,6 +1,7 @@
 using FreneticUtilities.FreneticExtensions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Utils;
 using System.IO;
@@ -164,10 +165,63 @@ public static class PromptEnhanceEndpoints
         return int.TryParse(value, out int backendId) ? backendId : null;
     }
 
-    /// <summary>Enabled writers for the selected backend, in config order.</summary>
+    /// <summary>Parent backend ID for a generation backend that has no enabled writers of its own.
+    /// Tests replace this. Production reads <see cref="Program.Backends"/>.</summary>
+    internal static Func<int, int?> ParentBackendId = DefaultParentBackendId;
+
+    /// <summary>Parent ID from the live backend list, or null when that list, the backend, or its parent is missing.</summary>
+    private static int? DefaultParentBackendId(int backendId)
+    {
+        BackendHandler handler = Program.Backends;
+        if (handler is null || !handler.AllBackends.TryGetValue(backendId, out BackendHandler.BackendData data) || data.AbstractParent is null)
+        {
+            return null;
+        }
+        return data.AbstractParent.ID;
+    }
+
+    /// <summary>Restores <see cref="ParentBackendId"/> after a test override.</summary>
+    internal static void ResetParentBackendId()
+    {
+        ParentBackendId = DefaultParentBackendId;
+    }
+
+    /// <summary>Whether any enabled endpoint is configured for <paramref name="backendId"/> itself.</summary>
+    private static bool HasEnabledEndpoints(int backendId)
+    {
+        return Endpoints.Any(endpoint => endpoint.Enabled && endpoint.ServesBackend(backendId));
+    }
+
+    /// <summary>Backend ID whose writers apply. A spoke child with none of its own uses the nearest ancestor that has enabled writers.
+    /// A missing handler, a missing backend, or a parent chain with no writers keeps <paramref name="backendId"/>.</summary>
+    private static int? WriterScopeId(int? backendId)
+    {
+        if (backendId is not int id)
+        {
+            return null;
+        }
+        if (HasEnabledEndpoints(id))
+        {
+            return id;
+        }
+        HashSet<int> seen = new() { id };
+        int current = id;
+        Func<int, int?> parentOf = ParentBackendId;
+        while (parentOf?.Invoke(current) is int parent && seen.Add(parent))
+        {
+            if (HasEnabledEndpoints(parent))
+            {
+                return parent;
+            }
+            current = parent;
+        }
+        return id;
+    }
+
+    /// <summary>Enabled writers for the selected backend, in config order. A child with no writers of its own uses its parent's.</summary>
     public static List<PromptEnhanceEndpoint> ForBackend(int? backendId)
     {
-        return backendId is int id ? [.. Endpoints.Where(endpoint => endpoint.Enabled && endpoint.ServesBackend(id))] : [];
+        return WriterScopeId(backendId) is int id ? [.. Endpoints.Where(endpoint => endpoint.Enabled && endpoint.ServesBackend(id))] : [];
     }
 
     /// <summary>Records a health result for <paramref name="endpoint"/> so the next few seconds reuse it
@@ -203,18 +257,20 @@ public static class PromptEnhanceEndpoints
         return null;
     }
 
-    /// <summary>Error for the requested machine, including when the machine has no enabled endpoints.</summary>
+    /// <summary>Error for the requested machine, including when the machine has no enabled endpoints.
+    /// A spoke child with no writers of its own uses its parent's wording.</summary>
     public static string UnreachableMessage(int? backendId)
     {
-        PromptEnhanceEndpoint namedEndpoint = backendId is int id
+        int? scope = WriterScopeId(backendId);
+        PromptEnhanceEndpoint namedEndpoint = scope is int id
             ? Endpoints.FirstOrDefault(endpoint => endpoint.ServesBackend(id) && !string.IsNullOrWhiteSpace(endpoint.Machine))
             : null;
-        string machine = namedEndpoint?.Machine ?? backendId switch
+        string machine = namedEndpoint?.Machine ?? scope switch
         {
             0 => "desktop",
             18 or -2 => "laptop",
             null => "selected backend",
-            _ => $"backend {backendId}"
+            _ => $"backend {scope}"
         };
         return $"Can't enhance: {machine} Ollama is unavailable";
     }
