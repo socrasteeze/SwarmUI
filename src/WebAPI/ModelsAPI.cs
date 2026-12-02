@@ -927,6 +927,7 @@ public static class ModelsAPI
         {
             return refusal;
         }
+        using ManyReadOneWriteLock.WriteClaim claim = Program.RefreshLock.LockWrite();
         if (!File.Exists($"{WildcardsHelper.Folder}/{card}.txt"))
         {
             return new JObject() { ["error"] = "Model not found." };
@@ -967,6 +968,7 @@ public static class ModelsAPI
         {
             return refusal;
         }
+        using ManyReadOneWriteLock.WriteClaim claim = Program.RefreshLock.LockWrite();
         string path = $"{WildcardsHelper.Folder}/{card}.txt";
         string folder = Path.GetDirectoryName(path);
         Directory.CreateDirectory(folder);
@@ -1320,6 +1322,11 @@ public static class ModelsAPI
             await ws.SendJson(refusal, API.WebsocketTimeout);
             return null;
         }
+        bool diffusionModels = type == "Diffusion-Models";
+        if (diffusionModels)
+        {
+            type = "Stable-Diffusion";
+        }
         if (!Program.T2IModelSets.TryGetValue(type, out T2IModelHandler handler))
         {
             await ws.SendAndReportError($"User '{session.User.UserID}' trying to download a model", "Invalid type.", API.WebsocketTimeout);
@@ -1332,8 +1339,12 @@ public static class ModelsAPI
             extension = "gguf";
             if (type == "Stable-Diffusion")
             {
-                folder += "/../diffusion_models"; // Hacky but oughtta do, gguf in diffusion_models is a silly special case
+                diffusionModels = true;
             }
+        }
+        if (diffusionModels)
+        {
+            folder += "/../diffusion_models"; // Hacky but oughtta do, diffusion_models is a silly special case
         }
         string originalUrl = url;
         url = url.Before('#');
