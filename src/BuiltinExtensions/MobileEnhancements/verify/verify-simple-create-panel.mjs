@@ -2079,6 +2079,15 @@ check('Prefix is visible and uses safe filename-field autofill attributes', layo
     && layout.prefixAccessibility.lpIgnore == 'true', JSON.stringify(layout.prefixAccessibility));
 check('picker row contains only Checkpoint and LoRA', layout.picker == 'Checkpoint|LoRA', layout.picker);
 check('Seed and Prefix stay on one row without overflow', layout.seedPrefixOneLine && layout.seedPrefixFits, JSON.stringify(layout));
+
+const prefixSeparators = await page.evaluate(() => {
+    let input = document.querySelector('.m-prefix-input');
+    input.value = 'folder\\nested/file';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return { displayed: input.value, stored: mState.params.filenameprefix, maxLength: input.maxLength };
+});
+check('Prefix normalizes backslashes and retains folder separators', prefixSeparators.displayed == 'folder/nested/file'
+    && prefixSeparators.stored == prefixSeparators.displayed && prefixSeparators.maxLength == -1, JSON.stringify(prefixSeparators));
 check('Aspect and Side Length have no visible top labels', layout.hiddenResolutionLabels, JSON.stringify(layout));
 check('Create nav icon is the geometric triangle, not a pencil emoji',
     layout.createIcon == '\u25B3', JSON.stringify(layout.createIcon));

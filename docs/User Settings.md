@@ -37,13 +37,15 @@ If names overlap, a numeric index will be appended to the end, eg if `123-a cat.
 
 ## Filename Prefix
 
-The `Filename Prefix` parameter (under the `Output Naming` group) adds short text to the start of the filename, for tagging a working session. With a prefix of `OC01` and a format of `[model]/[year][month]`, files save as `[model]/OC01[year][month]`.
+`Output Naming` → `Filename Prefix` uses the active output path, including manual and preset overrides. Slashes create subfolders immediately before the filename. Backslashes also work. The last segment prefixes the filename. A trailing slash adds folders only.
 
-It is inserted automatically, so it applies whatever format is in effect - including when a preset overrides the outpath format. It only affects the filename, never the folders.
+| Active format | Prefix | Result |
+| --- | --- | --- |
+| `[model]/[year][month]` | `set/test/OC01` | `[model]/set/test/OC01[year][month]` |
+| `[model]/[year][month]` | `set/test/` | `[model]/set/test/[year][month]` |
+| `[model]/take-[filenameprefix]-[number]` | `set/OC01` | `[model]/set/take-OC01-[number]` |
 
-To place it somewhere other than the start, put a `[filenameprefix]` tag in your format instead; the automatic insertion is skipped whenever the format contains that tag.
-
-Slashes and square brackets are stripped from the prefix, leading/trailing dots and `..` runs are removed (interior dots such as `v1.0` are kept), and it is capped at 40 characters. A prefix that reduces to nothing is treated as unset. Interior dots survive to disk for every role, so a prefix of `v1.0` saves as `v1.0`.
+Use `[filenameprefix]` for explicit placement. Its folder segments go before the path component that contains the tag. Each prefix segment is limited to 40 characters. The output path length setting also limits the inserted prefix. Empty segments, traversal segments, square brackets, and invalid filename characters are removed. Interior dots such as the dot in `v1.0` survive.
 
 The number of folders a format may create is capped by the role's `MaxOutPathDepth` setting (default 5). A format nesting deeper than that has its extra folders joined into one, rather than being rejected — the filename itself is never altered.
 

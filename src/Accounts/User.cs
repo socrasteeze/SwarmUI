@@ -476,12 +476,16 @@ public class User
         int maxLen = Settings.OutPathBuilder.MaxLenPerPart;
         DateTimeOffset time = DateTimeOffset.Now;
         OutpathFillHelper helper = new(user_input, this, $"{batchIndex}");
-        bool hasExplicitPrefixTag = false;
+        string prefixMarker = null;
         string buildPathPart(string part)
         {
             // Fork addition: note an explicit filename-prefix tag, to suppress the automatic insertion below.
             // Tested with the same CleanTypeName the resolver uses, so every spelling that resolves is caught here.
-            hasExplicitPrefixTag |= T2IParamTypes.CleanTypeName(part) == "filenameprefix";
+            if (T2IParamTypes.CleanTypeName(part) == "filenameprefix")
+            {
+                prefixMarker ??= $"PREFIX{Guid.NewGuid():N}END";
+                return prefixMarker;
+            }
             string data = helper.FillPartUnformatted(part) ?? $"[{part}]";
             if (data.Length > maxLen)
             {
@@ -492,16 +496,28 @@ public class User
         }
         string path = user_input.Get(T2IParamTypes.OverrideOutpathFormat, Settings.OutPathBuilder.Format);
         path = StringConversionHelper.QuickSimpleTagFiller(path, "[", "]", buildPathPart, false);
-        // Fork addition: auto-insert the Filename Prefix parameter at the start of the filename.
-        // Done here, on the already-filled path, rather than by editing the format string: the prefix must never be
-        // parsed as tag syntax, must not be able to introduce folders, and must not escape the length cap. It also
-        // keeps every tag value's slashes already stripped (above), so the last '/' here is always a real separator.
-        // Skipped when the format placed the tag itself, so an explicit '[filenameprefix]' wins and can't double up.
-        // The ID is a literal rather than a reference to FilenamePrefixExtension.ParamId so that this stays a
-        // self-contained block with no added usings, keeping the fork's core delta minimal. The extension names this file.
-        if (!hasExplicitPrefixTag && T2IParamTypes.TryGetType("filenameprefix", out T2IParamType prefixType, user_input) && user_input.TryGetRaw(prefixType, out object prefixRaw))
+        string rawPrefix = T2IParamTypes.TryGetType("filenameprefix", out T2IParamType prefixType, user_input) && user_input.TryGetRaw(prefixType, out object prefixRaw) ? $"{prefixRaw}" : "";
+        if (prefixMarker is not null)
         {
-            path = InsertFilenamePrefix(path, $"{prefixRaw}", maxLen);
+            string prefix = Utilities.CleanFilenamePrefix(rawPrefix, maxLen);
+            int leafStart = prefix.LastIndexOf('/') + 1;
+            string folders = prefix[..leafStart];
+            string leaf = prefix[leafStart..];
+            int markerIndex;
+            while ((markerIndex = path.IndexOf(prefixMarker, StringComparison.Ordinal)) >= 0)
+            {
+                int componentStart = Math.Max(path.LastIndexOf('/', markerIndex), path.LastIndexOf('\\', markerIndex)) + 1;
+                int afterMarker = markerIndex + prefixMarker.Length;
+                if (leaf.Length == 0 && markerIndex == componentStart && afterMarker < path.Length && (path[afterMarker] == '/' || path[afterMarker] == '\\'))
+                {
+                    afterMarker++;
+                }
+                path = path[..componentStart] + folders + path[componentStart..markerIndex] + leaf + path[afterMarker..];
+            }
+        }
+        else if (rawPrefix.Length > 0)
+        {
+            path = InsertFilenamePrefix(path, rawPrefix, maxLen);
         }
         // Fork addition: enforce the role's MaxOutPathDepth, which upstream declares and serializes but never reads while building a path.
         // Applied regardless of AllowUnsafeOutpaths - that setting is about the '.' character, not directory nesting, and stays orthogonal to this one.
@@ -518,32 +534,12 @@ public class User
         return Utilities.StrictFilenameCleanKeepDots(path);
     }
 
-    /// <summary>Fork addition, extracted from <see cref="BuildImageOutputPath"/> so it is unit-testable on its own. Sanitizes
-    /// <paramref name="rawPrefix"/> the same way the FilenamePrefix param's own 'Clean' callback does (kept in sync deliberately,
-    /// since a role with 'AllowUnsafeOutpaths' skips that callback's caller and relies on this repeat), length-caps it to
-    /// <paramref name="maxLen"/> without splitting a surrogate pair, and inserts it at the start of the filename segment of
-    /// <paramref name="path"/> (ie after the last '/', or at the very start if there is none). Returns <paramref name="path"/>
-    /// unchanged if the sanitized, capped prefix is empty.</summary>
+    /// <summary>Inserts sanitized prefix folders and text before the filename.</summary>
     public static string InsertFilenamePrefix(string path, string rawPrefix, int maxLen)
     {
-        // KeepDots variant: interior dots survive ('v1.0'), dot runs collapse and edge dots are trimmed, so '..' cannot be produced.
-        string prefix = Utilities.StrictFilenameCleanKeepDots(rawPrefix.Replace("[", "").Replace("]", "").Replace('\\', '/').Replace("/", "")).Trim();
-        if (prefix.Length > maxLen)
-        {
-            // Never cut between the halves of a surrogate pair. The maxLen guard matters: a MaxLenPerPart of 0
-            // is legal config, and would otherwise index prefix[-1] here.
-            int cut = maxLen > 0 && char.IsHighSurrogate(prefix[maxLen - 1]) ? maxLen - 1 : maxLen;
-            prefix = prefix[..cut].Trim();
-        }
-        if (prefix.Length == 0)
-        {
-            return path;
-        }
-        // '\' counts as a separator as well as '/': the outpath format is raw user text (the 'Override Outpath Format' param has no
-        // Clean callback), and the final clean converts backslashes to '/', so a format written with backslashes would otherwise get
-        // the prefix glued onto the front of a *directory* name instead of the filename.
+        string prefix = Utilities.CleanFilenamePrefix(rawPrefix, maxLen);
         int lastSlash = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
-        return lastSlash < 0 ? $"{prefix}{path}" : $"{path[..(lastSlash + 1)]}{prefix}{path[(lastSlash + 1)..]}";
+        return path[..(lastSlash + 1)] + prefix + path[(lastSlash + 1)..];
     }
 
     /// <summary>Fork addition. Clamps how many directory levels deep <paramref name="path"/> is allowed to be, per the user's role's

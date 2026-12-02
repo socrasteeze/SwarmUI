@@ -1762,6 +1762,66 @@ public static class Utilities
         return [.. strs];
     }
 
+    /// <summary>Maximum length of each folder or filename segment in a filename prefix.</summary>
+    public const int MaxFilenamePrefixSegmentLength = 40;
+
+    /// <summary>Sanitizes a relative filename prefix, retaining safe folder separators and a trailing separator.</summary>
+    public static string CleanFilenamePrefix(string raw, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "";
+        }
+        string value = raw.Replace('\\', '/');
+        if (value.StartsWith("//"))
+        {
+            return "";
+        }
+        if (value.Length >= 2 && char.IsAsciiLetter(value[0]) && value[1] == ':')
+        {
+            value = value[2..];
+        }
+        value = value.TrimStart('/');
+        string[] rawParts = value.Split('/');
+        List<string> parts = [];
+        int remaining = Math.Max(0, maxLen);
+        for (int i = 0; i < rawParts.Length; i++)
+        {
+            bool folder = i < rawParts.Length - 1;
+            int limit = Math.Min(MaxFilenamePrefixSegmentLength, remaining - (folder ? 1 : 0));
+            if (limit <= 0)
+            {
+                break;
+            }
+            string part = StrictFilenameCleanKeepDots(rawParts[i].Replace("[", "").Replace("]", ""));
+            while (part.Length > limit)
+            {
+                int cut = limit;
+                if (char.IsHighSurrogate(part[cut - 1]))
+                {
+                    cut--;
+                }
+                part = StrictFilenameCleanKeepDots(part[..cut]);
+                if (part.Length > limit)
+                {
+                    // A reserved name gained a protective underscore; leave room for it.
+                    limit--;
+                    if (limit == 0)
+                    {
+                        part = "";
+                        break;
+                    }
+                }
+            }
+            if (part.Length > 0)
+            {
+                parts.Add(folder ? $"{part}/" : part);
+                remaining -= part.Length + (folder ? 1 : 0);
+            }
+        }
+        return string.Concat(parts);
+    }
+
     /// <summary>Fork addition. Like <see cref="StrictFilenameClean(string)"/>, but keeps interior '.' characters, so 'v1.0' stays 'v1.0' instead of becoming 'v10'.
     /// Within each path segment, runs of dots collapse to a single dot and dots are trimmed from both ends, so no segment can be '.', '..', or start or end with a dot.
     /// A segment whose name before its first dot is a Windows reserved device name (eg 'con.txt') gets a '_' appended to that name, mirroring the reserved-name handling of the strict clean.
@@ -1786,7 +1846,11 @@ public static class Utilities
                 part = trimmed;
                 trimmed = part.Trim().Trim('.');
             }
-            if (part.Contains('.') && ReservedFilenames.Contains(part.Before('.').ToLowerFast()))
+            if (ReservedFilenames.Contains(part.ToLowerFast()))
+            {
+                part += "_";
+            }
+            else if (part.Contains('.') && ReservedFilenames.Contains(part.Before('.').ToLowerFast()))
             {
                 part = $"{part.Before('.')}_.{part.After('.')}";
             }

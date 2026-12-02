@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using NUnit.Framework;
 using SwarmUI.Accounts;
 using SwarmUI.Builtin_FilenamePrefixExtension;
@@ -13,6 +14,7 @@ namespace SwarmUITests;
 /// empty-after-sanitize case. Also covers the two fixes made alongside these tests: interior dots surviving the sanitizer, and an explicit
 /// '[filenameprefix]' tag being recognized under every spelling that resolves.</summary>
 [TestFixture]
+[NonParallelizable]
 public class FilenamePrefixTests : SwarmUITest
 {
     /// <summary>Prepares the basics.</summary>
@@ -20,6 +22,14 @@ public class FilenamePrefixTests : SwarmUITest
     public static void PreInit()
     {
         Setup();
+        if (!T2IParamTypes.TryGetType("steps", out _, null))
+        {
+            T2IParamTypes.RegisterDefaults();
+        }
+        if (!T2IParamTypes.TryGetType("filenameprefix", out _, null))
+        {
+            new FilenamePrefixExtension().OnInit();
+        }
     }
 
     // ---- FilenamePrefixExtension.SanitizePrefix ----
@@ -40,12 +50,12 @@ public class FilenamePrefixTests : SwarmUITest
         Assert.That(FilenamePrefixExtension.SanitizePrefix(null), Is.EqualTo(""));
     }
 
-    /// <summary>Case 3: a prefix containing '/' has the slash stripped, not turned into a folder.</summary>
+    /// <summary>Both separator styles produce normalized prefix folders.</summary>
     [Test]
     public static void TestSanitizePrefix_Slash()
     {
-        Assert.That(FilenamePrefixExtension.SanitizePrefix("a/b"), Is.EqualTo("ab"));
-        Assert.That(FilenamePrefixExtension.SanitizePrefix("a\\b"), Is.EqualTo("ab"));
+        Assert.That(FilenamePrefixExtension.SanitizePrefix("a/b"), Is.EqualTo("a/b"));
+        Assert.That(FilenamePrefixExtension.SanitizePrefix("a\\b"), Is.EqualTo("a/b"));
     }
 
     /// <summary>Case 4: a prefix containing '[' or ']' has the brackets stripped, so it cannot be read as outpath tag syntax.</summary>
@@ -141,7 +151,7 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_MixedUnsafeCharsAndDot()
     {
-        Assert.That(User.InsertFilenamePrefix("image", "v1.0/[final]", 40), Is.EqualTo("v1.0finalimage"));
+        Assert.That(User.InsertFilenamePrefix("image", "v1.0/[final]", 40), Is.EqualTo("v1.0/finalimage"));
     }
 
     /// <summary>A 200-character prefix is truncated to the given maxLen before insertion.</summary>
@@ -172,13 +182,96 @@ public class FilenamePrefixTests : SwarmUITest
         Assert.That(User.InsertFilenamePrefix("model/image", "", 40), Is.EqualTo("model/image"));
     }
 
-    /// <summary>A format written with backslashes still gets the prefix on the filename, not glued onto the last folder's name -
-    /// the documented promise is that the prefix never affects which folders the image is saved into.</summary>
+    /// <summary>A format written with backslashes still places a plain prefix on the filename.</summary>
     [Test]
     public static void TestInsertFilenamePrefix_BackslashFormatPrefixesFilenameNotFolder()
     {
         Assert.That(User.InsertFilenamePrefix(@"model\2026-09-06-1", "OC01", 40), Is.EqualTo(@"model\OC012026-09-06-1"));
         Assert.That(User.InsertFilenamePrefix(@"a/b\image", "OC01", 40), Is.EqualTo(@"a/b\OC01image"));
+    }
+
+    /// <summary>Prefix folders precede the filename, and a trailing separator makes every segment a folder.</summary>
+    [Test]
+    public static void TestInsertFilenamePrefix_FoldersAndTrailingSeparators()
+    {
+        Assert.That(User.InsertFilenamePrefix("[model]/[year][month]", "jeda/test/OC01", 40), Is.EqualTo("[model]/jeda/test/OC01[year][month]"));
+        Assert.That(User.InsertFilenamePrefix("[model]/[year][month]", "jeda/test/", 40), Is.EqualTo("[model]/jeda/test/[year][month]"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "jeda/test/OC01", 40), Is.EqualTo("model/jeda/test/OC01image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", @"jeda\test\OC01", 40), Is.EqualTo("model/jeda/test/OC01image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "jeda/test/", 40), Is.EqualTo("model/jeda/test/image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", @"jeda\test\", 40), Is.EqualTo("model/jeda/test/image"));
+    }
+
+    /// <summary>Traversal and drive-root input cannot escape the output directory.</summary>
+    [Test]
+    public static void TestInsertFilenamePrefix_RejectsTraversalAndDrive()
+    {
+        Assert.That(User.InsertFilenamePrefix("model/image", "/safe//./OC", 40), Is.EqualTo("model/safe/OCimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", @"\\server\share", 40), Is.EqualTo("model/image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "safe/..", 40), Is.EqualTo("model/safe/image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", ".con./OC", 40), Is.EqualTo("model/con_/OCimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", ".././safe/../OC", 40), Is.EqualTo("model/safe/OCimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "C:/foo", 40), Is.EqualTo("model/fooimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "a/[b]<>:|?*/OC", 40), Is.EqualTo("model/a/b/OCimage"));
+    }
+
+    /// <summary>Each segment is capped at 40, and the complete inserted prefix respects the configured budget.</summary>
+    [Test]
+    public static void TestInsertFilenamePrefix_CapsEachSegment()
+    {
+        string longPart = new('x', 60);
+        Assert.That(User.InsertFilenamePrefix("image", longPart + "/" + longPart, 100), Is.EqualTo(new string('x', 40) + "/" + new string('x', 40) + "image"));
+        Assert.That(User.InsertFilenamePrefix("image", "abcdef/ghijkl", 10), Is.EqualTo("abcdef/ghiimage"));
+        Assert.That(User.InsertFilenamePrefix("image", "abcdef/ghijkl", 6), Is.EqualTo("abcde/image"));
+        Assert.That(FilenamePrefixExtension.SanitizePrefix(longPart + "/" + longPart), Is.EqualTo(new string('x', 40) + "/" + new string('x', 40)));
+    }
+
+    /// <summary>The active format controls explicit placement, including tags embedded in a filename or folder.</summary>
+    [Test]
+    public static void TestBuildImageOutputPath_ExplicitPlacement()
+    {
+        User user = CreateUser();
+        T2IParamInput input = new(null);
+        input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/OC01";
+        user.Settings.OutPathBuilder.Format = "model/literal[filenameprefix]tail";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literalOC01tail"));
+        user.Settings.OutPathBuilder.Format = "model/literal[filenameprefix]tail/image";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literalOC01tail/image"));
+        input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literaltail/image"));
+        user.Settings.OutPathBuilder.Format = "model/[filenameprefix]/image";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/image"));
+        user.CalculatedRole.Data.AllowUnsafeOutpaths = true;
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/image"));
+    }
+
+    /// <summary>Override format takes precedence over the user's format for both explicit and automatic placement.</summary>
+    [Test]
+    public static void TestBuildImageOutputPath_ActiveFormatAndDepth()
+    {
+        User user = CreateUser();
+        T2IParamInput input = new(null);
+        input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/OC01";
+        user.Settings.OutPathBuilder.Format = "model/[filenameprefix]image";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/OC01image"));
+        input.InternalSet.ValuesInput["overrideoutpathformat"] = "other/image";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/OC01image"));
+        user.Settings.OutPathBuilder.Format = "model/image";
+        input.InternalSet.ValuesInput["overrideoutpathformat"] = "other/pre[filenameprefix]post";
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/preOC01post"));
+        user.CalculatedRole.Data.MaxOutPathDepth = 2;
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda_test/preOC01post"));
+    }
+
+    /// <summary>Creates an isolated user without persistence or a live session.</summary>
+    static User CreateUser()
+    {
+        SessionHandler handler = RuntimeHelpers.GetUninitializedObject(typeof(SessionHandler)) as SessionHandler;
+        handler.Roles = [];
+        User user = new(handler, new User.DatabaseEntry() { ID = "output-test" });
+        user.CalculatedRole.Data.MaxOutPathDepth = 10;
+        user.Settings.OutPathBuilder.MaxLenPerPart = 100;
+        return user;
     }
 
     /// <summary>The explicit-tag opt-out is keyed off <see cref="T2IParamTypes.CleanTypeName(string)"/>, tested with the same

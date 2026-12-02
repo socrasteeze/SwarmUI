@@ -2468,6 +2468,12 @@ class MCreate {
         this.prefixInput.setAttribute('data-form-type', 'other');
         this.prefixInput.setAttribute('data-lpignore', 'true');
         this.prefixInput.addEventListener('input', () => {
+            if (this.prefixInput.value.includes('\\')) {
+                let start = this.prefixInput.selectionStart;
+                let end = this.prefixInput.selectionEnd;
+                this.prefixInput.value = this.prefixInput.value.replace(/\\/g, '/');
+                this.prefixInput.setSelectionRange(start, end);
+            }
             let val = this.prefixInput.value.trim();
             // Deleting rather than storing '' keeps m_client_state clean and avoids sending a no-op key.
             if (val == '') {
