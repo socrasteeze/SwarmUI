@@ -37,8 +37,11 @@ owned here.
    balanced angle-tag block (`<lora:...>`, `<embed:...>`, `<random:<lora:a>|<lora:b>>`, etc - tracked by
    nesting depth, not a flat regex) and every `__wildcard__`-style token, in order of appearance. The writer
    never sees them, so it cannot rephrase, translate, or drop a LoRA tag, an embedding tag, or a wildcard
-   name. `Unshield` re-appends the extracted tokens onto the writer's reply afterward. There is no separate
-   bare `embedding:` shield - SwarmUI's own embedding syntax is the angle-tag form `<embed:...>`, already
+   name. `Unshield` puts the extracted tokens back onto the writer's reply afterward. For a Krea profile
+   (id equals or starts with `krea-2`, case-insensitive) they go at the front, joined with `, `, then
+   `, ` and the reply. An empty reply is the tokens alone, with no stray separator. Every other profile
+   still appends them. There is no separate bare `embedding:` shield - SwarmUI's own embedding syntax is the
+   angle-tag form `<embed:...>`, already
    covered by the tag shield. Removing a token can orphan a separator; `CollapseSeparators` repairs doubled
    commas, stray comma spacing, doubled plain spaces, and a leading/trailing comma, without touching newlines
    or rewriting anything else.
@@ -116,37 +119,48 @@ Rules `PromptEnhanceClient.ApplyStrength` applies, in order:
    frontend disables/hides options `resolved.strengths` omits, but never overwrites the stored preference -
    a later model swap that lifts the cap sees the full choice again.
 4. **Order.** The directive is applied *after* `PromptEnhanceClient.Shield`, on the shielded prompt, so it can
-   never interact with shielding - `Unshield` still re-appends the shield-extracted tokens exactly as before.
+   never interact with shielding. `Unshield` then puts the extracted tokens back: at the front for a Krea
+   profile, and appended exactly as before for every other profile.
    The shortcut check in rule 1 looks at the user's raw, unshielded prompt.
 
 Krea 2 and the Krea 2 reference profile use their own Faithful, Expand, and Full scene directives
 (`KreaFaithfulDirective`, `KreaExpandDirective`, `KreaFullDirective`). Any profile id that equals or starts
 with `krea-2` (case-insensitive) gets those, including `krea-2.reference`. They do not use the shared wording
 in the table above. Faithful begins with `Mode: rewrite`. It may only add a missing medium, light, or shot
-size, and it leaves an already-specific prompt alone apart from grammar. It may be shorter than 40 words.
-Faithful has no 40-word floor. Expand and Full scene still begin with `Mode: expand`, and all three still end in `Request:`, so the writer
+size, and it leaves an already-specific prompt alone apart from grammar. It may be shorter than 80 words.
+Faithful has no 80-word floor. Expand and Full scene still begin with `Mode: expand`, and all three still end in `Request:`, so the writer
 keeps sentences instead of a comma tag list. Expand and Full scene each ask for one natural-language paragraph
-of about 40 to 120 words. When the request is short, or is missing clauses such as medium and shot, camera,
-lighting, or setting, Expand and Full must still reach about 40 words. Expand fills only those missing
+of about 80 to 180 words. When the request is short, or is missing clauses such as medium and shot, setting,
+or lighting, Expand and Full must still reach about 80 words. Expand fills only those missing
 clauses with ordinary implied visible facts. Full fills a missing clause with an ordinary visible fact.
 Adding only a missing medium or shot size is not enough. A short
-typography sentence, such as words painted on glass, or a short object sentence is still short. Both keep
-going through lighting, camera, and setting until the paragraph is about 40 words and not more than 120.
-Already detailed means the request already has most of those clauses, or is already around 40 words or more.
-A short complete sentence is not already detailed. Only then does the writer lightly polish and keep the
-user's phrasing. Never pad does not mean stop after a shot size or at about 16 words. When a part is present or being added, the order is medium and shot, subject, action
-or pose or expression, clothing and materials, setting and layout, camera (angle, framing, depth of field),
-lighting quality and direction, then style, palette, and grain. The most important facts stay early. The hard
-cap is about 500 tokens. Filling a missing clause so a short request reaches about 40 words is required, not
-padding. The writer must not pad with new objects or glossy filler. Text that must render goes in quotes. Weight syntax such
+typography sentence, such as words painted on glass, or a short object sentence is still short and must still
+reach about 80 words. Both fill setting and lighting first, and add camera only if it matters for the shot,
+not to hit the word floor, until the paragraph is about 80 words and not past about 180. Very long 300-word
+prompts are not the goal. Already detailed means the request already has most of those clauses, or is already
+around 80 words or more. A short complete sentence is not already detailed. Only then does the writer lightly
+polish and keep the user's phrasing. Never pad does not mean stop after a shot size or at about 16 words.
+Keep any LoRA or artist trigger words the user already wrote at the very front. Then, when a part is present
+or you are adding it, use this order: medium and shot (for a stylized or illustration request, name the medium
+or style here); subject and appearance; pose, action, or expression; clothing and materials; setting and layout;
+lighting quality and direction; then camera (angle, lens, depth of field, grain) only if it matters for the shot.
+Never drop or reword those trigger words. The same trigger rule applies to Faithful. The most important facts
+stay early. The about 500 token cap is only a safety cap. The word cap of about 180 is the effective limit.
+Filling a missing clause so a short request reaches about 80 words is required, not padding. The writer must
+not pad with new objects or glossy filler. Text that must render goes in quotes. Weight syntax such
 as `(word:1.2)` or `word:1.2` is banned. The writer describes what should be present and does not write
-negations, because Krea Turbo ignores negatives. The same quality-tag and boilerplate ban as the shared
-directives still applies, including hyperrealistic. For a realistic or photographic request, Expand and Full
-may mention ordinary imperfections such as pores, flyaway hairs, or film grain. Those do not go on
-illustrations, and they are not quality-tag substitutes. Full scene may fill a missing clause in that order
-with an ordinary visible fact. Expand does not add new objects, props, characters, or animals unless clearly
-implied. Other profiles use the shared
-directives.
+negations, because Krea Turbo ignores negatives. Do not add empty quality padding the user did not write,
+including masterpiece, best quality, 8k, 4k, ultra HD, ultra detailed, highly detailed, hyperrealistic,
+high contrast, and close cousins. Words such as cinematic, photorealistic, bokeh, or dramatic lighting are
+allowed only when they describe a real look, light, or optic, not as boosters. Prefer plain snapshot language
+over glossy descriptors. For a photographic Expand or Full fill of a missing camera clause, prefer ordinary
+phrases such as shallow depth of field, close-up or portrait, 35mm or 85mm, natural light, and film grain or
+Portra. Generic focal lengths and film stocks are allowed. Never name a camera body or lens brand (no brand
+names such as Canon, Sony, Nikon, Leica, Hasselblad, Zeiss, Sigma, etc.). For a realistic or photographic
+request, Expand and Full may mention ordinary imperfections such as pores, flyaway hairs, or film grain. Those
+do not go on illustrations, and they are not quality-tag substitutes. Full scene may fill a missing clause in
+that order with an ordinary visible fact. Expand does not add new objects, props, characters, or animals unless
+clearly implied. Other profiles use the shared directives.
 
 ## Reroll
 
@@ -389,7 +403,7 @@ question. The contract they're written against (`profiles-noninteractive`, autho
 
 ## Profile pack
 
-Shipped profile-pack version: **`1.6.3+qwen-image-edit`** (`Assets/profiles/VERSION`, read at extension init and
+Shipped profile-pack version: **`1.6.4+krea-civitai-tune`** (`Assets/profiles/VERSION`, read at extension init and
 folded into every cache key and provenance record, so a stale copy is detectable rather than silently
 mismatched against a newer grading run).
 

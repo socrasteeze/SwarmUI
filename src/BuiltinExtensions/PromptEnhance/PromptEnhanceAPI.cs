@@ -178,7 +178,7 @@ public static class PromptEnhanceAPI
                 shielded = $"{PromptEnhanceClient.BuildVideoHeader(videoTask, videoDuration, workflow)}{shielded}";
             }
             // Strength is applied after Shield, on the already-shielded prompt, so the directive text can never
-            // interact with shielding - Unshield below re-appends the extracted tokens exactly as it always did.
+            // interact with shielding. Unshield puts those tokens back: at the front for a Krea profile, appended otherwise.
             string directed = PromptEnhanceClient.ApplyStrength(prompt, shielded, strength, profile.IsEdit, out string effectiveStrength, out string strengthNote, profile.ID);
             List<string> preparedImages = [];
             string imageDigest = "";
@@ -211,7 +211,7 @@ public static class PromptEnhanceAPI
                 // Notes are not cached (only the prompt part is), so a cache hit never carries notes.
                 // Unwrap JSON positive_prompt here too: older cache entries may still hold a raw writer object.
                 string cachedUnwrapped = PromptEnhanceClient.UnwrapJsonPrompt(cachedPromptPart);
-                output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(cachedUnwrapped, extracted), h3), "", originalPrompt, profile, endpoint, true, effectiveStrength, strengthNote, resolvedMode));
+                output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(cachedUnwrapped, extracted, profile.ID), h3), "", originalPrompt, profile, endpoint, true, effectiveStrength, strengthNote, resolvedMode));
                 return;
             }
             bool emittedChunk = false;
@@ -300,7 +300,7 @@ public static class PromptEnhanceAPI
             // meaningful to replay from a stale cache hit. Store the unwrapped prompt so later hits never
             // re-surface a JSON object into the prompt box.
             PromptEnhanceCache.Put(key, promptPart);
-            output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(promptPart, extracted), h3), notes, originalPrompt, profile, endpoint, false, effectiveStrength, strengthNote, resolvedMode));
+            output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(promptPart, extracted, profile.ID), h3), notes, originalPrompt, profile, endpoint, false, effectiveStrength, strengthNote, resolvedMode));
         }
         catch (Exception ex)
         {

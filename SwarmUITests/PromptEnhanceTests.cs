@@ -827,12 +827,47 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(unshielded, Does.Contain("<random:<lora:a>|<lora:b>>"));
     }
 
-    /// <summary>With nothing extracted, Unshield returns the reply unchanged.</summary>
+    /// <summary>With nothing extracted, Unshield returns the reply unchanged, including for a Krea profile.</summary>
     [Test]
     public void Unshield_NoExtractedTokens_ReturnsReplyUnchanged()
     {
         string reply = PromptEnhanceClient.Unshield("plain reply", []);
         Assert.That(reply, Is.EqualTo("plain reply"));
+        string krea = PromptEnhanceClient.Unshield("plain reply", [], "krea-2");
+        Assert.That(krea, Is.EqualTo("plain reply"));
+        string nullList = PromptEnhanceClient.Unshield("plain reply", null, "krea-2.reference");
+        Assert.That(nullList, Is.EqualTo("plain reply"));
+    }
+
+    /// <summary>A Krea profile places shielded tokens at the front, in extraction order, with one comma join.
+    /// An empty reply is the tokens alone. A later dash repair must not strip those leading tags.</summary>
+    [Test]
+    public void Unshield_KreaProfile_PrependsTokensInOrder()
+    {
+        List<string> extracted = ["<lora:a:1>", "<lora:b:1>"];
+        string krea = PromptEnhanceClient.Unshield("A woman in a coat", extracted, "krea-2");
+        Assert.That(krea, Is.EqualTo("<lora:a:1>, <lora:b:1>, A woman in a coat"));
+        string reference = PromptEnhanceClient.Unshield("A woman in a coat.", extracted, "krea-2.reference");
+        Assert.That(reference, Is.EqualTo("<lora:a:1>, <lora:b:1>, A woman in a coat."));
+        string upper = PromptEnhanceClient.Unshield("A woman", extracted, "Krea-2");
+        Assert.That(upper, Does.StartWith("<lora:a:1>, <lora:b:1>, "));
+        string empty = PromptEnhanceClient.Unshield("  ", extracted, "krea-2");
+        Assert.That(empty, Is.EqualTo("<lora:a:1>, <lora:b:1>"));
+        string dashed = PromptEnhanceClient.SanitizeDashes(PromptEnhanceClient.Unshield("A woman \u2014 in a room", extracted, "krea-2"));
+        Assert.That(dashed, Does.StartWith("<lora:a:1>, <lora:b:1>, A woman"));
+        Assert.That(dashed.IndexOf("<lora:a:1>"), Is.LessThan(dashed.IndexOf("<lora:b:1>")));
+        Assert.That(dashed.IndexOf("<lora:b:1>"), Is.LessThan(dashed.IndexOf("A woman")));
+    }
+
+    /// <summary>Every non-Krea profile, including a null id, still appends shielded tokens.</summary>
+    [Test]
+    public void Unshield_OtherProfiles_StillAppend()
+    {
+        List<string> extracted = ["<lora:a:1>", "<lora:b:1>"];
+        Assert.That(PromptEnhanceClient.Unshield("A woman in a coat", extracted), Is.EqualTo("A woman in a coat, <lora:a:1>, <lora:b:1>"));
+        Assert.That(PromptEnhanceClient.Unshield("A woman in a coat", extracted, null), Is.EqualTo("A woman in a coat, <lora:a:1>, <lora:b:1>"));
+        Assert.That(PromptEnhanceClient.Unshield("A woman in a coat", extracted, "anima"), Is.EqualTo("A woman in a coat, <lora:a:1>, <lora:b:1>"));
+        Assert.That(PromptEnhanceClient.Unshield("A woman in a coat.", extracted, "qwen-image"), Is.EqualTo("A woman in a coat.\n<lora:a:1>, <lora:b:1>"));
     }
 
     /// <summary>Removing a token from between two commas collapses the orphaned "<c>, ,</c>" down to one
@@ -1265,10 +1300,11 @@ public class PromptEnhanceTests : SwarmUITest
     }
 
     /// <summary>Krea 2 and the Krea 2 reference profile use the Krea directives. Other profiles keep the shared
-    /// ones. Every directive names the boilerplate ban. Krea Expand and Full ask for the paragraph and clause
+    /// ones. Shared directives still name the boilerplate ban. Krea uses the narrower quality-padding ban.
+    /// Krea Expand and Full ask for an 80 to 180 word paragraph, triggers at the front, and the new clause
     /// order. A short typography or object sentence is still short for both. Adding only a shot size is not
-    /// enough, and both must reach about 40 words. Already detailed means most clauses are present, or the
-    /// request is already around 40 words. Krea Faithful has no 40-word floor.</summary>
+    /// enough, and both must reach about 80 words. Already detailed means most clauses are present, or the
+    /// request is already around 80 words. Krea Faithful has no 80-word floor.</summary>
     [Test]
     public void ApplyStrength_Full_Krea2UsesItsOwnDirective()
     {
@@ -1293,36 +1329,61 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.FaithfulDirective, Does.Contain("boilerplate"));
         Assert.That(PromptEnhanceClient.ExpandDirective, Does.Contain("boilerplate"));
         Assert.That(PromptEnhanceClient.FullDirective, Does.Contain("boilerplate"));
-        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain("boilerplate"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("boilerplate"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("boilerplate"));
+        string order = "Keep any LoRA or artist trigger words the user already wrote at the very front. Then, when a part is present or you are adding it, use this order: medium and shot (for a stylized or illustration request, name the medium or style here); subject and appearance; pose, action, or expression; clothing and materials; setting and layout; lighting quality and direction; then camera (angle, lens, depth of field, grain) only if it matters for the shot.";
+        string ban = "Do not add empty quality padding the user did not write, including masterpiece, best quality, 8k, 4k, ultra HD, ultra detailed, highly detailed, hyperrealistic, high contrast, and close cousins. Words such as cinematic, photorealistic, bokeh, or dramatic lighting are allowed only when they describe a real look, light, or optic, not as boosters.";
+        string brand = "Never name a camera body or lens brand (no brand names such as Canon, Sony, Nikon, Leica, Hasselblad, Zeiss, Sigma, etc.).";
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain("empty quality padding"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("empty quality padding"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("empty quality padding"));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain(ban));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain(ban));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain(ban));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain(brand));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain(brand));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain(brand));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("masterpiece"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("best quality"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("8k"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("masterpiece"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.StartWith("Mode: expand\n\n"));
         Assert.That(PromptEnhanceClient.KreaFullDirective, Does.EndWith("Request: "));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.EndWith("Request: "));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.StartWith("Mode: rewrite\n\n"));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain("Only fix grammar"));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain("only add a missing medium, light, or shot size"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("one natural-language paragraph of about 40 to 120 words"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("one natural-language paragraph of about 40 to 120 words"));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Contain("Keep any LoRA or artist trigger words the user already wrote at the very front"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("one natural-language paragraph of about 80 to 180 words"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("one natural-language paragraph of about 80 to 180 words"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Not.Contain("40 to 120"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Not.Contain("40 to 120"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain(order));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain(order));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("use this order: medium and shot"));
         Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("use this order: medium and shot"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.EndWith("Request: "));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("must still reach about 40 words"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("must still reach about 40 words"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("must still reach about 80 words"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("must still reach about 80 words"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("not past about 180"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("not past about 180"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("A short complete sentence is not already detailed"));
         Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("A short complete sentence is not already detailed"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Already detailed means the request already has most of those clauses, or is already around 40 words or more"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Already detailed means the request already has most of those clauses, or is already around 40 words or more"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Already detailed means the request already has most of those clauses, or is already around 80 words or more"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Already detailed means the request already has most of those clauses, or is already around 80 words or more"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("ordinary implied visible facts"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Adding only a missing medium or shot size is not enough for a short request"));
         Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Adding only a missing medium or shot size is not enough for a short request"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("A short typography sentence, such as words painted on glass, or a short object sentence is still short"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("A short typography sentence, such as words painted on glass, or a short object sentence is still short"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Keep going through lighting, camera, and setting"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Keep going through lighting, camera, and setting"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("A short typography sentence, such as words painted on glass, or a short object sentence is still short and must still reach about 80 words"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("A short typography sentence, such as words painted on glass, or a short object sentence is still short and must still reach about 80 words"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Fill setting and lighting first"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Fill setting and lighting first"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Not.Contain("Keep going through lighting, camera, and setting"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Not.Contain("Keep going through lighting, camera, and setting"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("Never pad does not mean stop after a shot size or at about 16 words"));
         Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("Never pad does not mean stop after a shot size or at about 16 words"));
-        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("not more than 120"));
-        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("not more than 120"));
+        Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Contain("shallow depth of field"));
+        Assert.That(PromptEnhanceClient.KreaFullDirective, Does.Contain("film grain or Portra"));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Not.Contain("reach about 80 words"));
+        Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Not.Contain("80 to 180"));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Not.Contain("reach about 40 words"));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Not.Contain("40 to 120"));
         Assert.That(PromptEnhanceClient.KreaFaithfulDirective, Does.Not.Contain("not enough for a short request"));
@@ -1335,6 +1396,41 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.FaithfulDirective, Does.Not.Contain("missing medium"));
         Assert.That(PromptEnhanceClient.ExpandDirective, Does.Contain("1.5 times"));
         Assert.That(PromptEnhanceClient.KreaExpandDirective, Does.Not.Contain("1.5 times"));
+    }
+
+    /// <summary>The Krea profile assets use the 80 to 180 word length and the trigger-first clause order,
+    /// and no longer ask for 40 to 120 words.</summary>
+    [Test]
+    public void KreaProfileAssets_UseTunedLengthAndOrder()
+    {
+        string order = "use this order: medium and shot (for a stylized or illustration request, name the medium or style here)";
+        string[] names = ["krea-2.system.md", "krea-2.reference.system.md"];
+        for (int i = 0; i < names.Length; i++)
+        {
+            string text = ReadPromptEnhanceProfile(names[i]);
+            Assert.That(text, Does.Contain("about 80 to 180 words"), names[i]);
+            Assert.That(text, Does.Contain("not past about 180"), names[i]);
+            Assert.That(text, Does.Contain(order), names[i]);
+            Assert.That(text, Does.Contain("Keep any LoRA or artist trigger words the user already wrote at the very front"), names[i]);
+            Assert.That(text, Does.Not.Contain("40 to 120"), names[i]);
+        }
+    }
+
+    /// <summary>Reads one Prompt Enhance profile asset by walking up from the test output directory.</summary>
+    private static string ReadPromptEnhanceProfile(string fileName)
+    {
+        DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            string candidate = Path.Combine(dir.FullName, "src", "BuiltinExtensions", "PromptEnhance", "Assets", "profiles", fileName);
+            if (File.Exists(candidate))
+            {
+                return File.ReadAllText(candidate);
+            }
+            dir = dir.Parent;
+        }
+        Assert.Fail($"Missing profile asset {fileName}");
+        return "";
     }
 
     /// <summary>Endpoint defaults and overrides select the keep-alive sent in Ollama chat.</summary>

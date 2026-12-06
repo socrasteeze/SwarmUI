@@ -926,7 +926,7 @@ function check(name, pass, detail) {
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
-    check('pack version is 1.6.3+qwen-image-edit', version == '1.6.3+qwen-image-edit', version);
+    check('pack version is 1.6.4+krea-civitai-tune', version == '1.6.4+krea-civitai-tune', version);
     check('klein 9b maps to its edit profile', profiles.includes('["flux2-klein-9b"] = "flux2-klein-9b.edit"'), '');
     check('qwen image 2.1 maps to its edit profile', profiles.includes('["qwen-image-2.1"] = "qwen-image-2.1.edit"'), '');
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
@@ -945,6 +945,19 @@ function check(name, pass, detail) {
     check('klein edit profile exists and speaks in natural sentences about image 1', existsSync(`${root}/Assets/profiles/flux2-klein-9b.edit.system.md`) && klein.includes('natural sentences') && klein.includes('image 1'), '');
     check('qwen edit profile names add, remove, replace and keeps quoted original-language text', qwen.includes('add, remove, replace') && qwen.includes('original language'), '');
     check('krea reference profile describes the first reference image because krea is not a true edit model', krea.includes('not a true edit model') && krea.includes('first reference image'), '');
+    let kreaT2i = readFileSync(`${root}/Assets/profiles/krea-2.system.md`, 'utf8');
+    let order = 'Keep any LoRA or artist trigger words the user already wrote at the very front. Then, when a part is present or you are adding it, use this order: medium and shot (for a stylized or illustration request, name the medium or style here)';
+    let ban = 'Do not add empty quality padding the user did not write, including masterpiece, best quality, 8k';
+    let allowed = 'cinematic, photorealistic, bokeh, or dramatic lighting are allowed only when they describe a real look';
+    for (let asset of [[kreaT2i, 'krea-2.system.md'], [krea, 'krea-2.reference.system.md']]) {
+        check(asset[1] + ' uses 80 to 180 words and not the old 40 to 120 length', asset[0].includes('about 80 to 180 words') && asset[0].includes('not past about 180') && !asset[0].includes('40 to 120'), '');
+        check(asset[1] + ' keeps triggers first and the new clause order', asset[0].includes(order), '');
+        check(asset[1] + ' narrows the quality-word ban and still bans camera brands', asset[0].includes(ban) && asset[0].includes(allowed) && asset[0].includes('Canon, Sony, Nikon'), '');
+    }
+    check('krea expand and full directives use 80 to 180 words', client.includes('one natural-language paragraph of about 80 to 180 words') && client.includes('not past about 180') && !client.includes('about 40 to 120 words'), '');
+    let faithfulLine = client.split('\n').filter(line => line.includes('public const string KreaFaithfulDirective'))[0];
+    check('krea faithful directive has no 80-word floor', faithfulLine.includes('Only fix grammar') && faithfulLine.includes('only add a missing medium, light, or shot size') && !faithfulLine.includes('80 to 180') && !faithfulLine.includes('reach about 80'), '');
+    check('unshield takes a profile id and both api paths pass it', client.includes('Unshield(string reply, List<string> extracted, string profileId = null)') && api.includes('Unshield(cachedUnwrapped, extracted, profile.ID)') && api.includes('Unshield(promptPart, extracted, profile.ID)'), '');
 }
 
 
