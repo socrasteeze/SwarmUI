@@ -1600,20 +1600,32 @@ class MCreate {
         let loadModelList = () => {
             this.modelListError = false;
             renderResults();
+            let epoch = this.modelListEpoch || 0;
             genericRequest('ListModels', { 'path': '', 'depth': MCreate.ListDepth, 'subtype': 'Stable-Diffusion', 'sortBy': 'Name', 'allowRemote': true, 'sortReverse': false, 'dataImages': false }, data => {
+                if (epoch != (this.modelListEpoch || 0)) {
+                    return;
+                }
                 this.modelList = data.files || [];
                 renderResults();
             }, 0, err => {
+                if (epoch != (this.modelListEpoch || 0)) {
+                    return;
+                }
                 this.modelListError = true;
                 renderResults();
                 showError(err);
             });
         };
+        this.modelSheetReload = () => {
+            loadModelList();
+        };
         if (!this.modelList) {
             loadModelList();
         }
         renderResults();
-        close = mUI.openSheet(content);
+        close = mUI.openSheet(content, () => {
+            this.modelSheetReload = null;
+        });
     }
 
     /** Opens the server image browser (or falls back to the phone file input) to fill a frame slot.
@@ -3328,8 +3340,13 @@ class MCreate {
         this.pumpLoraFetch();
     }
 
-    /** Starts queued LoRA metadata requests up to the concurrency cap. */
+    /** Starts queued LoRA metadata requests up to the concurrency cap.
+     * Refresh pauses this and aborts the XHR so a long TriggerRefresh is not stuck behind thumbnail calls,
+     * and so a late response cannot merge onto the list Refresh is replacing. */
     pumpLoraFetch() {
+        if (this.loraFetchPaused) {
+            return;
+        }
         while (this.loraFetchInFlight < MCreate.MetadataFetchParallel && this.loraFetchQueue.length > 0) {
             let item = this.loraFetchQueue.shift();
             if (this.loraMetaJobStale(item.job)) {
@@ -3338,6 +3355,7 @@ class MCreate {
             }
             let sort = item.job.sort || { 'mode': 'Name', 'reverse': false };
             this.loraFetchInFlight++;
+            let epoch = this.loraCatalogEpoch || 0;
             let request = {
                 'path': item.job.path,
                 'depth': item.job.depth,
@@ -3353,16 +3371,207 @@ class MCreate {
             if (item.job.searchFields) {
                 request['search_fields'] = item.job.searchFields;
             }
-            genericRequest('ListModels', request, data => {
-                this.loraFetchInFlight--;
-                item.done(false, '', data || {});
-                this.pumpLoraFetch();
-            }, 0, error => {
-                this.loraFetchInFlight--;
-                item.done(true, `${error || ''}`, null);
-                this.pumpLoraFetch();
+            // The callback can run before trackLoraSend returns. A holder avoids reading the binding early.
+            let sent = { 'xhr': null };
+            sent.xhr = this.trackLoraSend(() => {
+                genericRequest('ListModels', request, data => {
+                    this.finishLoraFetch(sent.xhr, epoch, () => item.done(false, '', data || {}));
+                }, 0, error => {
+                    this.finishLoraFetch(sent.xhr, epoch, () => item.done(true, `${error || ''}`, null));
+                });
             });
         }
+    }
+
+    /** Remembers the XHR genericRequest just opened, so Refresh can abort it. No-op when sendJsonToServer is absent. */
+    trackLoraSend(run) {
+        let xhr = null;
+        let original = typeof sendJsonToServer == 'function' ? sendJsonToServer : null;
+        if (original) {
+            sendJsonToServer = (url, body, callback, errorCallback, timeout) => {
+                xhr = original(url, body, callback, errorCallback, timeout);
+                return xhr;
+            };
+        }
+        try {
+            run();
+        }
+        finally {
+            if (original) {
+                sendJsonToServer = original;
+            }
+        }
+        if (xhr) {
+            if (!this.loraFetchXhrs) {
+                this.loraFetchXhrs = [];
+            }
+            this.loraFetchXhrs.push(xhr);
+        }
+        return xhr;
+    }
+
+    /** One LoRA metadata request finished. A response from before the latest Refresh is dropped. */
+    finishLoraFetch(xhr, epoch, apply) {
+        this.forgetLoraXhr(xhr);
+        this.loraFetchInFlight--;
+        if (epoch == (this.loraCatalogEpoch || 0) && !this.loraFetchPaused) {
+            apply();
+        }
+        this.pumpLoraFetch();
+    }
+
+    /** Drops one finished XHR from the abort list. */
+    forgetLoraXhr(xhr) {
+        if (!xhr || !this.loraFetchXhrs) {
+            return;
+        }
+        let kept = [];
+        for (let i = 0; i < this.loraFetchXhrs.length; i++) {
+            if (this.loraFetchXhrs[i] != xhr) {
+                kept.push(this.loraFetchXhrs[i]);
+            }
+        }
+        this.loraFetchXhrs = kept;
+    }
+
+    /** Stops LoRA metadata traffic for the duration of a model Refresh. */
+    pauseLoraFetches() {
+        this.loraCatalogEpoch = (this.loraCatalogEpoch || 0) + 1;
+        this.loraFetchPaused = true;
+        this.modelListEpoch = (this.modelListEpoch || 0) + 1;
+        this.cancelLoraMetaScope('sheet-results');
+        this.cancelLoraMetaScope('sheet-active');
+        this.cancelLoraMetaScope('models-lora');
+        if (this.loraFetchQueue) {
+            for (let i = 0; i < this.loraFetchQueue.length; i++) {
+                this.releaseLoraMetaWanted(this.loraFetchQueue[i].job);
+            }
+            this.loraFetchQueue = [];
+        }
+        if (this.loraMetaQueued) {
+            this.loraMetaQueued.clear();
+        }
+        this.loraMetaRootDone = false;
+        this.loraMetaRootWaiters = [];
+        this.loraSearchWaiters = new Map();
+        this.loraSearchLatest = (this.loraSearchLatest || 0) + 1;
+        let xhrs = this.loraFetchXhrs || [];
+        this.loraFetchXhrs = [];
+        for (let i = 0; i < xhrs.length; i++) {
+            try {
+                xhrs[i].abort();
+            }
+            catch (e) { /* already finished */ }
+        }
+    }
+
+    /** Lets LoRA metadata fetches run again after Refresh replaces the lists. */
+    resumeLoraFetches() {
+        this.loraFetchPaused = false;
+    }
+
+    /** More → Refresh. Classic's model Refresh posts TriggerRefresh {strong:true, refreshType:null} and then
+     * rebuilds Classic's dropdowns. This page has no Classic scripts, so it ignores that response body
+     * (the full, non-compact list) and reloads compact ListT2IParams, the same call Simple boots with.
+     * returnData:false skips downloading the list this client does not read. The rescan is unchanged.
+     * Does not reload the page, clear the app cache, or restart the server. */
+    refreshModels(row) {
+        if (this.catalogRefreshBusy) {
+            return;
+        }
+        this.catalogRefreshBusy = true;
+        if (row) {
+            row.disabled = true;
+            row.textContent = 'Refreshing';
+        }
+        if (mUI.note) {
+            mUI.note('Refreshing');
+        }
+        this.pauseLoraFetches();
+        genericRequest('TriggerRefresh', { 'strong': true, 'refreshType': null, 'returnData': false }, () => {
+            this.reloadCatalog(row);
+        }, 0, err => {
+            this.finishRefresh(row, true, `Could not refresh: ${err || 'request failed'}`);
+        });
+    }
+
+    /** Compact param reload after a TriggerRefresh that succeeded. */
+    reloadCatalog(row) {
+        genericRequest('ListT2IParams', { 'compact': true }, data => {
+            try {
+                this.resumeLoraFetches();
+                this.applyRefreshedCatalog(data);
+                this.finishRefresh(row, false, null);
+            }
+            catch (e) {
+                console.error(e);
+                this.finishRefresh(row, true, 'Could not refresh.');
+            }
+        }, 0, err => {
+            this.finishRefresh(row, true, `Could not refresh: ${err || 'request failed'}`);
+        });
+    }
+
+    /** Replaces checkpoint and LoRA caches from a compact ListT2IParams response. Keeps the current
+     * checkpoint and active LoRAs; it does not rewrite params. */
+    applyRefreshedCatalog(data) {
+        mState.loadParamMeta(data);
+        this.modelList = null;
+        this.modelListError = false;
+        this.loraListError = false;
+        this.loraMetaRootDone = false;
+        this.loraMetaRootWaiters = [];
+        this.loraFolderCache = new Map();
+        this.loraSearchFetched = new Set();
+        this.loraSearchWaiters = new Map();
+        this.loraSortCache = null;
+        this.loraMetaAttempted = new Set();
+        if (this.loraMetaQueued) {
+            this.loraMetaQueued.clear();
+        }
+        this.indexLoras([]);
+        mState.userDataRefreshedAt = 0;
+        if (mState.refreshUserData) {
+            mState.refreshUserData();
+        }
+        if (typeof mModels != 'undefined' && mModels.grid && mModels.refresh) {
+            mModels.refresh();
+        }
+        if (this.modelSheetReload) {
+            this.modelSheetReload();
+        }
+        if (this.loraSheetReload) {
+            this.loraSheetReload();
+        }
+        mState.changed();
+    }
+
+    /** Restores the More row. On failure, also lets metadata fetches run again. */
+    finishRefresh(row, failed, message) {
+        this.catalogRefreshBusy = false;
+        this.resumeLoraFetches();
+        if (row) {
+            row.disabled = false;
+            row.textContent = 'Refresh';
+        }
+        if (failed) {
+            if (this.modelSheetReload) {
+                this.modelSheetReload();
+            }
+            if (this.loraSheetReload) {
+                this.loraSheetReload();
+            }
+            if (typeof mModels != 'undefined' && mModels.grid && mModels.refresh) {
+                mModels.refresh();
+            }
+            mUI.warn(message || 'Could not refresh.');
+            return;
+        }
+        if (message) {
+            mUI.warn(`${message}`);
+            return;
+        }
+        mUI.note('Refreshed');
     }
 
     /** Loads titles and previews for the first LoraCacheLimit LoRAs, in the picker's current sort.
@@ -3809,9 +4018,13 @@ class MCreate {
             loadLoraList();
         }
         renderResults();
+        this.loraSheetReload = () => {
+            loadLoraList();
+        };
         mUI.openSheet(content, () => {
             this.cancelLoraMetaScope('sheet-results');
             this.cancelLoraMetaScope('sheet-active');
+            this.loraSheetReload = null;
         });
     }
 

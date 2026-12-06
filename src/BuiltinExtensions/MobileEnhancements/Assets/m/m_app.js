@@ -135,6 +135,15 @@ class MApp {
             });
         });
         addRow('Restart Server', restart);
+        // Rescans models and LoRAs on the server and reloads this page's lists. Not Clear Cache, not
+        // Reset mobile client state, and not Restart Server: no confirm, no page reload.
+        let refresh = mUI.el('button', 'm-more-item', 'Refresh');
+        refresh.addEventListener('click', () => {
+            if (mCreate.refreshModels) {
+                mCreate.refreshModels(refresh);
+            }
+        });
+        addRow('Refresh', refresh);
         for (let i = 0; i < mUI.moreItems.length; i++) {
             let entry = mUI.moreItems[i];
             let item = mUI.el('button', 'm-more-item', entry.label);
