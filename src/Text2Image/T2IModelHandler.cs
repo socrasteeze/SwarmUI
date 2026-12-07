@@ -1265,7 +1265,7 @@ public class T2IModelHandler
             }
             catch (Exception ex)
             {
-                Logs.Debug($"Failed to load metadata for {model.Name} from cache:\n{ex.ReadableString()}");
+                Logs.Debug($"Failed to load metadata for {model.RawFilePath} from cache:\n{ex.ReadableString()}");
                 metadata = null;
             }
             cacheWorkTicks = Stopwatch.GetTimestamp() - cacheWorkStarted;
@@ -1723,7 +1723,7 @@ public class T2IModelHandler
                     {
                         ScanErrorSet.Enqueue(fullFilename);
                     }
-                    Logs.Warning($"Failed to load metadata for {fullFilename}:\n{ex.ReadableString()}");
+                    Logs.Warning($"Failed to load metadata for {pathBase}/{fullFilename}:\n{ex.ReadableString()}");
                 }
                 model.AutoWarn();
             }
