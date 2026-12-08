@@ -335,6 +335,32 @@ public class BackendHandler
     /// <summary>Special live data about a registered text-to-image backend.</summary>
     public class T2IBackendData : BackendData
     {
+        /// <summary>Pressure given first use of the model just loaded on this backend.</summary>
+        internal ModelRequestPressure ModelLoadHold;
+
+        /// <summary>Tick count at which the post-load hold expires.</summary>
+        internal long ModelLoadHoldUntil;
+
+        /// <summary>Checks whether a queued request still has first use of the newly loaded model.</summary>
+        internal bool HasModelLoadHold()
+        {
+            ModelRequestPressure held = ModelLoadHold;
+            if (held is null)
+            {
+                return false;
+            }
+            lock (held.Locker)
+            {
+                if (Environment.TickCount64 < ModelLoadHoldUntil && Backend.CurrentModelName == held.Model.Name
+                    && held.Requests.Any(r => r.IsPending && (r.Filter is null || r.Filter(this))))
+                {
+                    return true;
+                }
+                ModelLoadHold = null;
+                return false;
+            }
+        }
+
         public AbstractT2IBackend Backend
         {
             get => AbstractBackend as AbstractT2IBackend;
@@ -931,7 +957,7 @@ public class BackendHandler
 
         public TimeSpan Waited => TimeSpan.FromMilliseconds(Environment.TickCount64 - StartTime);
 
-        public ModelRequestPressure Pressure = null;
+        public volatile ModelRequestPressure Pressure = null;
 
         public CancellationToken Cancel;
 
@@ -945,18 +971,52 @@ public class BackendHandler
 
         public Task<bool> WaitingOnScalingAttempt = null;
 
+        /// <summary>Serializes assignment of a backend claim with request completion.</summary>
+        private readonly LockObject ClaimLock = new();
+
+        /// <summary>Whether this request is still queued and has not been interrupted.</summary>
+        internal bool IsPending => !Cancel.IsCancellationRequested && Handler.T2IBackendRequests.ContainsKey(ID);
+
+        /// <summary>Assigns a claim only while the request can still receive it.</summary>
+        private void ClaimBackend(T2IBackendData backend)
+        {
+            lock (ClaimLock)
+            {
+                if (!IsPending)
+                {
+                    return;
+                }
+                Result = new T2IBackendAccess(backend, Session?.User);
+                backend.ModelLoadHold = null;
+            }
+        }
+
+        /// <summary>Removes this request from its model's pressure and records load failure if applicable.</summary>
         public void ReleasePressure(bool failed)
         {
-            if (Pressure is null)
+            ModelRequestPressure pressure = Pressure;
+            if (pressure is null)
             {
                 return;
             }
-            Pressure.Count--;
-            if (Pressure.Count == 0)
+            lock (pressure.Locker)
             {
-                Handler.ModelRequests.TryRemove(Pressure.Model.Name, out _);
+                if (Pressure != pressure)
+                {
+                    return;
+                }
+                Pressure = null;
+                pressure.Count--;
+                pressure.Requests.Remove(this);
+                if (Session is not null && !pressure.Requests.Any(r => r.Session == Session))
+                {
+                    pressure.Sessions.Remove(Session);
+                }
+                if (pressure.Count == 0)
+                {
+                    Handler.ModelRequests.TryRemove(new KeyValuePair<string, ModelRequestPressure>(pressure.Model.Name, pressure));
+                }
             }
-            Pressure = null;
             if (failed && UserInput is not null)
             {
                 UserInput.RefusalReasons.Add("All backends failed to load model.");
@@ -966,13 +1026,16 @@ public class BackendHandler
         public void Complete()
         {
             Logs.Debug($"[BackendHandler] Backend request #{ID} finished.");
-            Handler.T2IBackendRequests.TryRemove(ID, out _);
+            lock (ClaimLock)
+            {
+                Handler.T2IBackendRequests.TryRemove(ID, out _);
+            }
             ReleasePressure(false);
         }
 
         public void TryFind()
         {
-            if (WaitingOnScalingAttempt is not null && !WaitingOnScalingAttempt.IsCompleted)
+            if (!IsPending || (WaitingOnScalingAttempt is not null && !WaitingOnScalingAttempt.IsCompleted))
             {
                 return;
             }
@@ -1027,11 +1090,10 @@ public class BackendHandler
             {
                 Logs.Verbose($"Possible: {possible.Select(b => $"{b.ID}/{b.BackType.Name}").JoinString(", ")}, available {available.Select(b => $"{b.ID}/{b.BackType.Name}").JoinString(", ")}");
             }
-            T2IBackendData firstAvail = available.FirstOrDefault();
-            if (Model is null && firstAvail is not null)
+            if (Model is null && available.FirstOrDefault(b => !b.HasModelLoadHold()) is T2IBackendData firstAvail)
             {
                 Logs.Debug($"[BackendHandler] Backend request #{ID} will claim #{firstAvail.ID}");
-                Result = new T2IBackendAccess(firstAvail, Session?.User);
+                ClaimBackend(firstAvail);
                 return;
             }
             if (Model is not null)
@@ -1041,26 +1103,45 @@ public class BackendHandler
                 {
                     T2IBackendData backend = correctModel.FirstOrDefault();
                     Logs.Debug($"[BackendHandler] Backend request #{ID} found correct model on #{backend.ID}");
-                    Result = new T2IBackendAccess(backend, Session?.User);
+                    ClaimBackend(backend);
                     return;
                 }
             }
             if (Pressure is null && Model is not null)
             {
                 Logs.Verbose($"[BackendHandler] Backend request #{ID} is creating pressure for model {Model.Name}...");
-                Pressure = Handler.ModelRequests.GetOrCreate(Model.Name, () => new() { Model = Model });
-                lock (Pressure.Locker)
+                while (true)
                 {
-                    Pressure.Count++;
-                    if (Session is not null)
+                    ModelRequestPressure pressure = Handler.ModelRequests.GetOrCreate(Model.Name, () => new() { Model = Model });
+                    lock (pressure.Locker)
                     {
-                        Pressure.Sessions.Add(Session);
+                        if (!Handler.ModelRequests.TryGetValue(Model.Name, out ModelRequestPressure current) || current != pressure)
+                        {
+                            continue;
+                        }
+                        // Publish the pressure before checking the queue so concurrent completion can release it.
+                        Pressure = pressure;
+                        if (!IsPending)
+                        {
+                            Pressure = null;
+                            if (pressure.Count == 0)
+                            {
+                                Handler.ModelRequests.TryRemove(new KeyValuePair<string, ModelRequestPressure>(Model.Name, pressure));
+                            }
+                            return;
+                        }
+                        pressure.Count++;
+                        if (Session is not null)
+                        {
+                            pressure.Sessions.Add(Session);
+                        }
+                        pressure.Requests.Add(this);
+                        break;
                     }
-                    Pressure.Requests.Add(this);
                 }
             }
-            Handler.LoadHighestPressureNow(possible, available, () => ReleasePressure(true), Pressure, Cancel);
-            if (Pressure is not null && Pressure.IsLoading && NotifyWillLoad is not null)
+            Handler.LoadHighestPressureNow(possible, available, this);
+            if (Pressure?.IsLoading == true && NotifyWillLoad is not null)
             {
                 NotifyWillLoad();
                 NotifyWillLoad = null;
@@ -1103,6 +1184,7 @@ public class BackendHandler
         };
         T2IBackendRequests[request.ID] = request;
         CheckBackendsSignal.Set();
+        T2IBackendAccess result = null;
         try
         {
             Logs.Debug($"[BackendHandler] Backend request #{request.ID} for model {model?.Name ?? "any"}, maxWait={maxWait}.");
@@ -1111,9 +1193,10 @@ public class BackendHandler
                 request.Cancel = Program.GlobalProgramCancel;
             }
             await request.CompletedEvent.WaitAsync(maxWait, request.Cancel);
-            if (request.Result is not null)
+            result = request.Result;
+            if (result is not null)
             {
-                return request.Result;
+                return result;
             }
             else if (request.Failure is not null)
             {
@@ -1135,6 +1218,10 @@ public class BackendHandler
         finally
         {
             request.Complete();
+            if (result is null)
+            {
+                request.Result?.Dispose();
+            }
         }
     }
 
@@ -1276,12 +1363,12 @@ public class BackendHandler
     }
 
     /// <summary>Internal helper route for <see cref="GetNextT2IBackend"/> to trigger a backend model load.</summary>
-    public void LoadHighestPressureNow(List<T2IBackendData> possible, List<T2IBackendData> available, Action releasePressure, ModelRequestPressure pressure, CancellationToken cancel)
+    public void LoadHighestPressureNow(List<T2IBackendData> possible, List<T2IBackendData> available, T2IBackendRequest request)
     {
         List<T2IBackendData> availableLoaders = [.. available.Where(b => b.Backend.CanLoadModels && b.Backend.MaxUsages > 0)];
         if (availableLoaders.IsEmpty())
         {
-            if (pressure?.IsLoading ?? false)
+            if (request.Pressure?.IsLoading == true)
             {
                 Logs.Verbose($"[BackendHandler] A backend is currently loading the model.");
             }
@@ -1292,44 +1379,55 @@ public class BackendHandler
             }
             return;
         }
+        // Spare generation slots can serve the current model, but cannot be used to swap it.
+        availableLoaders.RemoveAll(b => b.Usages > 0 || b.HasModelLoadHold());
+        if (availableLoaders.IsEmpty())
+        {
+            return;
+        }
         Logs.Verbose($"[BackendHandler] Will load highest pressure model...");
         long timeRel = Environment.TickCount64;
-        List<ModelRequestPressure> pressures = [.. ModelRequests.Values.Where(p => !p.IsLoading).OrderByDescending(p => p.Heuristic(timeRel))];
-        if (pressures.IsEmpty())
+        List<(ModelRequestPressure Pressure, long Score, bool Perfect)> pressures = [];
+        foreach (ModelRequestPressure pressure in ModelRequests.Values)
         {
-            Logs.Verbose($"[BackendHandler] No model requests, skipping load.");
-            return;
+            lock (pressure.Locker)
+            {
+                if (pressure.IsLoading)
+                {
+                    continue;
+                }
+                T2IBackendRequest[] waiting = [.. pressure.Requests.Where(r => r.IsPending)];
+                int matching = waiting.Count(r => r.Filter is null || availableLoaders.Any(b => r.Filter(b)));
+                if (matching > 0)
+                {
+                    pressures.Add((pressure, pressure.Heuristic(timeRel), matching == waiting.Length));
+                }
+            }
         }
-        pressures = [.. pressures.Where(p => p.Requests.Any(r => r.Filter is null || availableLoaders.Any(b => r.Filter(b))))];
-        if (pressures.IsEmpty())
-        {
-            Logs.Verbose($"[BackendHandler] Unable to find valid model requests that are matched to the current backend list.");
-            return;
-        }
-        List<ModelRequestPressure> perfect = [.. pressures.Where(p => p.Requests.All(r => r.Filter is null || availableLoaders.Any(b => r.Filter(b))))];
-        if (!perfect.IsEmpty())
-        {
-            pressures = perfect;
-        }
-        ModelRequestPressure highestPressure = pressures.FirstOrDefault();
-        if (highestPressure is not null)
+        foreach ((ModelRequestPressure highestPressure, _, _) in pressures.OrderByDescending(p => p.Perfect).ThenByDescending(p => p.Score))
         {
             lock (highestPressure.Locker)
             {
-                if (highestPressure.IsLoading) // Another thread already got here, let it take control.
+                T2IBackendRequest[] waiting = [.. highestPressure.Requests.Where(r => r.IsPending)];
+                if (highestPressure.IsLoading || waiting.Length == 0)
                 {
-                    Logs.Verbose($"[BackendHandler] Cancelling highest-pressure load, another thread is handling it.");
-                    return;
+                    continue;
                 }
                 long timeWait = timeRel - highestPressure.TimeFirstRequest;
                 if (availableLoaders.Count == 1 || timeWait > 1500)
                 {
                     Logs.Verbose($"Selecting backends outside of refusal set: {highestPressure.BadBackends.JoinString(", ")}");
-                    List<T2IBackendData> valid = [.. availableLoaders.Where(b => !highestPressure.BadBackends.Contains(b.ID))];
+                    List<T2IBackendData> valid = [.. availableLoaders.Where(b => !highestPressure.BadBackends.Contains(b.ID)
+                        && waiting.Any(r => r.Filter is null || r.Filter(b)))];
                     if (valid.IsEmpty())
                     {
+                        if (highestPressure != request.Pressure || !request.IsPending
+                            || possible.Any(b => b.Backend.CanLoadModels && !highestPressure.BadBackends.Contains(b.ID)))
+                        {
+                            continue;
+                        }
                         Logs.Warning($"[BackendHandler] All backends failed to load the model '{highestPressure.Model.RawFilePath}'! Cannot generate anything.");
-                        releasePressure();
+                        request.ReleasePressure(true);
                         string fixReason(string reason)
                         {
                             if (reason.Contains("ERROR: Could not detect model type of:"))
@@ -1350,11 +1448,9 @@ public class BackendHandler
                     valid = [.. valid.Where(b => b.Backend.CurrentModelName != highestPressure.Model.Name)];
                     if (valid.IsEmpty())
                     {
-                        Logs.Verbose("$[BackendHandler] Cancelling highest-pressure load, model is already loaded on all available backends.");
-                        return;
+                        Logs.Verbose("[BackendHandler] Skipping model load, the model is already loaded on all matching available backends.");
+                        continue;
                     }
-                    List<T2IBackendData> unused = [.. valid.Where(a => a.Usages == 0)];
-                    valid = unused.Any() ? unused : valid;
                     string orderMode = Program.ServerSettings.Backends.ModelLoadOrderPreference;
                     T2IBackendData availableBackend;
                     if (orderMode == "last_used")
@@ -1369,41 +1465,43 @@ public class BackendHandler
                     {
                         throw new SwarmReadableErrorException($"Invalid server setting for ModelLoadOrderPreference: '{orderMode}' unrecognized");
                     }
+                    T2IBackendRequest[] loadRequests = [.. waiting.Where(r => r.Filter is null || r.Filter(availableBackend))];
                     Logs.Debug($"[BackendHandler] backend #{availableBackend.ID} will load a model: {highestPressure.Model.RawFilePath}, with {highestPressure.Count} requests waiting for {timeWait / 1000f:0.#} seconds");
-                    highestPressure.IsLoading = true;
                     List<Session.GenClaim> claims = [];
                     foreach (Session sess in highestPressure.Sessions)
                     {
                         claims.Add(sess.Claim(0, 1, 0, 0));
                     }
-                    Task.Factory.StartNew(() =>
+                    availableBackend.ReserveModelLoad = true;
+                    highestPressure.IsLoading = true;
+                    // A load belongs to the pressure, so an individual request cannot cancel its worker.
+                    Task.Run(async () =>
                     {
+                        bool attempted = false;
+                        bool loaded = false;
                         try
                         {
-                            availableBackend.ReserveModelLoad = true;
-                            int ticks = 0;
-                            while (availableBackend.CheckIsInUseNoModelReserve && availableBackend.Backend.MaxUsages > 0)
+                            T2IBackendRequest loadRequest = loadRequests.FirstOrDefault(r => r.IsPending);
+                            if (loadRequest is null || Program.GlobalProgramCancel.IsCancellationRequested)
                             {
-                                if (Program.GlobalProgramCancel.IsCancellationRequested)
-                                {
-                                    return;
-                                }
-                                if (ticks++ % 5 == 0)
-                                {
-                                    Logs.Debug($"[BackendHandler] model loader is waiting for backend #{availableBackend.ID} to be released from use ({availableBackend.Usages}/{availableBackend.Backend.MaxUsages})...");
-                                }
-                                Thread.Sleep(100);
+                                return;
                             }
+                            attempted = true;
                             Utilities.CleanRAM();
                             if (highestPressure.Model.Name.ToLowerFast() == "(none)")
                             {
                                 availableBackend.Backend.CurrentModelName = highestPressure.Model.Name;
+                                loaded = true;
                             }
                             else
                             {
-                                availableBackend.Backend.LoadModel(highestPressure.Model, highestPressure.Requests.FirstOrDefault()?.UserInput).Wait(cancel);
+                                loaded = await availableBackend.Backend.LoadModel(highestPressure.Model, loadRequest.UserInput).WaitAsync(Program.GlobalProgramCancel);
                             }
-                            Logs.Debug($"[BackendHandler] backend #{availableBackend.ID} loaded model, returning to pool");
+                            loaded = loaded && availableBackend.Backend.CurrentModelName == highestPressure.Model.Name;
+                            if (loaded)
+                            {
+                                Logs.Debug($"[BackendHandler] backend #{availableBackend.ID} loaded model, returning to pool");
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -1419,24 +1517,31 @@ public class BackendHandler
                         }
                         finally
                         {
-                            availableBackend.ReserveModelLoad = false;
-                            if (availableBackend.Backend.CurrentModelName != highestPressure.Model.Name)
+                            lock (highestPressure.Locker)
                             {
-                                Logs.Warning($"[BackendHandler] backend #{availableBackend.ID} failed to load model {highestPressure.Model.Name}");
-                                lock (highestPressure.Locker)
+                                if (loaded)
                                 {
+                                    availableBackend.ModelLoadHoldUntil = Environment.TickCount64 + 10_000;
+                                    availableBackend.ModelLoadHold = highestPressure;
+                                }
+                                else if (attempted && !Program.GlobalProgramCancel.IsCancellationRequested)
+                                {
+                                    Logs.Warning($"[BackendHandler] backend #{availableBackend.ID} failed to load model {highestPressure.Model.Name}");
                                     highestPressure.BadBackends.Add(availableBackend.ID);
                                     Logs.Debug($"Will deny backends: {highestPressure.BadBackends.JoinString(", ")}");
                                 }
+                                highestPressure.IsLoading = false;
+                                availableBackend.ReserveModelLoad = false;
                             }
-                            highestPressure.IsLoading = false;
                             foreach (Session.GenClaim claim in claims)
                             {
                                 claim.Dispose();
                             }
+                            CheckBackendsSignal.Set();
                         }
                         ReassignLoadedModelsList();
-                    }, cancel);
+                    });
+                    return;
                 }
                 else
                 {

@@ -1170,6 +1170,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- `src/Backends/BackendHandler.cs` gives waiting generation requests first use after a scheduled model load. The scheduler waits for active generation claims to drain before a model swap. Request interrupts leave shared loads running.
+
 - `src/wwwroot/css/genpage.css` and `src/wwwroot/js/genpage/gentab/layout.js` preserve native vertical resizing of the two Classic prompt boxes in large windows. Small windows use the upstream autosizing behavior.
 
 - `src/Accounts/Session.cs`, `src/WebAPI/API.cs`, `T2IAPI.cs`, `src/Text2Image/T2IEngine.cs`, `src/Backends/SwarmSwarmBackend.cs`, and the ComfyUI, GridGenerator, and MobileEnhancements extensions. **Simple generation reconnect (SB-55 A).** Generation claims carry an opaque job ID and the latest scalar progress. `/simple` polls `GetMyGenerationStatus` across the user's sessions and sends the observed IDs to `InterruptMyGeneration`. The claim token reaches the backend queue, the Comfy prompt, and the corresponding forwarded Swarm job. Generation and GridGen finish saving when the client socket drops. Recheck these paths together after upstream changes to generation or socket handling.
