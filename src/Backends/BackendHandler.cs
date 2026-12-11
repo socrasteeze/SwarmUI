@@ -790,6 +790,16 @@ public class BackendHandler
     /// <summary>Tells all backends to load a given T2I model. Returns true if any backends have loaded it, or false if not.</summary>
     public async Task<bool> LoadModelOnAll(T2IModel model, Func<T2IBackendData, bool> filter = null)
     {
+        return await LoadModelOnAll(model, filter, null);
+    }
+
+    /// <summary>Tells all backends to load a model and forwards optional pre-load parameters. A null <paramref name="input"/> matches the filter-only overload.</summary>
+    /// <param name="model">The model to load.</param>
+    /// <param name="filter">Optional backend filter. Null loads every running backend that can load models.</param>
+    /// <param name="input">Optional pre-load parameters, such as text encoders. Null keeps the previous no-input path.</param>
+    /// <returns>True if any backend loaded the model.</returns>
+    public async Task<bool> LoadModelOnAll(T2IModel model, Func<T2IBackendData, bool> filter, T2IParamInput input)
+    {
         if (model.Name.ToLowerFast() == "(none)")
         {
             return true;
@@ -825,7 +835,7 @@ public class BackendHandler
             }
             try
             {
-                any = (await backend.Backend.LoadModel(model, null)) || any;
+                any = (await backend.Backend.LoadModel(model, input)) || any;
             }
             catch (Exception ex)
             {

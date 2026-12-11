@@ -851,20 +851,33 @@ public static class ModelsAPI
         };
     }
 
-    [API.APIDescription("Forcibly loads a model immediately on some or all backends.", "\"success\": true")]
+    [API.APIDescription("Forcibly loads a model immediately on some or all backends. Optional load_params carries VAE and text-encoder model names.", "\"success\": true")]
     public static async Task<JObject> SelectModel(Session session,
         [API.APIParameter("The full filepath of the model to load.")] string model,
-        [API.APIParameter("The ID of a backend to load the model on, or null to load on all.")] string backendId = null)
+        [API.APIParameter("The ID of a backend to load the model on, or null to load on all.")] string backendId = null,
+        [API.APIParameter("Optional object of pre-load parameter ids to model names. Only VAE and text-encoder params are applied. Unknown ids and invalid names are ignored.")] JObject load_params = null)
     {
         using ManyReadOneWriteLock.ReadClaim claim = Program.RefreshLock.LockRead();
-        return (await API.RunWebsocketHandlerCallDirect(SelectModelInternal, session, (model, backendId)))[0];
+        JObject loadParams = null;
+        if (load_params is not null && load_params.TryGetValue("load_params", out JToken token))
+        {
+            if (token is JObject obj)
+            {
+                loadParams = obj;
+            }
+            else if (token.Type != JTokenType.Null)
+            {
+                Logs.Verbose("SelectModel ignoring load_params because it is not an object.");
+            }
+        }
+        return (await API.RunWebsocketHandlerCallDirect(SelectModelInternal, session, (model, backendId, loadParams)))[0];
     }
 
     [API.APIDescription("Forcibly loads a model immediately on some or all backends, with live status updates over websocket.", "\"success\": true")]
     public static async Task<JObject> SelectModelWS(WebSocket socket, Session session, string model)
     {
         using ManyReadOneWriteLock.ReadClaim claim = Program.RefreshLock.LockRead();
-        await API.RunWebsocketHandlerCallWS(SelectModelInternal, session, (model, (string)null), socket);
+        await API.RunWebsocketHandlerCallWS(SelectModelInternal, session, (model, (string)null, (JObject)null), socket);
         await socket.SendJson(BasicAPIFeatures.GetCurrentStatusRaw(session), API.WebsocketTimeout);
         return null;
     }
@@ -887,9 +900,9 @@ public static class ModelsAPI
     }
 
     /// <summary>Internal handler of the stable-diffusion model-load API route.</summary>
-    public static async Task SelectModelInternal(Session session, (string, string) data, Action<JObject> output, bool isWS)
+    public static async Task SelectModelInternal(Session session, (string model, string backendId, JObject loadParams) data, Action<JObject> output, bool isWS)
     {
-        (string model, string backendId) = data;
+        (string model, string backendId, JObject loadParams) = data;
         Logs.Verbose($"API request to select model '{model}' on backend '{backendId}' from user '{session.User.UserID}'");
         if (TryGetRefusalForModel(session, model, out JObject refusal))
         {
@@ -908,7 +921,8 @@ public static class ModelsAPI
         {
             output(BasicAPIFeatures.GetCurrentStatusRaw(session));
         }
-        if (!(await Program.Backends.LoadModelOnAll(actualModel, backendId is null ? null : (b => $"{b.ID}" == backendId))))
+        T2IParamInput loadInput = ModelPreloadParams.Read(session, loadParams);
+        if (!(await Program.Backends.LoadModelOnAll(actualModel, backendId is null ? null : (b => $"{b.ID}" == backendId), loadInput)))
         {
             Logs.Verbose("SelectModel refused due to LoadModel returning false");
             output(new JObject() { ["error"] = "Model failed to load." });

@@ -1128,23 +1128,7 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                 CurrentModelName = model.Name;
                 return true;
             }
-            void copyParam<T>(T2IRegisteredParam<T> param)
-            {
-                if (upstreamInput.TryGet(param, out T val))
-                {
-                    input.Set(param, val);
-                }
-            }
-            copyParam(T2IParamTypes.VAE);
-            copyParam(T2IParamTypes.ClipGModel);
-            copyParam(T2IParamTypes.ClipLModel);
-            copyParam(T2IParamTypes.T5XXLModel);
-            copyParam(T2IParamTypes.LLaVAModel);
-            copyParam(T2IParamTypes.LLaMAModel);
-            copyParam(T2IParamTypes.QwenModel);
-            copyParam(T2IParamTypes.MistralModel);
-            copyParam(T2IParamTypes.GemmaModel);
-            copyParam(T2IParamTypes.GptOssModel);
+            ModelPreloadParams.CopyOnto(input, upstreamInput);
         }
         WorkflowGenerator wg = new() { UserInput = input, ModelFolderFormat = ModelFolderFormat, Features = [.. SupportedFeatures] };
         JObject workflow = wg.Generate();

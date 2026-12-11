@@ -1359,6 +1359,7 @@ public class SwarmSwarmBackend : AbstractT2IBackend
                 ["model"] = model.Name,
                 ["backendId"] = LinkedRemoteBackendID
             };
+            ModelPreloadParams.Write(req, input);
             JObject response = await HttpClient.PostJson($"{Address}/API/SelectModel", req, RequestAdapter());
             AutoThrowException(response);
             success = response.TryGetValue("success", out JToken successTok) && successTok.Value<bool>();

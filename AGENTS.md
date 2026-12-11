@@ -1172,6 +1172,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- `src/Text2Image/ModelPreloadParams.cs`, `src/Backends/SwarmSwarmBackend.cs`, `src/Backends/BackendHandler.cs`, `src/WebAPI/ModelsAPI.cs`, `src/BuiltinExtensions/ComfyUIBackend/ComfyUIAPIAbstractBackend.cs` — **spoke pre-load forwards text encoders (2026-12-10).** Hub `LoadModel` posts the shared VAE and text-encoder allowlist as `load_params` on `SelectModel`. The spoke applies only those ids, ignores unknown or invalid values, and passes the input into `LoadModel`. `NoLoadModels` and backends that ignore the input are unchanged. Tests: `SwarmUITests/ModelPreloadParamsTests.cs`.
+
 - `src/Backends/BackendHandler.cs` gives waiting generation requests first use after a scheduled model load. The scheduler waits for active generation claims to drain before a model swap. Request interrupts leave shared loads running.
 
 - `src/wwwroot/css/genpage.css` and `src/wwwroot/js/genpage/gentab/layout.js` preserve native vertical resizing of the two Classic prompt boxes in large windows. Small windows use the upstream autosizing behavior.
