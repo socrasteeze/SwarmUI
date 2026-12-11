@@ -1047,4 +1047,277 @@ public static class PromptEnhanceClient
         }
         return (string.Join("\n", keptLines), string.Join("\n", noteLines));
     }
+
+    /// <summary>Hex colors inside an Ideogram <c>color_palette</c> value. Uppercased so <c>#rrggbb</c> matches training.</summary>
+    private static readonly Regex IdeogramHexColorRegex = new(@"#[0-9A-Fa-f]{3,8}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>Element keys the Ideogram 4.6 text-to-image caption keeps, in training order. <c>bbox</c> is never one of them.</summary>
+    private static readonly string[] IdeogramElementKeys = ["type", "text", "desc", "color_palette"];
+
+    /// <summary>Instruction-caption keys, in training order. <c>target_canvas</c> is not one of them.</summary>
+    private static readonly string[] IdeogramInstructionKeys = ["high_level_instruction", "content_change_instructions", "content_that_stay_the_same", "style_change_instructions", "style_that_stay_the_same"];
+
+    /// <summary>Turns a writer reply into the minified Ideogram caption Comfy's magic-prompt node emits.
+    /// Strips fences, takes the first JSON object, drops <c>aspect_ratio</c>, <c>target_canvas</c>, and
+    /// <c>bbox</c>, and reorders keys. Returns null when no object parses. Does not rewrite text inside strings.</summary>
+    /// <param name="reply">Raw writer reply, possibly fenced or preceded by a sentence.</param>
+    /// <param name="edit">True for the edit instruction caption. False for the text-to-image caption.</param>
+    public static string CanonicalizeIdeogramJson(string reply, bool edit)
+    {
+        string body = ExtractFirstJsonObject(reply);
+        if (body is null)
+        {
+            return null;
+        }
+        JObject parsed;
+        try
+        {
+            parsed = JObject.Parse(body);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        JObject caption = edit ? CanonicalIdeogramEdit(parsed) : CanonicalIdeogramCaption(parsed);
+        if (caption is null)
+        {
+            return null;
+        }
+        return caption.ToString(Newtonsoft.Json.Formatting.None);
+    }
+
+    /// <summary>Puts shielded Swarm tokens in front of a canonical JSON caption, separated by spaces.
+    /// They stay outside the JSON. An empty token list returns <paramref name="json"/> unchanged.</summary>
+    public static string PrependIdeogramTokens(string json, List<string> extracted)
+    {
+        if (extracted is null || extracted.Count == 0)
+        {
+            return json ?? "";
+        }
+        string tokens = string.Join(" ", extracted);
+        if (string.IsNullOrEmpty(json))
+        {
+            return tokens;
+        }
+        return tokens + " " + json;
+    }
+
+    /// <summary>Returns the first balanced <c>{...}</c> object in <paramref name="text"/>, after a leading
+    /// markdown fence is stripped. String contents are not scanned for braces. Null when none closes.</summary>
+    public static string ExtractFirstJsonObject(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        string stripped = StripMarkdownFence(text.Trim());
+        int start = stripped.IndexOf('{');
+        if (start < 0)
+        {
+            return null;
+        }
+        int depth = 0;
+        bool inString = false;
+        bool escape = false;
+        for (int i = start; i < stripped.Length; i++)
+        {
+            char c = stripped[i];
+            if (inString)
+            {
+                if (escape)
+                {
+                    escape = false;
+                    continue;
+                }
+                if (c == '\\')
+                {
+                    escape = true;
+                    continue;
+                }
+                if (c == '"')
+                {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"')
+            {
+                inString = true;
+                continue;
+            }
+            if (c == '{')
+            {
+                depth++;
+            }
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return stripped[start..(i + 1)];
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Rebuilds a text-to-image caption. Null when the object is not that caption.</summary>
+    private static JObject CanonicalIdeogramCaption(JObject parsed)
+    {
+        if (parsed["instruction_caption"] is not null && parsed["high_level_description"] is null && parsed["compositional_deconstruction"] is null)
+        {
+            return null;
+        }
+        if (parsed["high_level_description"] is null && parsed["compositional_deconstruction"] is null)
+        {
+            return null;
+        }
+        JObject deconstruction = parsed["compositional_deconstruction"] as JObject;
+        JObject caption = new()
+        {
+            ["high_level_description"] = JsonString(parsed["high_level_description"]),
+            ["compositional_deconstruction"] = new JObject()
+            {
+                ["background"] = JsonString(deconstruction?["background"]),
+                ["elements"] = CanonicalIdeogramElements(deconstruction?["elements"] as JArray)
+            }
+        };
+        return caption;
+    }
+
+    /// <summary>Rebuilds an edit instruction caption. Null when <c>instruction_caption</c> is missing.</summary>
+    private static JObject CanonicalIdeogramEdit(JObject parsed)
+    {
+        JObject instruction = parsed["instruction_caption"] as JObject;
+        if (instruction is null && parsed["high_level_instruction"] is not null)
+        {
+            instruction = parsed;
+        }
+        if (instruction is null)
+        {
+            return null;
+        }
+        JObject rebuilt = new();
+        for (int i = 0; i < IdeogramInstructionKeys.Length; i++)
+        {
+            string key = IdeogramInstructionKeys[i];
+            JToken value = instruction[key];
+            if (key == "high_level_instruction")
+            {
+                rebuilt[key] = JsonString(value);
+            }
+            else
+            {
+                rebuilt[key] = CanonicalIdeogramInstructions(value as JArray);
+            }
+        }
+        return new JObject() { ["instruction_caption"] = rebuilt };
+    }
+
+    /// <summary>Rebuilds caption elements. Drops <c>bbox</c> and any key outside <see cref="IdeogramElementKeys"/>.</summary>
+    private static JArray CanonicalIdeogramElements(JArray source)
+    {
+        JArray elements = new();
+        if (source is null)
+        {
+            return elements;
+        }
+        foreach (JToken token in source)
+        {
+            if (token is not JObject entry)
+            {
+                continue;
+            }
+            JObject rebuilt = new();
+            for (int i = 0; i < IdeogramElementKeys.Length; i++)
+            {
+                string key = IdeogramElementKeys[i];
+                if (!entry.TryGetValue(key, out JToken value) || value is null || value.Type == JTokenType.Null)
+                {
+                    continue;
+                }
+                if (key == "color_palette")
+                {
+                    rebuilt[key] = UpperIdeogramPalette(value);
+                }
+                else
+                {
+                    rebuilt[key] = value.Type == JTokenType.String ? value.Value<string>() ?? "" : value.ToString();
+                }
+            }
+            if (rebuilt.Count > 0)
+            {
+                elements.Add(rebuilt);
+            }
+        }
+        return elements;
+    }
+
+    /// <summary>Rebuilds edit-list items as <c>type</c> then <c>desc</c> only.</summary>
+    private static JArray CanonicalIdeogramInstructions(JArray source)
+    {
+        JArray items = new();
+        if (source is null)
+        {
+            return items;
+        }
+        foreach (JToken token in source)
+        {
+            if (token.Type == JTokenType.String)
+            {
+                items.Add(new JObject() { ["type"] = "obj", ["desc"] = token.Value<string>() ?? "" });
+                continue;
+            }
+            if (token is not JObject entry)
+            {
+                continue;
+            }
+            items.Add(new JObject()
+            {
+                ["type"] = JsonString(entry["type"]),
+                ["desc"] = JsonString(entry["desc"])
+            });
+        }
+        return items;
+    }
+
+    /// <summary>Uppercases <c>#RGB</c> / <c>#RRGGBB</c> runs. A string stays a string. An array of strings stays an array.</summary>
+    private static JToken UpperIdeogramPalette(JToken value)
+    {
+        if (value.Type == JTokenType.String)
+        {
+            return UpperHex(value.Value<string>() ?? "");
+        }
+        if (value is JArray array)
+        {
+            JArray rebuilt = new();
+            foreach (JToken item in array)
+            {
+                rebuilt.Add(item.Type == JTokenType.String ? UpperHex(item.Value<string>() ?? "") : item.ToString());
+            }
+            return rebuilt;
+        }
+        return value.Type == JTokenType.String ? value.Value<string>() ?? "" : value.ToString();
+    }
+
+    /// <summary>Uppercases hex color runs in <paramref name="value"/>. Other characters stay as written.</summary>
+    private static string UpperHex(string value)
+    {
+        return IdeogramHexColorRegex.Replace(value ?? "", match => match.Value.ToUpperInvariant());
+    }
+
+    /// <summary>String value of a JSON token. Null, missing, and non-strings become <c>""</c>.
+    /// The original characters are not dash-normalized or comma-collapsed.</summary>
+    private static string JsonString(JToken token)
+    {
+        if (token is null || token.Type == JTokenType.Null)
+        {
+            return "";
+        }
+        if (token.Type == JTokenType.String)
+        {
+            return token.Value<string>() ?? "";
+        }
+        return token.ToString();
+    }
 }

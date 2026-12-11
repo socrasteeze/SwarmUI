@@ -1416,6 +1416,92 @@ public class PromptEnhanceTests : SwarmUITest
         }
     }
 
+    /// <summary>Ideogram 4.6 resolves from its class id and from its compat class id.</summary>
+    [Test]
+    public void IdeogramClassAndCompat_ResolveProfile()
+    {
+        PromptEnhanceProfiles.Register(new("ideogram-4", "Ideogram 4.6", "Ideogram-4.6", "json system"));
+        T2IModel byClass = MakeModel("ideo/checkpoint.safetensors", "ideogram-4", "ideogram-4");
+        PromptEnhanceProfile resolvedClass = PromptEnhanceProfiles.Resolve(byClass, null, out string reasonClass);
+        Assert.That(reasonClass, Is.Null);
+        Assert.That(resolvedClass.ID, Is.EqualTo("ideogram-4"));
+        T2IModel byCompat = MakeModel("ideo/other.safetensors", "unmapped-class", "ideogram-4");
+        PromptEnhanceProfile resolvedCompat = PromptEnhanceProfiles.Resolve(byCompat, null, out string reasonCompat);
+        Assert.That(reasonCompat, Is.Null);
+        Assert.That(resolvedCompat.ID, Is.EqualTo("ideogram-4"));
+    }
+
+    /// <summary>Blank and unknown caption styles stay on the JSON asset. Prose swaps assets.
+    /// Prose edit uses the generic appendix instead of the JSON edit file.</summary>
+    [Test]
+    public void IdeogramCaptionStyle_SelectsAsset()
+    {
+        PromptEnhanceProfiles.Register(new("ideogram-4", "Ideogram 4.6", "Ideogram-4.6", "JSON"));
+        PromptEnhanceProfiles.Register(new("ideogram-4.prose", "Ideogram 4.6 prose", "Ideogram-4.6", "PROSE"));
+        PromptEnhanceProfiles.Register(new("ideogram-4.edit", "Ideogram 4.6 edit", "Ideogram-4.6", "EDIT", true));
+        PromptEnhanceProfile resolved = PromptEnhanceProfiles.Resolve(MakeModel("ideo/checkpoint.safetensors", "ideogram-4", "ideogram-4"), null, out _);
+        Assert.That(PromptEnhanceProfiles.NormalizeCaptionStyle(""), Is.EqualTo(PromptEnhanceProfiles.DefaultCaptionStyle));
+        Assert.That(PromptEnhanceProfiles.NormalizeCaptionStyle("nope"), Is.EqualTo("json"));
+        Assert.That(PromptEnhanceProfiles.DefaultCaptionStyle, Is.EqualTo("json"));
+        PromptEnhanceProfile json = PromptEnhanceProfiles.ApplyResolvedStyle(resolved, "t2i", "", out string jsonStyle);
+        Assert.That(jsonStyle, Is.EqualTo("json"));
+        Assert.That(json.ID, Is.EqualTo("ideogram-4"));
+        Assert.That(json.Text, Is.EqualTo("JSON"));
+        PromptEnhanceProfile prose = PromptEnhanceProfiles.ApplyResolvedStyle(resolved, "t2i", "prose", out string proseStyle);
+        Assert.That(proseStyle, Is.EqualTo("prose"));
+        Assert.That(prose.ID, Is.EqualTo("ideogram-4.prose"));
+        Assert.That(prose.IsEdit, Is.False);
+        PromptEnhanceProfile editJson = PromptEnhanceProfiles.ApplyResolvedStyle(resolved, "edit", "json", out _);
+        Assert.That(editJson.ID, Is.EqualTo("ideogram-4.edit"));
+        Assert.That(editJson.IsEdit, Is.True);
+        PromptEnhanceProfile editProse = PromptEnhanceProfiles.ApplyResolvedStyle(resolved, "edit", "prose", out _);
+        Assert.That(editProse.ID, Is.EqualTo("ideogram-4.prose"));
+        Assert.That(editProse.IsEdit, Is.True);
+        Assert.That(editProse.Text, Does.Contain("PROSE"));
+        Assert.That(editProse.Text, Does.Contain("Edit mode"));
+        Assert.That(PromptEnhanceProfiles.IsIdeogramJsonAsset(editJson), Is.True);
+        Assert.That(PromptEnhanceProfiles.IsIdeogramJsonAsset(editProse), Is.False);
+    }
+
+    /// <summary>JSON captions drop aspect ratio and bbox, keep key order, keep an em dash inside a string,
+    /// and accept a fence. Tags are prepended outside the object. Unparseable text fails open.</summary>
+    [Test]
+    public void IdeogramJson_CanonicalizesAndPrependsTags()
+    {
+        string raw = "```json\n{\"aspect_ratio\":\"16:9\",\"high_level_description\":\"A café.\",\"compositional_deconstruction\":{\"elements\":[{\"desc\":\"Orange cat — seated.\",\"bbox\":[0,1,2,3],\"type\":\"obj\",\"color_palette\":\"#ff00aa\"},{\"type\":\"text\",\"text\":\"Café\",\"desc\":\"Sign\"}],\"background\":\"A room.\"}}\n```";
+        string json = PromptEnhanceClient.CanonicalizeIdeogramJson(raw, false);
+        Assert.That(json, Is.Not.Null);
+        Assert.That(json, Does.StartWith("{\"high_level_description\":"));
+        Assert.That(json, Does.Not.Contain("aspect_ratio"));
+        Assert.That(json, Does.Not.Contain("bbox"));
+        Assert.That(json, Does.Contain("\"background\":\"A room.\""));
+        Assert.That(json.IndexOf("\"background\""), Is.LessThan(json.IndexOf("\"elements\"")));
+        Assert.That(json, Does.Contain("\"type\":\"obj\",\"desc\":\"Orange cat — seated.\",\"color_palette\":\"#FF00AA\""));
+        Assert.That(json, Does.Contain("\"type\":\"text\",\"text\":\"Café\",\"desc\":\"Sign\""));
+        Assert.That(json, Does.Contain("—"));
+        string tagged = PromptEnhanceClient.PrependIdeogramTokens(json, ["<lora:name:1>", "__wild__"]);
+        Assert.That(tagged, Is.EqualTo("<lora:name:1> __wild__ " + json));
+        Assert.That(tagged.IndexOf('{'), Is.GreaterThan(tagged.IndexOf("<lora:name:1>")));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("not json", false), Is.Null);
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("{", false), Is.Null);
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("{\"positive_prompt\":\"hello\"}", false), Is.Null);
+    }
+
+    /// <summary>Edit captions drop target_canvas and bbox and keep the instruction key order.</summary>
+    [Test]
+    public void IdeogramEditJson_DropsCanvasAndBbox()
+    {
+        string raw = "{\"target_canvas\":\"1:1\",\"instruction_caption\":{\"style_that_stay_the_same\":[{\"desc\":\"keep the photo\",\"type\":\"style\",\"bbox\":[1]}],\"high_level_instruction\":\"Make the hat red.\",\"content_change_instructions\":[{\"desc\":\"The hat becomes red.\",\"type\":\"obj\"}],\"content_that_stay_the_same\":[],\"style_change_instructions\":[]}}";
+        string json = PromptEnhanceClient.CanonicalizeIdeogramJson(raw, true);
+        Assert.That(json, Is.Not.Null);
+        Assert.That(json, Does.Not.Contain("target_canvas"));
+        Assert.That(json, Does.Not.Contain("bbox"));
+        Assert.That(json, Does.StartWith("{\"instruction_caption\":{\"high_level_instruction\":"));
+        Assert.That(json.IndexOf("content_change_instructions"), Is.LessThan(json.IndexOf("content_that_stay_the_same")));
+        Assert.That(json.IndexOf("style_change_instructions"), Is.LessThan(json.IndexOf("style_that_stay_the_same")));
+        Assert.That(json, Does.Contain("\"type\":\"style\",\"desc\":\"keep the photo\""));
+    }
+
     /// <summary>Reads one Prompt Enhance profile asset by walking up from the test output directory.</summary>
     private static string ReadPromptEnhanceProfile(string fileName)
     {

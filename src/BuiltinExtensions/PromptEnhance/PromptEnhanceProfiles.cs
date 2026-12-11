@@ -51,8 +51,12 @@ public static class PromptEnhanceProfiles
         "qwen-image.edit",
         "flux2-klein-9b.edit",
         "qwen-image-2.1.edit",
-        "krea-2.reference"
+        "krea-2.reference",
+        "ideogram-4.edit"
     };
+
+    /// <summary>Default Ideogram caption style. <c>json</c> or <c>prose</c>. One-line switch for an A/B flip.</summary>
+    public const string DefaultCaptionStyle = "json";
 
     /// <summary>Edit-profile file to use when <see cref="ApplyWriteMode"/> is in edit mode and the base
     /// profile has a dedicated edit asset. The key is the base profile id from <see cref="Resolve"/>.
@@ -62,7 +66,8 @@ public static class PromptEnhanceProfiles
         ["flux2-klein-9b"] = "flux2-klein-9b.edit",
         ["qwen-image"] = "qwen-image.edit",
         ["qwen-image-2.1"] = "qwen-image-2.1.edit",
-        ["krea-2"] = "krea-2.reference"
+        ["krea-2"] = "krea-2.reference",
+        ["ideogram-4"] = "ideogram-4.edit"
     };
 
     /// <summary>Appended to a base profile's system text when edit mode is on and no dedicated edit asset
@@ -93,7 +98,10 @@ public static class PromptEnhanceProfiles
         ["flux2-klein-9b.edit"] = "FLUX.2 klein 9B edit",
         ["qwen-image.edit"] = "Qwen Image edit",
         ["qwen-image-2.1.edit"] = "Qwen Image 2.1 edit",
-        ["krea-2.reference"] = "Krea 2 reference"
+        ["krea-2.reference"] = "Krea 2 reference",
+        ["ideogram-4"] = "Ideogram 4.6",
+        ["ideogram-4.prose"] = "Ideogram 4.6 prose",
+        ["ideogram-4.edit"] = "Ideogram 4.6 edit"
     };
 
     /// <summary>Pack name each known profile ID targets, as used in <c>output.schema.json</c>.</summary>
@@ -111,7 +119,10 @@ public static class PromptEnhanceProfiles
         ["flux2-klein-9b.edit"] = "FLUX.2-klein-9B",
         ["qwen-image.edit"] = "Qwen-Image",
         ["qwen-image-2.1.edit"] = "Qwen-Image-2.1",
-        ["krea-2.reference"] = "Krea-2"
+        ["krea-2.reference"] = "Krea-2",
+        ["ideogram-4"] = "Ideogram-4.6",
+        ["ideogram-4.prose"] = "Ideogram-4.6",
+        ["ideogram-4.edit"] = "Ideogram-4.6"
     };
 
     /// <summary>Built-in filename-fragment regex fallback, consulted after <see cref="ConfiguredFilenameOverrides"/>
@@ -141,7 +152,8 @@ public static class PromptEnhanceProfiles
         ["qwen-image"] = "qwen-image",
         ["qwen-image-2.1"] = "qwen-image-2.1",
         ["qwen-image-edit"] = "qwen-image-edit-2511",
-        ["qwen-image-edit-plus"] = "qwen-image-edit-2511"
+        ["qwen-image-edit-plus"] = "qwen-image-edit-2511",
+        ["ideogram-4"] = "ideogram-4"
     };
 
     /// <summary>Maps a loaded model's <see cref="T2IModelCompatClass.ID"/> to a profile, only for compat
@@ -163,7 +175,8 @@ public static class PromptEnhanceProfiles
         ["anima-3.8b"] = "anima",
         ["krea-2"] = "krea-2",
         ["minimax-h3"] = "minimax-h3",
-        ["qwen-image-2.1"] = "qwen-image-2.1"
+        ["qwen-image-2.1"] = "qwen-image-2.1",
+        ["ideogram-4"] = "ideogram-4"
     };
 
     /// <summary>Registers a profile. Safe to call from another extension's <c>OnInit</c>. Stamps
@@ -408,5 +421,97 @@ public static class PromptEnhanceProfiles
             return profile;
         }
         return profile with { Text = profile.Text + GenericEditAppendix, IsEdit = true };
+    }
+
+    /// <summary>True when <paramref name="profileId"/> is the Ideogram 4.6 profile or one of its style or edit assets.</summary>
+    public static bool IsIdeogramFamily(string profileId)
+    {
+        if (string.IsNullOrEmpty(profileId))
+        {
+            return false;
+        }
+        return profileId.Equals("ideogram-4", StringComparison.OrdinalIgnoreCase)
+            || profileId.StartsWith("ideogram-4.", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>True when <paramref name="profile"/> is the JSON caption asset, including its edit file.
+    /// Prose assets stay false so ordinary reply cleanup still runs.</summary>
+    public static bool IsIdeogramJsonAsset(PromptEnhanceProfile profile)
+    {
+        if (profile is null)
+        {
+            return false;
+        }
+        return profile.ID.Equals("ideogram-4", StringComparison.OrdinalIgnoreCase)
+            || profile.ID.Equals("ideogram-4.edit", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Normalizes a caption style to <c>json</c> or <c>prose</c>. Blank and unknown values use
+    /// <see cref="DefaultCaptionStyle"/>.</summary>
+    public static string NormalizeCaptionStyle(string style)
+    {
+        string value = (style ?? "").Trim().ToLowerFast();
+        if (value == "json" || value == "prose")
+        {
+            return value;
+        }
+        return DefaultCaptionStyle;
+    }
+
+    /// <summary>Swaps an Ideogram profile for the asset <paramref name="style"/> names.
+    /// <para><c>json</c> keeps <c>ideogram-4</c>, or <c>ideogram-4.edit</c> when <paramref name="profile"/> is
+    /// already an edit profile. <c>prose</c> uses <c>ideogram-4.prose</c>. Prose edit appends
+    /// <see cref="GenericEditAppendix"/> instead of the JSON edit file. Other profiles are returned unchanged.</para></summary>
+    public static PromptEnhanceProfile ApplyCaptionStyle(PromptEnhanceProfile profile, string style)
+    {
+        if (profile is null || !IsIdeogramFamily(profile.ID))
+        {
+            return profile;
+        }
+        string normalized = NormalizeCaptionStyle(style);
+        bool edit = profile.IsEdit;
+        if (normalized == "prose")
+        {
+            if (!Profiles.TryGetValue("ideogram-4.prose", out PromptEnhanceProfile prose))
+            {
+                return profile;
+            }
+            if (!edit || prose.IsEdit)
+            {
+                return prose;
+            }
+            return prose with { Text = prose.Text + GenericEditAppendix, IsEdit = true };
+        }
+        if (!edit)
+        {
+            return Profiles.TryGetValue("ideogram-4", out PromptEnhanceProfile jsonProfile) ? jsonProfile : profile;
+        }
+        if (EditVariantForBase.TryGetValue("ideogram-4", out string variantId) && Profiles.TryGetValue(variantId, out PromptEnhanceProfile variant))
+        {
+            return variant;
+        }
+        if (Profiles.TryGetValue("ideogram-4", out PromptEnhanceProfile baseProfile))
+        {
+            return baseProfile with { Text = baseProfile.Text + GenericEditAppendix, IsEdit = true };
+        }
+        return profile;
+    }
+
+    /// <summary>Applies writer mode, then the Ideogram caption style when the profile is in that family.
+    /// <paramref name="appliedStyle"/> is <c>json</c> or <c>prose</c> for Ideogram and null otherwise.</summary>
+    public static PromptEnhanceProfile ApplyResolvedStyle(PromptEnhanceProfile profile, string resolvedMode, string captionStyle, out string appliedStyle)
+    {
+        appliedStyle = null;
+        if (profile is null)
+        {
+            return null;
+        }
+        profile = ApplyWriteMode(profile, resolvedMode);
+        if (!IsIdeogramFamily(profile.ID))
+        {
+            return profile;
+        }
+        appliedStyle = NormalizeCaptionStyle(captionStyle);
+        return ApplyCaptionStyle(profile, appliedStyle);
     }
 }

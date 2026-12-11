@@ -38,6 +38,30 @@
     flex-grow: 1;
 }
 
+.prompt-enhance-style-wrap {
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 0 0 auto;
+}
+
+.prompt-enhance-style-wrap.prompt-enhance-style-on {
+    display: flex;
+}
+
+.prompt-enhance-style-select {
+    font-size: 0.85rem;
+    width: 5.2rem;
+}
+
+.prompt-enhance-profile-row.prompt-enhance-style-row {
+    display: none;
+}
+
+.prompt-enhance-profile-row.prompt-enhance-style-row.prompt-enhance-style-on {
+    display: flex;
+}
+
 /* Fallback placement only - used when the page has the prompt row but no Generate caret menu to host the
    entry (see buildButton). '.alt-text-add-button-wrapper' (genpage.css) is a zero-size positioning box whose
    '+' button overhangs it by about 24px without contributing width, so this sibling wrapper needs a margin

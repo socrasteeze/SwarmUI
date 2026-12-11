@@ -78,10 +78,22 @@ class PromptEnhanceHelperClass {
         /** Writer mode: 'auto' (edit when this generation has an init image or prompt images, otherwise
          * text-to-image), 't2i', or 'edit'. Separate from the Off/Review/Auto control above. */
         this.writeMode = this.normalizeWriteMode(this.pref('write_mode', 'auto'));
+        /** Ideogram caption style. Mirrors PromptEnhanceProfiles.DefaultCaptionStyle. */
+        this.captionStyle = this.normalizeCaptionStyle(this.pref('caption_style', 'json'));
         /** Writer-mode <select> in the Generate menu. */
         this.writeModeSelect = null;
         /** Writer-mode <select> in the result panel. */
         this.panelWriteModeSelect = null;
+        /** JSON/Prose wrap in the Generate menu. Hidden unless the profile is Ideogram. */
+        this.captionStyleWrap = null;
+        /** JSON/Prose <select> in the Generate menu. */
+        this.captionStyleSelect = null;
+        /** JSON/Prose row in the result panel. */
+        this.panelStyleRow = null;
+        /** JSON/Prose <select> in the result panel. */
+        this.panelStyleSelect = null;
+        /** Last resolved profile id from status, used to show the Ideogram style select. */
+        this.statusProfileId = null;
         /** Manual profile override id, or '' for automatic resolution. Session-only: a model change clears
          * it, and it is never read back from localStorage (an old saved MiniMax H3 choice was sticking onto
          * later checkpoints). Sent as 'profile_override' while it is set. */
@@ -347,6 +359,10 @@ class PromptEnhanceHelperClass {
                     <label class="prompt-enhance-profile-label translate">Mode</label>
                     <select class="auto-dropdown prompt-enhance-write-select"></select>
                 </div>
+                <div class="prompt-enhance-profile-row prompt-enhance-style-row">
+                    <label class="prompt-enhance-profile-label translate">Style</label>
+                    <select class="auto-dropdown prompt-enhance-style-select"></select>
+                </div>
                 <div class="prompt-enhance-profile-row">
                     <label class="prompt-enhance-profile-label translate">Profile</label>
                     <select id="prompt_enhance_profile_select" class="auto-dropdown prompt-enhance-profile-select"></select>
@@ -378,6 +394,12 @@ class PromptEnhanceHelperClass {
             this.fillWriteModeSelect(this.panelWriteModeSelect);
             this.panelWriteModeSelect.addEventListener('change', () => this.setWriteMode(this.panelWriteModeSelect.value));
             this.panelWriteModeSelect.addEventListener('pointerdown', () => this.syncWriteModeLabel());
+        }
+        this.panelStyleRow = panel.querySelector('.prompt-enhance-style-row');
+        this.panelStyleSelect = panel.querySelector('.prompt-enhance-style-select');
+        if (this.panelStyleSelect) {
+            this.fillCaptionStyleSelect(this.panelStyleSelect);
+            this.panelStyleSelect.addEventListener('change', () => this.setCaptionStyle(this.panelStyleSelect.value));
         }
         this.profileSelect = panel.querySelector('.prompt-enhance-profile-select');
         this.strengthSelect = panel.querySelector('.prompt-enhance-strength-select');
@@ -564,6 +586,9 @@ class PromptEnhanceHelperClass {
         auto.innerText = 'Automatic';
         this.profileSelect.appendChild(auto);
         for (let i = 0; i < profiles.length; i++) {
+            if (profiles[i].id == 'ideogram-4.prose' || profiles[i].id == 'ideogram-4.edit') {
+                continue;
+            }
             let option = document.createElement('option');
             option.value = profiles[i].id;
             option.innerText = profiles[i].display;
@@ -913,8 +938,17 @@ class PromptEnhanceHelperClass {
         this.fillWriteModeSelect(this.writeModeSelect);
         this.writeModeSelect.addEventListener('change', () => this.setWriteMode(this.writeModeSelect.value));
         this.writeModeSelect.addEventListener('pointerdown', () => this.syncWriteModeLabel());
+        this.captionStyleWrap = createSpan(null, 'prompt-enhance-style-wrap');
+        let styleLabel = createSpan(null, 'prompt-enhance-mode-label translate', 'Style:');
+        this.captionStyleSelect = document.createElement('select');
+        this.captionStyleSelect.className = 'auto-dropdown prompt-enhance-style-select';
+        this.fillCaptionStyleSelect(this.captionStyleSelect);
+        this.captionStyleSelect.addEventListener('change', () => this.setCaptionStyle(this.captionStyleSelect.value));
+        this.captionStyleWrap.appendChild(styleLabel);
+        this.captionStyleWrap.appendChild(this.captionStyleSelect);
         writeRow.appendChild(writeLabel);
         writeRow.appendChild(this.writeModeSelect);
+        writeRow.appendChild(this.captionStyleWrap);
         return writeRow;
     }
 
@@ -1066,7 +1100,7 @@ class PromptEnhanceHelperClass {
         let isVideo = this.isVideoProfile();
         let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
         let resolved = isVideo ? 't2i' : this.resolvedWriteMode(images.length > 0);
-        let fields = { 'mode': mode, 'resolved_mode': resolved };
+        let fields = { 'mode': mode, 'resolved_mode': resolved, 'caption_style': this.captionStyleValue() };
         if (images.length > 0 && (resolved == 'edit' || isVideo)) {
             fields['images'] = images;
             if (isVideo) {
@@ -1080,6 +1114,70 @@ class PromptEnhanceHelperClass {
     syncWriteModeLabel() {
         this.fillWriteModeSelect(this.writeModeSelect);
         this.fillWriteModeSelect(this.panelWriteModeSelect);
+        this.syncCaptionStyle();
+    }
+
+    /** JSON or Prose. Blank and unknown values are json, matching PromptEnhanceProfiles.DefaultCaptionStyle. */
+    normalizeCaptionStyle(style) {
+        let value = `${style == null ? '' : style}`.trim().toLowerCase();
+        return value == 'prose' ? 'prose' : 'json';
+    }
+
+    /** Stored caption style. A host with no preference function stays on the server default. */
+    captionStyleValue() {
+        if (this.captionStyle == 'json' || this.captionStyle == 'prose') {
+            return this.captionStyle;
+        }
+        if (typeof this.pref == 'function') {
+            return this.normalizeCaptionStyle(this.pref('caption_style', 'json'));
+        }
+        return 'json';
+    }
+
+    /** True when status or the manual override is the Ideogram 4.6 family. */
+    isIdeogramProfile() {
+        let id = this.statusProfileId || this.profileOverride || '';
+        return id == 'ideogram-4' || `${id}`.startsWith('ideogram-4.');
+    }
+
+    /** Fills a JSON/Prose select. */
+    fillCaptionStyleSelect(select) {
+        if (!select || select.options.length > 0) {
+            return;
+        }
+        for (let [value, label] of [['json', 'JSON'], ['prose', 'Prose']]) {
+            let option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            select.appendChild(option);
+        }
+        select.value = this.captionStyleValue();
+    }
+
+    /** Stores the Ideogram caption style and refreshes status so the resolved asset matches. */
+    setCaptionStyle(style) {
+        this.captionStyle = this.normalizeCaptionStyle(style);
+        this.setPref('caption_style', this.captionStyle);
+        this.syncCaptionStyle();
+        this.refreshStatus();
+    }
+
+    /** Shows the style select only for Ideogram and keeps both copies on the stored value. */
+    syncCaptionStyle() {
+        let show = this.isIdeogramProfile();
+        if (this.captionStyleWrap && this.captionStyleWrap.classList) {
+            this.captionStyleWrap.classList.toggle('prompt-enhance-style-on', show);
+        }
+        if (this.panelStyleRow && this.panelStyleRow.classList) {
+            this.panelStyleRow.classList.toggle('prompt-enhance-style-on', show);
+        }
+        let value = this.captionStyleValue();
+        if (this.captionStyleSelect) {
+            this.captionStyleSelect.value = value;
+        }
+        if (this.panelStyleSelect) {
+            this.panelStyleSelect.value = value;
+        }
     }
 
     /** Reads video task, duration, references, and H3 writer style from the next generation input. */
@@ -1170,11 +1268,12 @@ class PromptEnhanceHelperClass {
         let statusKey = JSON.stringify([model, this.profileOverride]);
         let backend = this.effectiveBackend();
         this.statusBackend = backend;
-        genericRequest('ListPromptEnhanceStatus', { 'exactbackendid': backend, 'model': model, 'profile_override': this.profileOverride, 'mode': mode, 'resolved_mode': local }, data => {
+        genericRequest('ListPromptEnhanceStatus', { 'exactbackendid': backend, 'model': model, 'profile_override': this.profileOverride, 'mode': mode, 'resolved_mode': local, 'caption_style': this.captionStyleValue() }, data => {
             if (requestSeq != this.statusRequestSeq || backend != this.effectiveBackend()) {
                 return;
             }
             this.statusProfileKey = statusKey;
+            this.statusProfileId = data.resolved ? data.resolved.profile : null;
             this.statusIsVideo = data.resolved && typeof data.resolved.is_video == 'boolean' ? data.resolved.is_video : null;
             this.applyStatusToButton(data);
             this.syncWriteModeLabel();

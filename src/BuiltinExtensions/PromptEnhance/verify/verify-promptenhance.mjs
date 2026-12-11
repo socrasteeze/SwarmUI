@@ -130,7 +130,7 @@ function buildHost(methodNames, extraProps, methodSource = source) {
     if (methodNames.some(name => ['open', 'refreshStatus', 'runAutoEnhance', 'enhanceRequestFields', 'videoRequestFields', 'syncWriteModeLabel', 'fillWriteModeSelect'].includes(name))) {
         let extras = ['enhanceRequestFields', 'referenceImageValues', 'videoImageRoles', 'resolvedWriteMode', 'normalizeWriteMode', 'fillWriteModeSelect', 'isVideoProfile', 'selectedWriteMode', 'autoVideoStyle', 'effectiveModel'];
         if (methodSource == source) {
-            extras.push('syncWriteModeLabel');
+            extras.push('syncWriteModeLabel', 'syncCaptionStyle', 'isIdeogramProfile', 'captionStyleValue', 'normalizeCaptionStyle');
         }
         for (let extra of extras) {
             if (!methodNames.includes(extra)) {
@@ -926,7 +926,7 @@ function check(name, pass, detail) {
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
-    check('pack version is 1.6.4+krea-civitai-tune', version == '1.6.4+krea-civitai-tune', version);
+    check('pack version is 1.6.5+ideogram-4', version == '1.6.5+ideogram-4', version);
     check('klein 9b maps to its edit profile', profiles.includes('["flux2-klein-9b"] = "flux2-klein-9b.edit"'), '');
     check('qwen image 2.1 maps to its edit profile', profiles.includes('["qwen-image-2.1"] = "qwen-image-2.1.edit"'), '');
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
@@ -958,6 +958,16 @@ function check(name, pass, detail) {
     let faithfulLine = client.split('\n').filter(line => line.includes('public const string KreaFaithfulDirective'))[0];
     check('krea faithful directive has no 80-word floor', faithfulLine.includes('Only fix grammar') && faithfulLine.includes('only add a missing medium, light, or shot size') && !faithfulLine.includes('80 to 180') && !faithfulLine.includes('reach about 80'), '');
     check('unshield takes a profile id and both api paths pass it', client.includes('Unshield(string reply, List<string> extracted, string profileId = null)') && api.includes('Unshield(cachedUnwrapped, extracted, profile.ID)') && api.includes('Unshield(promptPart, extracted, profile.ID)'), '');
+    check('ideogram 4 maps by class and compat', profiles.includes('["ideogram-4"] = "ideogram-4"') && profiles.includes('public const string DefaultCaptionStyle = "json"'), '');
+    check('ideogram json edit is a known edit profile', profiles.includes('"ideogram-4.edit"') && profiles.includes('["ideogram-4"] = "ideogram-4.edit"'), '');
+    check('ideogram json replies skip unwrap and prepend tags', api.includes('CanonicalizeIdeogramJson') && api.includes('PrependIdeogramTokens') && api.includes('The writer returned no usable JSON caption'), '');
+    let ideogramJson = readFileSync(`${root}/Assets/profiles/ideogram-4.system.md`, 'utf8');
+    let ideogramProse = readFileSync(`${root}/Assets/profiles/ideogram-4.prose.system.md`, 'utf8');
+    let ideogramEdit = readFileSync(`${root}/Assets/profiles/ideogram-4.edit.system.md`, 'utf8');
+    check('ideogram json asset is the caption shape without aspect ratio or bbox', ideogramJson.includes('"high_level_description"') && ideogramJson.includes('No `aspect_ratio`') && ideogramJson.includes('No `bbox`') && ideogramJson.includes('photograph'), '');
+    check('ideogram prose asset is one paragraph', ideogramProse.includes('one long natural-language paragraph') && ideogramProse.includes('No JSON'), '');
+    check('ideogram edit asset drops target canvas', ideogramEdit.includes('instruction_caption') && ideogramEdit.includes('no `target_canvas`'), '');
+    check('classic sends caption_style', source.includes("'caption_style': this.captionStyleValue()"), '');
 }
 
 

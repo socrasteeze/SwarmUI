@@ -29,8 +29,8 @@ owned here.
    | 1 | Manual override | Wins over everything. Set from the panel's profile dropdown (see "Manual profile override" below), or an override naming an unknown profile ID is a hard miss - disabled, with the bad ID in the reason, not a silent fall-through. |
    | 2 | Configured folder/filename override | A user-editable list of regexes over the model's lowercased, subfolder-relative name, loaded from `Data/PromptEnhance/overrides.json` (see "Folder/filename override config" below). Ships with `^ill/` → `illustriousxl` and `^anima/` → `anima`. |
    | 3 | Built-in filename override | The original single fallback regex, anchored on a name segment (`(^|[\/_ -])(illustrious\|noob)`). Catches Illustrious/NoobAI checkpoints outside a configured folder. |
-   | 4 | Model class ID map | `qwen-image` → `qwen-image` (plain T2I, including Rapid AIO merges); `qwen-image-2.1` → `qwen-image-2.1`; `qwen-image-edit` and `qwen-image-edit-plus` both → `qwen-image-edit-2511`. |
-   | 5 | Compat class ID map | Only for compat classes that are exactly one architecture wide: `flux-2-klein-4b`, `flux-2-klein-9b`, `anima`, `krea-2`, `minimax-h3`, `qwen-image-2.1`. Never `stable-diffusion-xl-v1` (shared by IllustriousXL and vanilla SDXL - the override map/filename fallback handle IllustriousXL, vanilla SDXL has no profile) or `qwen-image` (spans edit + non-edit; plain T2I and edit stay on the class map, never this compat map). |
+   | 4 | Model class ID map | `qwen-image` → `qwen-image` (plain T2I, including Rapid AIO merges); `qwen-image-2.1` → `qwen-image-2.1`; `qwen-image-edit` and `qwen-image-edit-plus` both → `qwen-image-edit-2511`; `ideogram-4` → `ideogram-4`. |
+   | 5 | Compat class ID map | Only for compat classes that are exactly one architecture wide: `flux-2-klein-4b`, `flux-2-klein-9b`, `anima`, `krea-2`, `minimax-h3`, `qwen-image-2.1`, `ideogram-4`. Never `stable-diffusion-xl-v1` (shared by IllustriousXL and vanilla SDXL - the override map/filename fallback handle IllustriousXL, vanilla SDXL has no profile) or `qwen-image` (spans edit + non-edit; plain T2I and edit stay on the class map, never this compat map). |
    | 6 | None | The Enhance button is disabled, with the reason shown in its tooltip. The panel's manual override dropdown (row 1) is always reachable from here regardless - see "Manual profile override" below. |
 
 2. **Shielding.** Before the prompt is sent to the writer, `PromptEnhanceClient.Shield` extracts every
@@ -250,6 +250,13 @@ the status call has no image bytes. An explicit `t2i` or `edit` is left as chose
 status for the switcher. For H3, EnhancePrompt carries the selected or Auto-resolved `video_style`.
 The server resolves the writer profile mode to `t2i` for every style.
 
+Ideogram 4.6 (`ideogram-4`, display "Ideogram 4.6") has a second control, Style, shown only for that profile.
+`json` (the default) asks for the minified caption Comfy's Ideogram 4.6 magic prompt emits, without `aspect_ratio` or `bbox`.
+`prose` asks for one paragraph with the same facts. The default is `PromptEnhanceProfiles.DefaultCaptionStyle` (`json`).
+Classic sends `caption_style` on status and enhance. `/simple` omits it and gets that default.
+A JSON reply is parsed, reordered, and not dash-sanitized or comma-collapsed. Swarm tags are put back in front of the JSON, not inside it.
+A reply with no JSON object fails open. Ollama unload, the writer switcher, and per-machine routing are unchanged.
+
 Edit mode looks up a dedicated profile file for the base profile:
 
 | Base profile | Edit profile |
@@ -258,6 +265,7 @@ Edit mode looks up a dedicated profile file for the base profile:
 | `qwen-image` | `qwen-image.edit` follows the official Qwen-Image edit guide. It gives a direct instruction, preserves unmentioned identity and composition, keeps quoted text exact, and names each image's role. |
 | `qwen-image-2.1` | `qwen-image-2.1.edit` — one concise instruction. The edit is add, remove, replace, text, style, or pose. Unmentioned elements stay. Text to render stays in its original language, in quotes. |
 | `krea-2` | `krea-2.reference` — Krea 2 is not a true edit model, so this is a full descriptive scene that names each reference image's role. |
+| `ideogram-4` | `ideogram-4.edit` when the caption style is JSON. Prose edit appends the generic edit appendix to `ideogram-4.prose` instead. |
 
 `qwen-image-edit-2511` is already an edit profile and is used as-is. Image base profiles without a
 dedicated edit variant get a copy with `GenericEditAppendix` and the same edit strength cap.

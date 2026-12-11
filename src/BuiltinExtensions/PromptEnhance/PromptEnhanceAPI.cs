@@ -44,15 +44,13 @@ public static class PromptEnhanceAPI
         [API.APIParameter("Optional profile ID to force, overriding automatic resolution - same semantics as EnhancePrompt's own profile_override.")] string profile_override = "",
         [API.APIParameter("Writer mode: 'auto', 't2i', or 'edit'. Auto resolves from resolved_mode on this call, because status does not carry image bytes. Known video profiles always use t2i.")] string mode = "auto",
         [API.APIParameter("Client-resolved writer mode, 't2i' or 'edit', used when mode is auto.")] string resolved_mode = "",
-        [API.APIParameter("Exact Backend ID for generation. Empty uses the desktop writer scope (0).")] string exactbackendid = "")
+        [API.APIParameter("Exact Backend ID for generation. Empty uses the desktop writer scope (0).")] string exactbackendid = "",
+        [API.APIParameter("Ideogram caption style: 'json' or 'prose'. Blank uses the server default. Ignored for other profiles.")] string caption_style = "")
     {
         T2IModel t2iModel = string.IsNullOrWhiteSpace(model) ? null : Program.MainSDModels.GetModel(model);
         PromptEnhanceProfile profile = PromptEnhanceProfiles.Resolve(t2iModel, profile_override, out string reason);
         string resolvedMode = PromptEnhanceProfiles.ResolveWriteModeForProfile(profile, mode, resolved_mode, false);
-        if (profile is not null)
-        {
-            profile = PromptEnhanceProfiles.ApplyWriteMode(profile, resolvedMode);
-        }
+        profile = PromptEnhanceProfiles.ApplyResolvedStyle(profile, resolvedMode, caption_style, out string appliedStyle);
         JArray profiles = [];
         foreach (PromptEnhanceProfile entry in PromptEnhanceProfiles.Profiles.Values)
         {
@@ -97,7 +95,8 @@ public static class PromptEnhanceAPI
                 ["strengths"] = new JArray(strengths),
                 ["mode"] = PromptEnhanceProfiles.NormalizeWriteMode(mode),
                 ["resolved_mode"] = resolvedMode,
-                ["is_video"] = profile is not null && PromptEnhanceProfiles.KnownVideoProfileIDs.Contains(profile.ID)
+                ["is_video"] = profile is not null && PromptEnhanceProfiles.KnownVideoProfileIDs.Contains(profile.ID),
+                ["caption_style"] = appliedStyle is null ? JValue.CreateNull() : appliedStyle
             }
         };
     }
@@ -121,7 +120,8 @@ public static class PromptEnhanceAPI
         [API.APIParameter("Optional comma-separated roles for images on a MiniMax H3 request, in the same order as images: init, end, or picture. Empty infers roles from video_task. Ignored for other profiles.")] string video_image_roles = "",
         [API.APIParameter("Writer seed. 0 uses the fixed default and the result cache. Any other value is a reroll: it skips the cache read, and its result replaces the cached one.")] int seed = 0,
         [API.APIParameter("Exact Backend ID for generation. Empty uses the desktop writer scope (0).")] string exactbackendid = "",
-        [API.APIParameter("MiniMax H3 video style: 'auto' follows reference presence, 'first_frame' suppresses Ref2VA, and 'reference' selects Ref2VA. Unknown values use auto. Ignored for other profiles.")] string video_style = "auto")
+        [API.APIParameter("MiniMax H3 video style: 'auto' follows reference presence, 'first_frame' suppresses Ref2VA, and 'reference' selects Ref2VA. Unknown values use auto. Ignored for other profiles.")] string video_style = "auto",
+        [API.APIParameter("Ideogram caption style: 'json' or 'prose'. Blank uses the server default. Ignored for other profiles.")] string caption_style = "")
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
@@ -133,25 +133,22 @@ public static class PromptEnhanceAPI
             await socket.SendAndReportError($"EnhancePrompt request from {session.User.UserID}", $"The prompt is too long (over {MaxPromptLength} characters).", API.WebsocketTimeout);
             return null;
         }
-        await API.RunWebsocketHandlerCallWS(EnhancePrompt_Internal, session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style), socket);
+        await API.RunWebsocketHandlerCallWS(EnhancePrompt_Internal, session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style, caption_style), socket);
         return null;
     }
 
     /// <summary>Internal handler: resolves a profile and endpoint, dispatches (or reuses a cached reply from)
     /// the writer LLM, and reports status/chunks/the terminal frame back over the websocket.</summary>
-    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle) input, Action<JObject> output, bool isWS)
+    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle, string CaptionStyle) input, Action<JObject> output, bool isWS)
     {
-        (string prompt, string model, string profileOverride, string endpointOverride, string strength, string videoTask, double videoDuration, string mode, string resolvedModeHint, string[] images, bool videoHasReferences, string videoImageRoles, int seed, string exactBackendId, string videoStyle) = input;
+        (string prompt, string model, string profileOverride, string endpointOverride, string strength, string videoTask, double videoDuration, string mode, string resolvedModeHint, string[] images, bool videoHasReferences, string videoImageRoles, int seed, string exactBackendId, string videoStyle, string captionStyle) = input;
         try
         {
             T2IModel t2iModel = string.IsNullOrWhiteSpace(model) ? null : Program.MainSDModels.GetModel(model);
             PromptEnhanceProfile profile = PromptEnhanceProfiles.Resolve(t2iModel, profileOverride, out string reason);
             bool hasImages = HasAnyImage(images);
             string resolvedMode = PromptEnhanceProfiles.ResolveWriteModeForProfile(profile, mode, resolvedModeHint, hasImages);
-            if (profile is not null)
-            {
-                profile = PromptEnhanceProfiles.ApplyWriteMode(profile, resolvedMode);
-            }
+            profile = PromptEnhanceProfiles.ApplyResolvedStyle(profile, resolvedMode, captionStyle, out _);
             if (profile is null)
             {
                 output(new JObject() { ["passthrough"] = true, ["reason"] = reason });
@@ -209,10 +206,24 @@ public static class PromptEnhanceAPI
             if (seed == 0 && PromptEnhanceCache.TryGet(key, out string cachedPromptPart))
             {
                 // Notes are not cached (only the prompt part is), so a cache hit never carries notes.
-                // Unwrap JSON positive_prompt here too: older cache entries may still hold a raw writer object.
-                string cachedUnwrapped = PromptEnhanceClient.UnwrapJsonPrompt(cachedPromptPart);
-                output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(cachedUnwrapped, extracted, profile.ID), h3), "", originalPrompt, profile, endpoint, true, effectiveStrength, strengthNote, resolvedMode));
-                return;
+                // Ideogram JSON is stored canonical and is not unwrapped or dash-sanitized. A stale entry
+                // that no longer parses falls through and is rewritten. Other profiles still unwrap a
+                // positive_prompt object from older cache entries.
+                if (PromptEnhanceProfiles.IsIdeogramJsonAsset(profile))
+                {
+                    string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(cachedPromptPart, profile.IsEdit);
+                    if (canonical is not null)
+                    {
+                        output(BuildResult(PromptEnhanceClient.PrependIdeogramTokens(canonical, extracted), "", originalPrompt, profile, endpoint, true, effectiveStrength, strengthNote, resolvedMode));
+                        return;
+                    }
+                }
+                else
+                {
+                    string cachedUnwrapped = PromptEnhanceClient.UnwrapJsonPrompt(cachedPromptPart);
+                    output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(cachedUnwrapped, extracted, profile.ID), h3), "", originalPrompt, profile, endpoint, true, effectiveStrength, strengthNote, resolvedMode));
+                    return;
+                }
             }
             bool emittedChunk = false;
             async Task<string> RunChat(PromptEnhanceEndpoint target)
@@ -283,24 +294,37 @@ public static class PromptEnhanceAPI
                 }
                 return;
             }
-            // Split any NOTES: lines out of the reply per the profile pack's caller contract, unwrap a JSON
-            // positive_prompt object when the writer returned one (Krea-2 / Output:json shape), and unshield
-            // only the remaining prompt part - notes are never part of the applied prompt.
+            // Split any NOTES: lines out of the reply per the profile pack's caller contract. Ideogram JSON
+            // skips unwrap, dash sanitizing, and comma collapsing, then puts shielded tags in front of the
+            // object. Other profiles unwrap a positive_prompt object and unshield onto the prompt text.
             (string promptPart, string notes) = PromptEnhanceClient.ExtractNotes(reply);
-            promptPart = PromptEnhanceClient.UnwrapJsonPrompt(promptPart);
-            if (string.IsNullOrWhiteSpace(promptPart))
+            string finished;
+            if (PromptEnhanceProfiles.IsIdeogramJsonAsset(profile))
             {
-                // An empty (or notes-only) reply is not a success: never cache it, fail open instead.
-                output(new JObject() { ["passthrough"] = true, ["reason"] = "The writer returned an empty reply" });
-                return;
+                string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(promptPart, profile.IsEdit);
+                if (canonical is null)
+                {
+                    output(new JObject() { ["passthrough"] = true, ["reason"] = "The writer returned no usable JSON caption" });
+                    return;
+                }
+                promptPart = canonical;
+                finished = PromptEnhanceClient.PrependIdeogramTokens(canonical, extracted);
             }
-            // Cache the raw (still-shielded) prompt part only, not the unshielded one - Unshield is applied
-            // uniformly on every retrieval (cache hit or miss) using whatever tokens this call's own prompt
-            // extracted. Notes are not cached: a NOTES: line is advisory text about this one writer run, not
-            // meaningful to replay from a stale cache hit. Store the unwrapped prompt so later hits never
-            // re-surface a JSON object into the prompt box.
+            else
+            {
+                promptPart = PromptEnhanceClient.UnwrapJsonPrompt(promptPart);
+                if (string.IsNullOrWhiteSpace(promptPart))
+                {
+                    // An empty (or notes-only) reply is not a success: never cache it, fail open instead.
+                    output(new JObject() { ["passthrough"] = true, ["reason"] = "The writer returned an empty reply" });
+                    return;
+                }
+                finished = FinishPrompt(PromptEnhanceClient.Unshield(promptPart, extracted, profile.ID), h3);
+            }
+            // Cache the prompt part before tokens are restored. Unshield or prepend runs on every retrieval
+            // with this call's own tokens. Notes are not cached. Ideogram JSON is stored already canonical.
             PromptEnhanceCache.Put(key, promptPart);
-            output(BuildResult(FinishPrompt(PromptEnhanceClient.Unshield(promptPart, extracted, profile.ID), h3), notes, originalPrompt, profile, endpoint, false, effectiveStrength, strengthNote, resolvedMode));
+            output(BuildResult(finished, notes, originalPrompt, profile, endpoint, false, effectiveStrength, strengthNote, resolvedMode));
         }
         catch (Exception ex)
         {
