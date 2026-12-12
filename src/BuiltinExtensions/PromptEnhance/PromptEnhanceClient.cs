@@ -184,8 +184,7 @@ public static class PromptEnhanceClient
 
     /// <summary>Sends one chat request and streams the reply. Returns the full assembled reply; <paramref name="onChunk"/>
     /// is invoked once per non-empty content piece as it arrives. Throws <see cref="SwarmReadableErrorException"/>
-    /// on any transport failure (unreachable endpoint, timeout, bad status, unknown <see cref="PromptEnhanceRequest.Kind"/>),
-    /// with a one-line human message naming the endpoint URL.</summary>
+    /// on transport failures and incomplete or failed Ollama replies.</summary>
     public static async Task<string> ChatStream(PromptEnhanceRequest request, Action<string> onChunk, CancellationToken cancel)
     {
         if (request.Kind != "ollama" && request.Kind != "openai")
@@ -194,7 +193,6 @@ public static class PromptEnhanceClient
         }
         using CancellationTokenSource timeoutCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeoutCancel.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
-        StringBuilder fullReply = new();
         try
         {
             string route = request.Kind == "ollama" ? "/api/chat" : "/v1/chat/completions";
@@ -207,24 +205,7 @@ public static class PromptEnhanceClient
             response.EnsureSuccessStatusCode();
             await using Stream stream = await response.Content.ReadAsStreamAsync(timeoutCancel.Token);
             using StreamReader reader = new(stream);
-            string line;
-            while ((line = await reader.ReadLineAsync(timeoutCancel.Token)) != null)
-            {
-                (string content, bool done) = request.Kind == "ollama" ? ParseOllamaLine(line) : ParseOpenAILine(line);
-                if (!string.IsNullOrEmpty(content))
-                {
-                    fullReply.Append(content);
-                    if (fullReply.Length > MaxReplyLength)
-                    {
-                        throw new SwarmReadableErrorException("Writer reply exceeded 32k characters");
-                    }
-                    onChunk(content);
-                }
-                if (done)
-                {
-                    break;
-                }
-            }
+            return await ReadReplyStream(reader, request.Kind == "ollama", onChunk, timeoutCancel.Token);
         }
         catch (HttpRequestException ex) when (ex.StatusCode is null)
         {
@@ -245,6 +226,34 @@ public static class PromptEnhanceClient
         catch (IOException ex)
         {
             throw new SwarmReadableErrorException($"Prompt Enhance endpoint '{request.Url}' connection failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Streams content to the caller and assembles the reply. Ollama requires a completion marker.</summary>
+    internal static async Task<string> ReadReplyStream(StreamReader reader, bool isOllama, Action<string> onChunk, CancellationToken cancel)
+    {
+        StringBuilder fullReply = new();
+        string line;
+        while ((line = await reader.ReadLineAsync(cancel)) != null)
+        {
+            (string content, bool done) = isOllama ? ParseOllamaLine(line) : ParseOpenAILine(line);
+            if (!string.IsNullOrEmpty(content))
+            {
+                fullReply.Append(content);
+                if (fullReply.Length > MaxReplyLength)
+                {
+                    throw new SwarmReadableErrorException("Writer reply exceeded 32k characters");
+                }
+                onChunk(content);
+            }
+            if (done)
+            {
+                return fullReply.ToString();
+            }
+        }
+        if (isOllama)
+        {
+            throw new SwarmReadableErrorException("The Ollama writer stream ended before completion.");
         }
         return fullReply.ToString();
     }
@@ -421,8 +430,8 @@ public static class PromptEnhanceClient
         return ImageFile.MagickImageToJpgBytes(working);
     }
 
-    /// <summary>Pulls the content delta and done-flag out of one line of an Ollama NDJSON chat stream. Pure and
-    /// tolerant: blank lines and lines that fail to parse as the expected shape return <c>("", false)</c> rather than throwing.</summary>
+    /// <summary>Pulls the content delta and done flag from one Ollama stream line. Ignores malformed lines
+    /// and raises a readable error for a writer error frame.</summary>
     public static (string Content, bool Done) ParseOllamaLine(string line)
     {
         if (string.IsNullOrWhiteSpace(line))
@@ -432,11 +441,16 @@ public static class PromptEnhanceClient
         try
         {
             JObject parsed = JObject.Parse(line);
+            if (parsed.ContainsKey("error"))
+            {
+                throw new SwarmReadableErrorException("The Ollama writer reported an error while streaming its reply.");
+            }
             JToken content = parsed["message"]?["content"];
-            bool done = parsed["done"]?.Value<bool>() ?? false;
+            JToken doneFlag = parsed["done"];
+            bool done = doneFlag?.Type == JTokenType.Boolean && doneFlag.Value<bool>();
             return (content is null ? "" : $"{content}", done);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not SwarmReadableErrorException)
         {
             return ("", false);
         }

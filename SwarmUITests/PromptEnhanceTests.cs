@@ -3,14 +3,20 @@ using NUnit.Framework;
 using SwarmUI.Builtin_PromptEnhanceExtension;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
+using SwarmUI.Utils;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipes;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SwarmUITests;
 
 /// <summary>Tests the pure/testable surface of the Prompt Enhance extension: profile resolution order,
-/// cache-key stability, the writer-stream line parsers, hard-stop detection, and Swarm-syntax shield/unshield
+/// cache-key stability, writer-stream parsing, hard-stop detection, and Swarm-syntax shield/unshield
 /// round trips. No network access anywhere in this file - <see cref="PromptEnhanceClient.ChatStream"/> and the
 /// live health probes in <see cref="PromptEnhanceEndpoints"/> are deliberately not exercised here.</summary>
 [TestFixture]
@@ -681,6 +687,117 @@ public class PromptEnhanceTests : SwarmUITest
         (string content, bool done) = PromptEnhanceClient.ParseOllamaLine("   ");
         Assert.That(content, Is.EqualTo(""));
         Assert.That(done, Is.False);
+    }
+
+    /// <summary>A client close cancels a silent writer. Normal completion leaves the API free to close
+    /// the socket. Exercise both directions with real WebSocket frames over a local pipe.</summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task WriterDisconnect_RespectsCloseHandshake(bool clientClosesFirst)
+    {
+        using CancellationTokenSource limit = new(TimeSpan.FromSeconds(5));
+        string name = Guid.NewGuid().ToString("N");
+        using NamedPipeServerStream serverPipe = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using NamedPipeClientStream clientPipe = new(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        Task connected = serverPipe.WaitForConnectionAsync(limit.Token);
+        await clientPipe.ConnectAsync(limit.Token);
+        await connected;
+        using WebSocket server = WebSocket.CreateFromStream(serverPipe, true, null, Timeout.InfiniteTimeSpan);
+        using WebSocket client = WebSocket.CreateFromStream(clientPipe, false, null, Timeout.InfiniteTimeSpan);
+        bool canceled = false;
+        Task request = PromptEnhanceAPI.RunUntilDisconnect(server, async cancel =>
+        {
+            if (clientClosesFirst)
+            {
+                await Task.Delay(Timeout.Infinite, cancel).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                canceled = cancel.IsCancellationRequested;
+            }
+        });
+        if (clientClosesFirst)
+        {
+            await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, limit.Token);
+        }
+        await request.WaitAsync(limit.Token);
+        Assert.That(canceled, Is.EqualTo(clientClosesFirst));
+        Task closing = server.CloseAsync(WebSocketCloseStatus.NormalClosure, null, limit.Token);
+        await client.CloseAsync(WebSocketCloseStatus.NormalClosure, null, limit.Token);
+        await closing;
+        Assert.That(server.State, Is.EqualTo(WebSocketState.Closed));
+    }
+
+    /// <summary>An Ollama error field takes precedence over the completion marker and stays private.</summary>
+    [TestCase("""{"error":"synthetic backend detail"}""")]
+    [TestCase("""{"error":"synthetic backend detail","done":true}""")]
+    public void ParseOllamaLine_ErrorFrame_ThrowsSafeMessage(string line)
+    {
+        SwarmReadableErrorException error = Assert.Throws<SwarmReadableErrorException>(() => PromptEnhanceClient.ParseOllamaLine(line));
+        Assert.That(error.Message, Is.EqualTo("The Ollama writer reported an error while streaming its reply."));
+    }
+
+    /// <summary>Ollama EOF without a boolean completion marker must fail, even after content.</summary>
+    [TestCase("")]
+    [TestCase("""{"message":{"content":"partial"},"done":false}""")]
+    [TestCase("""{"message":{"content":"partial"},"done":"true"}""")]
+    public void ReadReplyStream_OllamaWithoutDone_Throws(string input)
+    {
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes(input)));
+        SwarmReadableErrorException error = Assert.ThrowsAsync<SwarmReadableErrorException>(async () =>
+            await PromptEnhanceClient.ReadReplyStream(reader, true, _ => { }, CancellationToken.None));
+        Assert.That(error.Message, Is.EqualTo("The Ollama writer stream ended before completion."));
+    }
+
+    /// <summary>A writer error after a content chunk still fails the whole reply.</summary>
+    [Test]
+    public void ReadReplyStream_OllamaErrorAfterChunk_Throws()
+    {
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes("""
+            {"message":{"content":"partial"},"done":false}
+            {"error":"synthetic backend detail","done":true}
+            """)));
+        List<string> chunks = [];
+        SwarmReadableErrorException error = Assert.ThrowsAsync<SwarmReadableErrorException>(async () =>
+            await PromptEnhanceClient.ReadReplyStream(reader, true, chunks.Add, CancellationToken.None));
+        Assert.That(chunks, Is.EqualTo(new[] { "partial" }));
+        Assert.That(error.Message, Is.EqualTo("The Ollama writer reported an error while streaming its reply."));
+    }
+
+    /// <summary>Ollama streams all content through the terminal frame and tolerates malformed lines.</summary>
+    [Test]
+    public async Task ReadReplyStream_OllamaDone_ReturnsFullReply()
+    {
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes("""
+            {"message":{"content":"One"},"done":false}
+            malformed line
+            {"message":{"content":" two"},"done":true}
+            """)));
+        List<string> chunks = [];
+        string reply = await PromptEnhanceClient.ReadReplyStream(reader, true, chunks.Add, CancellationToken.None);
+        Assert.That(chunks, Is.EqualTo(new[] { "One", " two" }));
+        Assert.That(reply, Is.EqualTo("One two"));
+    }
+
+    /// <summary>OpenAI-compatible streams continue to accept EOF without a terminal sentinel.</summary>
+    [Test]
+    public async Task ReadReplyStream_OpenAIWithoutDone_ReturnsFullReply()
+    {
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes("""data: {"choices":[{"delta":{"content":"One"}}]}""")));
+        List<string> chunks = [];
+        string reply = await PromptEnhanceClient.ReadReplyStream(reader, false, chunks.Add, CancellationToken.None);
+        Assert.That(chunks, Is.EqualTo(new[] { "One" }));
+        Assert.That(reply, Is.EqualTo("One"));
+    }
+
+    /// <summary>Cancellation between chunks propagates as cancellation.</summary>
+    [Test]
+    public void ReadReplyStream_Canceled_ThrowsCancellation()
+    {
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes("""
+            {"message":{"content":"partial"},"done":false}
+            {"done":true}
+            """)));
+        using CancellationTokenSource cancellation = new();
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await PromptEnhanceClient.ReadReplyStream(reader, true, _ => cancellation.Cancel(), cancellation.Token));
     }
 
     /// <summary>A typical OpenAI-compatible SSE delta chunk.</summary>

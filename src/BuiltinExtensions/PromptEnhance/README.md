@@ -56,8 +56,10 @@ owned here.
    Init Image, Video End Image, and Prompt Images with an image-order note. Image profiles attach images in Edit.
 3. **Transport.** `PromptEnhanceClient.ChatStream` posts to `/api/chat` (Ollama) or `/v1/chat/completions`
    (OpenAI-compatible), streamed, and reads it back with `StreamReader.ReadLineAsync` against a linked
-   cancellation token that carries both the per-request timeout and the session's own interrupt/shutdown
-   token. Sampling matches the profile pack's own grading harness: `temperature 0.7`, `seed 7`,
+   cancellation token. A client disconnect, session interrupt, shutdown, or request timeout cancels
+   the writer call. The endpoint timeout defaults to 120 seconds for the entire call. During the call,
+   the server queues a `{"heartbeat":true}` frame every 10 seconds, including before the first chunk.
+   Sampling matches the profile pack's own grading harness: `temperature 0.7`, `seed 7`,
    `num_predict`/`max_tokens 2048`, `think false`. Desktop Ollama unloads the writer as soon as the
    rewrite stream ends by default. See [Endpoints](#endpoints) for overrides. The client stops a reply
    that exceeds 32,000 characters. The server rejects prompts over 20,000 characters before shielding
@@ -87,7 +89,8 @@ owned here.
 | Reply begins `CONFLICT:` | Hard stop. Red block, the line shown verbatim, no Apply. |
 | Reply begins `NEEDS INPUT:` | Hard stop, same red block treatment, plus a logged profile miss (`Logs.Warning`) - a non-interactive profile should never emit this. |
 | Reply is empty or whitespace-only after `NOTES:` lines are split off | Treated as passthrough, not cached. |
-| Panel closed mid-stream | Silent. The in-flight socket is closed without raising an error. |
+| Ollama sends an error or ends before `done: true` | Show a readable reason. Discard the incomplete reply from the result and cache. |
+| Panel closed mid-stream | Close the socket and cancel the writer call silently. |
 
 ## Strength
 

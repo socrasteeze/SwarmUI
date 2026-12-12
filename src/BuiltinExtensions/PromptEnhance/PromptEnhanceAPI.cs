@@ -4,6 +4,7 @@ using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
+using System.IO;
 using System.Net.WebSockets;
 
 namespace SwarmUI.Builtin_PromptEnhanceExtension;
@@ -133,13 +134,62 @@ public static class PromptEnhanceAPI
             await socket.SendAndReportError($"EnhancePrompt request from {session.User.UserID}", $"The prompt is too long (over {MaxPromptLength} characters).", API.WebsocketTimeout);
             return null;
         }
-        await API.RunWebsocketHandlerCallWS(EnhancePrompt_Internal, session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style, caption_style), socket);
+        await RunUntilDisconnect(socket, disconnected => API.RunWebsocketHandlerCallWS(
+            (owner, input, output, isWS) => EnhancePrompt_Internal(owner, input, output, isWS, disconnected),
+            session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style, caption_style), socket));
         return null;
+    }
+
+    /// <summary>Watch for the peer's close frame in parallel with the single send queue. A failed send
+    /// can also end the queue before the writer finishes, so always cancel on exit.</summary>
+    internal static async Task RunUntilDisconnect(WebSocket socket, Func<CancellationToken, Task> dispatch)
+    {
+        using CancellationTokenSource disconnected = new();
+        Task closed = WaitForClose(socket);
+        if (closed.IsCompleted)
+        {
+            return;
+        }
+        try
+        {
+            Task sending = dispatch(disconnected.Token);
+            if (await Task.WhenAny(closed, sending) == closed)
+            {
+                disconnected.Cancel();
+            }
+            await sending;
+        }
+        finally
+        {
+            disconnected.Cancel();
+        }
+    }
+
+    /// <summary>The API already read the only request. On success its CloseAsync completes this receive.
+    /// Cancelling a pending receive ourselves would abort the socket before the close handshake.</summary>
+    private static async Task WaitForClose(WebSocket socket)
+    {
+        ArraySegment<byte> buffer = new(new byte[1024]);
+        try
+        {
+            while (socket.State == WebSocketState.Open)
+            {
+                WebSocketReceiveResult frame = await socket.ReceiveAsync(buffer, CancellationToken.None);
+                if (frame.MessageType == WebSocketMessageType.Close)
+                {
+                    return;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // A broken transport ends the request just like a close frame.
+        }
     }
 
     /// <summary>Internal handler: resolves a profile and endpoint, dispatches (or reuses a cached reply from)
     /// the writer LLM, and reports status/chunks/the terminal frame back over the websocket.</summary>
-    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle, string CaptionStyle) input, Action<JObject> output, bool isWS)
+    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle, string CaptionStyle) input, Action<JObject> output, bool isWS, CancellationToken disconnected = default)
     {
         (string prompt, string model, string profileOverride, string endpointOverride, string strength, string videoTask, double videoDuration, string mode, string resolvedModeHint, string[] images, bool videoHasReferences, string videoImageRoles, int seed, string exactBackendId, string videoStyle, string captionStyle) = input;
         try
@@ -157,6 +207,7 @@ public static class PromptEnhanceAPI
             int? backendId = PromptEnhanceEndpoints.BackendId(exactBackendId);
             List<PromptEnhanceEndpoint> scoped = PromptEnhanceEndpoints.ForBackend(backendId);
             PromptEnhanceEndpoint endpoint = await PromptEnhanceEndpoints.FirstHealthy(scoped.OrderByDescending(candidate => candidate.ID == endpointOverride));
+            disconnected.ThrowIfCancellationRequested();
             if (endpoint is null)
             {
                 output(Unavailable(backendId));
@@ -228,11 +279,15 @@ public static class PromptEnhanceAPI
             bool emittedChunk = false;
             async Task<string> RunChat(PromptEnhanceEndpoint target)
             {
+                disconnected.ThrowIfCancellationRequested();
                 output(new JObject() { ["status"] = "running", ["profile"] = profile.ID, ["writer_model"] = target.Model, ["endpoint"] = target.ID, ["strength"] = effectiveStrength });
                 PromptEnhanceRequest request = new(target.Url, target.Kind, target.Model, PromptEnhanceClient.KeepAliveFor(target), target.TimeoutSeconds, profile.Text, directed, preparedImages, target.NumCtx, seed == 0 ? PromptEnhanceClient.DefaultSeed : seed);
-                using CancellationTokenSource requestCancel = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, session.SessInterrupt.Token);
+                using CancellationTokenSource requestCancel = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, session.SessInterrupt.Token, disconnected);
                 try
                 {
+                    // Enqueue heartbeats alongside chunks. Only the API send loop writes to the socket.
+                    TimeSpan interval = TimeSpan.FromSeconds(10);
+                    await using Timer heartbeat = new(_ => output(new JObject() { ["heartbeat"] = true }), null, interval, interval);
                     string result = await PromptEnhanceClient.ChatStream(request, chunk =>
                     {
                         emittedChunk = true;
@@ -325,6 +380,10 @@ public static class PromptEnhanceAPI
             // with this call's own tokens. Notes are not cached. Ideogram JSON is stored already canonical.
             PromptEnhanceCache.Put(key, promptPart);
             output(BuildResult(finished, notes, originalPrompt, profile, endpoint, false, effectiveStrength, strengthNote, resolvedMode));
+        }
+        catch (OperationCanceledException) when (disconnected.IsCancellationRequested)
+        {
+            // The client dismissed or replaced this request. There is no recipient for a terminal frame.
         }
         catch (Exception ex)
         {

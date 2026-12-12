@@ -1551,6 +1551,23 @@ details[open] > summary > .m-caret,
     color: var(--text-soft);
     font-size: var(--m-caption);
 }
+.m-enhance-status:empty {
+    display: none;
+}
+.m-enhance-progress {
+    flex: 0 0 0.25rem;
+    border-radius: var(--m-radius-sm);
+    background: linear-gradient(90deg, transparent, var(--emphasis), transparent) var(--border-color);
+    background-size: 50% 100%;
+    background-repeat: no-repeat;
+    animation: m-pending-slide 1.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .m-enhance-progress {
+        animation: none;
+        background: var(--emphasis);
+    }
+}
 .m-enhance-row {
     display: flex;
     flex-direction: column;

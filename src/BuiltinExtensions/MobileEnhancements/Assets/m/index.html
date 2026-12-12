@@ -25,7 +25,7 @@
     <link rel="stylesheet" href="/css/themes/modern.css?vary=[VARY]" />
     <link rel="stylesheet" href="/css/themes/modern_dark.css?vary=[VARY]" />
     <!-- Version Simple assets independently of the shared service worker. -->
-    <link rel="stylesheet" href="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m.css?vary=[VARY]-simple-3" />
+    <link rel="stylesheet" href="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m.css?vary=[VARY]-simple-4" />
     <!-- TagDex dataset sheet styling. Loaded by explicit URL for the same reason as its two scripts below: /simple
          builds its own asset list rather than using WebServer.PageHeaderExtra, so another extension has no
          injection hook here. Must come after m.css, whose conventions it layers on. -->
@@ -40,10 +40,10 @@
     <!-- Load mobile_core before the client for service worker registration, safe-area measurement,
          viewport settings and standalone body classes. Defer until document.body exists. -->
     <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/mobile_core.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_state.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_gen.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_ui.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_autocomplete.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_state.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_gen.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_ui.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_autocomplete.js?vary=[VARY]-simple-4"></script>
     <!-- TagDex character/artist picker. Loaded by explicit URL because /simple builds its own script list rather
          than using WebServer.PageFooterExtra, so another extension has no injection hook here. tagdex_core.js is a
          ScriptFiles entry of TagDexExtension, which is still fetchable at this route; m_tagdex.js is an OtherAssets
@@ -54,31 +54,31 @@
     <!-- Prompt Coach (docs/SimplePromptCoach-Plan.md). Loaded after TagDex's optional hook and before
          m_create.js. The prompt-header pill now belongs to Prompt Enhance; Coach registers itself under
          More > Prompt Coach so Tags tools stay reachable. Needs only mUI/mState, both already loaded above. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_coach.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_coach.js?vary=[VARY]-simple-4"></script>
     <!-- Prompt Enhance for /simple. Same ListPromptEnhanceStatus / EnhancePrompt API as desktop
          promptenhance.js; pill placed by m_create.js via mEnhance.buildPill(). After Coach (More row is
          independent) and before m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_enhance.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_enhance.js?vary=[VARY]-simple-4"></script>
     <!-- Prompt-image crop/rotate editor, opened by tapping a thumbnail in m_create.js's image strip. Only
          needs mUI/mState (both already loaded above); m_create.js only references the global `mImageEdit`
          lazily, inside a click handler, so strict load-order before it isn't required for correctness - it's
          placed here anyway to match how every other cross-referenced global in this list is ordered before
          its first consumer. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_edit.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_browser.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_edit.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_browser.js?vary=[VARY]-simple-4"></script>
     <!-- FL2VA same-frame mirror + shortest-768 letterbox prep; must load before m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_frame_prep.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_controlnet.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_create.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_frame_prep.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_controlnet.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_create.js?vary=[VARY]-simple-4"></script>
     <!-- Grid builder, opened by the Generate long-press and the More > Grid generate row. Registers its More
          row at script load, so it must come before m_app.js; it reads MCreate/mCreate, so after m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_grid.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_grid.js?vary=[VARY]-simple-4"></script>
     <!-- Preset manager, reached from More > Presets. Registers its More row at script load, so it must come
          before m_app.js (which builds that tab); it reads MCreate.paramLabel, so after m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_presets.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_images.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_models.js?vary=[VARY]-simple-3"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_app.js?vary=[VARY]-simple-3"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_presets.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_images.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_models.js?vary=[VARY]-simple-4"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_app.js?vary=[VARY]-simple-4"></script>
 </head>
 <body class="m-body">
     <!-- UPSTREAM COUPLING (site.js landmine 1): site.js top-level runs

@@ -43,12 +43,10 @@ class MEnhance {
         this.profiles = [];
         /** Allowed strengths from the last status reply. */
         this.allowedStrengths = ['faithful', 'expand', 'full'];
-        /** In-flight EnhancePrompt websocket, or null. */
-        this.socket = null;
-        /** True while a review enhance request is in flight. */
-        this.running = false;
-        /** True once the in-flight request reached a terminal frame or was closed deliberately. */
-        this.settled = false;
+        /** The active EnhancePrompt run, or null. */
+        this.run = null;
+        /** Last Enhance error sent to the shared header. Leave errors from other actions alone. */
+        this.lastError = null;
         /** Most recent terminal result frame, or null. */
         this.lastResult = null;
         /** Whether Apply is currently allowed. */
@@ -358,7 +356,7 @@ class MEnhance {
         if (!this.pillEl) {
             return;
         }
-        if (this.running) {
+        if (this.run) {
             this.pillEl.textContent = 'Enhancing...';
             this.pillEl.disabled = true;
             this.pillEl.classList.add('m-enhance-pill-busy');
@@ -615,24 +613,24 @@ class MEnhance {
     /** Opens the enhance sheet and starts a request. Always reachable so a missing auto-profile can be fixed
      * via the profile override dropdown inside the sheet (same contract as desktop). A non-zero seed is a reroll. */
     open(seed = 0) {
-        // Backdrop / grip dismiss leaves this.sheet pointing at a detached tree with running still true.
-        // Clear that before the re-entry guard so a second tap can open a fresh sheet.
-        if (this.sheet && this.sheet.content && !this.sheet.content.isConnected) {
-            this.sheet = null;
-            if (this.socket && this.running) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-            }
-            this.running = false;
-        }
-        if (this.running) {
+        if (this.run) {
             return;
         }
+        this.sheet?.close();
+        if (this.lastError && mUI.errorBar()?.line.textContent == this.lastError) {
+            mUI.clearError();
+        }
+        this.lastError = null;
         let content = mUI.el('div', 'm-enhance-sheet');
         content.setAttribute('aria-label', 'Prompt Enhance');
         content.appendChild(mUI.el('div', 'm-enhance-title', 'Prompt Enhance'));
-        let status = mUI.el('div', 'm-enhance-status', 'Enhancing...');
+        let status = mUI.el('div', 'm-enhance-status');
         content.appendChild(status);
+        let progress = mUI.el('div', 'm-enhance-progress');
+        progress.hidden = true;
+        progress.setAttribute('role', 'progressbar');
+        progress.setAttribute('aria-label', 'Prompt Enhance progress');
+        content.appendChild(progress);
 
         // Mode, Profile and Strength share one row, three equal columns.
         let controls = mUI.el('div', 'm-enhance-controls');
@@ -714,160 +712,176 @@ class MEnhance {
         actions.appendChild(closeBtn);
         content.appendChild(actions);
 
-        this.sheet = {
-            content, status, preview, notes, conflict, passthrough, applyBtn,
+        let s = this.sheet = {
+            content, status, progress, preview, notes, conflict, passthrough, applyBtn,
             profileSelect, strengthSelect, writeSelect, writerSelect
         };
         this.lastResult = null;
         this.applyEnabled = false;
-        this.running = true;
-        this.settled = false;
-
-        let closeSheet = mUI.openSheet(content);
-        let disconnected = () => {
+        s.close = mUI.openSheet(content, () => {
+            if (this.sheet != s) {
+                return;
+            }
+            this.finishRun(this.run);
+            this.lastResult = null;
+            this.setApplyEnabled(false);
+            s.preview.value = '';
+            s.status.textContent = '';
+            for (let notice of [s.notes, s.conflict, s.passthrough]) {
+                notice.style.display = 'none';
+                notice.textContent = '';
+            }
             this.endpointSelect = null;
             this.sheet = null;
-            if (this.socket && this.running) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-            }
-            this.running = false;
-            this.renderPill();
+        });
+
+        /** Dismisses this review and starts a fresh request using the current controls. */
+        let restart = seed => {
+            s.close();
+            this.open(seed);
         };
         keepBtn.addEventListener('click', () => {
+            if (this.sheet != s) {
+                return;
+            }
             this.clearProvenance();
-            disconnected();
-            closeSheet();
+            s.close();
         });
-        closeBtn.addEventListener('click', () => {
-            disconnected();
-            closeSheet();
-        });
+        closeBtn.addEventListener('click', s.close);
         applyBtn.addEventListener('click', () => {
-            if (!this.applyEnabled || !this.lastResult) {
+            if (this.sheet != s || !this.applyEnabled || !this.lastResult) {
                 return;
             }
             this.applyResult(this.lastResult);
-            disconnected();
-            closeSheet();
+            s.close();
             mUI.note('Prompt enhanced.');
         });
         rerollBtn.addEventListener('click', () => {
-            // A non-zero seed makes the server skip its cache and write the prompt again.
-            disconnected();
-            closeSheet();
-            this.open(1 + Math.floor(Math.random() * 2147483646));
+            if (this.sheet == s) {
+                // A non-zero seed makes the server skip its cache and write the prompt again.
+                restart(1 + Math.floor(Math.random() * 2147483646));
+            }
         });
         profileSelect.addEventListener('change', () => {
+            if (this.sheet != s) {
+                return;
+            }
             this.profileOverride = profileSelect.value;
             this.trackedModel = this.effectiveModel();
+            s.close();
             this.refreshStatus();
-            if (this.running && this.socket) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-                this.running = false;
-            }
-            disconnected();
-            closeSheet();
             this.open();
         });
         writeSelect.addEventListener('change', () => {
+            if (this.sheet != s) {
+                return;
+            }
             this.writeMode = this.normalizeWriteMode(writeSelect.value);
             this.setPref('write_mode', this.writeMode);
-            if (this.running && this.socket) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-                this.running = false;
-            }
-            disconnected();
-            closeSheet();
-            this.open();
+            restart();
         });
         strengthSelect.addEventListener('change', () => {
+            if (this.sheet != s) {
+                return;
+            }
             this.strength = strengthSelect.value;
             this.setPref('strength', this.strength);
-            if (this.running && this.socket) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-                this.running = false;
-            }
-            disconnected();
-            closeSheet();
-            this.open();
+            restart();
         });
         writerSelect.addEventListener('change', () => {
+            if (this.sheet != s) {
+                return;
+            }
             this.endpointOverride = writerSelect.value;
             if (this.endpointOverride) {
                 this.setPref('endpoint', this.endpointOverride);
             }
-            if (this.running && this.socket) {
-                this.settled = true;
-                try { this.socket.close(); } catch (e) { /* ignore */ }
-                this.running = false;
-            }
-            disconnected();
-            closeSheet();
-            this.open();
+            restart();
         });
 
+        this.startRun(s, seed);
+    }
+
+    /** Sends one request for the current sheet settings. */
+    startRun(s, seed) {
         let model = this.effectiveModel();
         this.syncProfileOverride(model);
+        let run = this.run = { sheet: s, phase: 'Contacting writer', started: performance.now(), socket: null };
+        s.content.setAttribute('aria-busy', 'true');
+        s.progress.hidden = false;
+        this.renderProgress(run);
+        run.timer = setInterval(() => this.renderProgress(run), 1000);
         this.renderPill();
-        let prompt = this.currentPrompt();
-        let payload = {
-            'prompt': prompt,
-            'model': model,
-            'exactbackendid': this.effectiveBackend(),
-            'profile_override': this.profileOverride,
-            'endpoint_override': this.writerEndpointId(),
-            'strength': this.strength,
-            'seed': seed,
-            ...this.videoRequestFields(),
-            ...this.enhanceRequestFields()
-        };
-        this.socket = makeWSRequest('EnhancePrompt', payload, data => {
-            if (!this.sheet || !this.sheet.content.isConnected) {
-                return;
-            }
-            if (data.result != null || data.conflict != null || data.needs_input != null || data.passthrough != null) {
-                this.settled = true;
-            }
-            this.handleFrame(data);
-            if (!this.running) {
-                this.renderPill();
-            }
-        }, 0, (error, data) => {
-            this.settled = true;
-            this.running = false;
-            this.renderPill();
-            let text = `${error || ''}`;
-            if (this.sheet && this.sheet.content.isConnected) {
-                this.sheet.status.textContent = text;
-                this.sheet.passthrough.style.display = '';
-                this.sheet.passthrough.textContent = (data && data.error_id == 'prompt_enhance_unavailable') || text.indexOf('Prompt enhance:') == 0 ? text : `Not enhanced: ${text}`;
-            }
-            showError(error);
-        });
-        if (this.socket) {
-            this.socket.addEventListener('close', () => {
-                if (!this.settled) {
-                    this.settled = true;
-                    this.running = false;
-                    this.renderPill();
-                    showError('The Prompt Enhance connection closed with no result. Check the server logs.');
+        let socket;
+        try {
+            let payload = {
+                'prompt': this.currentPrompt(),
+                'model': model,
+                'exactbackendid': this.effectiveBackend(),
+                'profile_override': this.profileOverride,
+                'endpoint_override': this.writerEndpointId(),
+                'strength': this.strength,
+                'seed': seed,
+                ...this.videoRequestFields(),
+                ...this.enhanceRequestFields()
+            };
+            socket = makeWSRequest('EnhancePrompt', payload, data => this.handleFrame(run, data), 0, (error, data) => {
+                if (!this.finishRun(run)) {
+                    return;
                 }
+                let text = `${error || ''}`;
+                s.passthrough.style.display = '';
+                s.passthrough.textContent = data?.error_id == 'prompt_enhance_unavailable' || text.startsWith('Prompt enhance:')
+                    ? text : `Not enhanced: ${text}`;
+                this.lastError = text;
+                showError(error);
             });
         }
-        else {
-            // makeWSRequest returned null (no session / transport unavailable). Leave the sheet open so the
-            // user can still change profile/strength, but clear running so a later tap can retry.
-            this.running = false;
-            this.settled = true;
-            this.renderPill();
-            if (this.sheet && this.sheet.content.isConnected) {
-                this.sheet.status.textContent = 'Could not start Prompt Enhance - try again.';
-            }
+        catch (e) {
+            // Request preparation or WebSocket construction can fail before the socket is returned.
         }
+        if (this.run != run) {
+            socket?.close();
+            return;
+        }
+        if (!socket) {
+            this.finishRun(run);
+            s.status.textContent = 'Could not start Prompt Enhance. Try again.';
+            return;
+        }
+        run.socket = socket;
+        socket.addEventListener('close', () => {
+            run.socket = null;
+            if (this.finishRun(run)) {
+                let message = 'The Prompt Enhance connection closed with no result. Check the server logs.';
+                s.status.textContent = message;
+                this.lastError = message;
+                showError(message);
+            }
+        });
+    }
+
+    /** Updates the elapsed time and current writer phase while the run owns the sheet. */
+    renderProgress(run) {
+        if (this.run == run) {
+            let seconds = Math.floor((performance.now() - run.started) / 1000);
+            run.sheet.status.textContent = `${run.phase} · ${seconds}s`;
+        }
+    }
+
+    /** Invalidates the current run before closing its socket so late events cannot update the sheet. */
+    finishRun(run) {
+        if (!run || this.run != run) {
+            return false;
+        }
+        this.run = null;
+        clearInterval(run.timer);
+        run.sheet.status.textContent = '';
+        run.sheet.progress.hidden = true;
+        run.sheet.content.removeAttribute('aria-busy');
+        this.renderPill();
+        run.socket?.close();
+        return true;
     }
 
     setApplyEnabled(enabled) {
@@ -928,21 +942,29 @@ class MEnhance {
         return original;
     }
 
-    handleFrame(data) {
-        if (!this.sheet) {
+    /** Displays stream frames from the active request. */
+    handleFrame(run, data) {
+        if (this.run != run || !data || data.heartbeat == true) {
             return;
         }
-        let s = this.sheet;
+        let s = run.sheet;
         if (data.status == 'running') {
-            s.status.textContent = `${data.profile} \u00B7 ${data.writer_model} \u00B7 ${data.endpoint}`;
+            if (run.phase == 'Contacting writer') {
+                run.phase = 'Waiting for first token';
+                this.renderProgress(run);
+            }
             return;
         }
         if (data.chunk != null) {
+            if (data.chunk && run.phase != 'Writing') {
+                run.phase = 'Writing';
+                this.renderProgress(run);
+            }
             s.preview.value += data.chunk;
             return;
         }
         if (data.result != null) {
-            this.running = false;
+            this.finishRun(run);
             data.result = this.unwrapEnhanceResult(data.result);
             if ((data.result + '').trim() == '') {
                 s.passthrough.style.display = '';
@@ -965,7 +987,7 @@ class MEnhance {
             return;
         }
         if (data.conflict != null) {
-            this.running = false;
+            this.finishRun(run);
             s.preview.value = '';
             s.conflict.style.display = '';
             s.conflict.textContent = data.conflict;
@@ -973,7 +995,7 @@ class MEnhance {
             return;
         }
         if (data.needs_input != null) {
-            this.running = false;
+            this.finishRun(run);
             s.preview.value = '';
             s.conflict.style.display = '';
             s.conflict.textContent = `${data.needs_input}\nprofile miss - not applied`;
@@ -981,7 +1003,7 @@ class MEnhance {
             return;
         }
         if (data.passthrough != null) {
-            this.running = false;
+            this.finishRun(run);
             s.passthrough.style.display = '';
             s.passthrough.textContent = `Not enhanced: ${data.reason}`;
             this.setApplyEnabled(false);

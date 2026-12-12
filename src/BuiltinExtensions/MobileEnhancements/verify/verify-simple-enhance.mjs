@@ -4,10 +4,11 @@
  * 1. The prompt-header pill is Enhance (not Coach); Coach registers under More > Prompt Coach.
  * 2. applyStatusToButton disables the pill with a reason when no profile resolves; enables it when one does
  *    (unhealthy endpoints still enable, matching desktop).
- * 3. handleFrame streams chunks into the preview, enables Apply on a non-empty result, never enables Apply
+ * 3. The sheet streams chunks into the preview, enables Apply on a non-empty result, never enables Apply
  *    on conflict/passthrough/empty result, and applyResult writes the prompt + provenance into mState.
  * 4. Tapping the pill opens a bottom sheet (review flow) even while the pill reads as disabled, so the
  *    profile override inside the sheet stays reachable.
+ * 5. Synthetic sockets exercise progress, dismissal, and stale frames without a running server.
  *
  * Runs the REAL shipped /simple sources with Playwright, same pattern as verify-simple-coach.mjs.
  *     node src/BuiltinExtensions/MobileEnhancements/verify/verify-simple-enhance.mjs
@@ -158,38 +159,39 @@ const enabledHealthy = await page.evaluate(() => {
 check('resolved profile with healthy endpoint enables Enhance',
     enabledHealthy.enabled && enabledHealthy.title == 'Profile: Anima', JSON.stringify(enabledHealthy));
 
-// Frame handling / apply against a synthetic open sheet (no real websocket).
+// Drive the real sheet with synthetic sockets, including events emitted during close().
+await page.evaluate(() => {
+    window.__enhanceCalls = [];
+    window.__stubEnhanceSocket = () => {
+        window.makeWSRequest = (route, payload, frame, depth, error) => {
+            let socket = new EventTarget();
+            socket.payload = payload;
+            socket.frame = frame;
+            socket.error = error;
+            socket.closeCount = 0;
+            socket.close = () => {
+                socket.closeCount += 1;
+                socket.onClose?.();
+                socket.dispatchEvent(new Event('close'));
+            };
+            window.__enhanceCalls.push(socket);
+            return socket;
+        };
+    };
+    window.__stubEnhanceSocket();
+});
+
+// Frame handling and Apply go through the live review controls.
 const frames = await page.evaluate(() => {
-    // Build a sheet DOM the same shape open() would, without starting a WS.
-    let content = mUI.el('div', 'm-enhance-sheet');
-    let status = mUI.el('div', 'm-enhance-status', '');
-    let preview = document.createElement('textarea');
-    preview.className = 'm-enhance-preview';
-    let notes = mUI.el('div', 'm-enhance-notes');
-    notes.style.display = 'none';
-    let conflict = mUI.el('div', 'm-enhance-conflict');
-    conflict.style.display = 'none';
-    let passthrough = mUI.el('div', 'm-enhance-passthrough');
-    passthrough.style.display = 'none';
-    let applyBtn = mUI.el('button', 'm-enhance-apply m-enhance-apply-disabled', 'Apply');
-    document.body.appendChild(content);
-    content.appendChild(status);
-    content.appendChild(preview);
-    content.appendChild(notes);
-    content.appendChild(conflict);
-    content.appendChild(passthrough);
-    content.appendChild(applyBtn);
-    mEnhance.sheet = { content, status, preview, notes, conflict, passthrough, applyBtn };
-    mEnhance.running = true;
-    mEnhance.applyEnabled = false;
-    mEnhance.lastResult = null;
+    mEnhance.open();
+    let { content, status, preview, notes, applyBtn, progress } = mEnhance.sheet;
+    let socket = window.__enhanceCalls.at(-1);
+    socket.frame({ status: 'running' });
+    socket.frame({ chunk: 'hello ' });
+    socket.frame({ chunk: 'world' });
+    let mid = { preview: preview.value, apply: mEnhance.applyEnabled };
 
-    mEnhance.handleFrame({ status: 'running', profile: 'anima', writer_model: 'w', endpoint: 'writer' });
-    mEnhance.handleFrame({ chunk: 'hello ' });
-    mEnhance.handleFrame({ chunk: 'world' });
-    let mid = { preview: preview.value, apply: mEnhance.applyEnabled, status: status.textContent };
-
-    mEnhance.handleFrame({
+    socket.frame({
         result: 'enhanced prompt text',
         notes: 'note line',
         original: 'raw idea',
@@ -204,45 +206,30 @@ const frames = await page.evaluate(() => {
         preview: preview.value,
         apply: mEnhance.applyEnabled,
         notes: notes.textContent,
-        notesShown: notes.style.display != 'none'
+        notesShown: notes.style.display != 'none',
+        idle: progress.hidden && !content.hasAttribute('aria-busy') && !status.textContent.includes('Writing')
     };
 
     mState.params['prompt'] = 'raw idea';
     mCreate.promptBox.value = 'raw idea';
-    mEnhance.applyResult(mEnhance.lastResult);
+    applyBtn.click();
     let applied = {
         prompt: mState.params['prompt'],
         box: mCreate.promptBox.value,
         provenance: JSON.parse(mState.params['promptenhanceprovenance'] || 'null')
     };
 
-    // Empty result -> passthrough, no Apply.
-    mEnhance.sheet = { content, status, preview, notes, conflict, passthrough, applyBtn };
-    mEnhance.applyEnabled = true;
-    mEnhance.handleFrame({ result: '   ' });
-    let empty = { apply: mEnhance.applyEnabled, passthrough: passthrough.style.display != 'none' };
-
-    // Conflict -> no Apply.
-    conflict.style.display = 'none';
-    mEnhance.applyEnabled = true;
-    mEnhance.handleFrame({ conflict: 'too vague' });
-    let conflicted = { apply: mEnhance.applyEnabled, shown: conflict.style.display != 'none', text: conflict.textContent };
-
-    content.remove();
-    mEnhance.sheet = null;
-    return { mid, afterResult, applied, empty, conflicted };
+    return { mid, afterResult, applied };
 });
 check('chunks accumulate in the preview before a result',
     frames.mid.preview == 'hello world' && !frames.mid.apply, JSON.stringify(frames.mid));
 check('a result frame enables Apply and shows notes',
-    frames.afterResult.apply && frames.afterResult.preview == 'enhanced prompt text' && frames.afterResult.notesShown,
+    frames.afterResult.apply && frames.afterResult.preview == 'enhanced prompt text' && frames.afterResult.notesShown && frames.afterResult.idle,
     JSON.stringify(frames.afterResult));
 check('Apply writes prompt + provenance',
     frames.applied.prompt == 'enhanced prompt text' && frames.applied.box == 'enhanced prompt text'
     && frames.applied.provenance && frames.applied.provenance.original == 'raw idea',
     JSON.stringify(frames.applied));
-check('empty result does not enable Apply', !frames.empty.apply && frames.empty.passthrough, JSON.stringify(frames.empty));
-check('conflict never enables Apply', !frames.conflicted.apply && frames.conflicted.shown, JSON.stringify(frames.conflicted));
 
 // Pill opens a sheet even while disabled (profile override lives inside).
 const opened = await page.evaluate(() => {
@@ -250,28 +237,25 @@ const opened = await page.evaluate(() => {
         resolved: { profile: null, reason: 'No writer profile available for the current model.' },
         endpoints: []
     });
-    mEnhance.running = false;
-    mEnhance.sheet = null;
-    // makeWSRequest already stubbed to null; open() still builds the sheet.
+    window.makeWSRequest = () => null;
     mEnhance.open();
-    let sheet = document.querySelector('.m-enhance-sheet');
+    let sheet = mEnhance.sheet.content;
     let profileSelect = sheet && sheet.querySelector('.m-enhance-select');
     return {
         sheets: document.querySelectorAll('.m-sheet').length,
         hasSheet: !!sheet,
         hasProfileSelect: !!profileSelect,
-        running: mEnhance.running
+        idle: mEnhance.sheet.progress.hidden && !sheet.hasAttribute('aria-busy')
     };
 });
 check('tapping Enhance opens the review sheet even when disabled',
     opened.hasSheet && opened.sheets >= 1 && opened.hasProfileSelect, JSON.stringify(opened));
+check('a null transport clears the loader and busy state', opened.idle);
 
 const writer = await page.evaluate(() => {
     localStorage.removeItem('promptenhance_endpoint');
     mEnhance.endpointOverride = null;
-    mEnhance.running = false;
-    mEnhance.sheet = null;
-    mEnhance.endpointSelect = null;
+    mEnhance.sheet.close();
     window.__enhanceStatus.endpoints = [
         { id: 'orca-27b', label: 'Orca 27B', model: 'hub/orca', enabled: true, healthy: true },
         { id: 'gemma-4-12b', model: 'google/gemma-4-12b', enabled: true, healthy: false },
@@ -291,7 +275,7 @@ const writer = await page.evaluate(() => {
     select.value = 'gemma-4-12b';
     select.dispatchEvent(new Event('change'));
     let second = window.__enhanceCalls[1] || null;
-    return {
+    let result = {
         row: !!(sheet && sheet.querySelector('.m-enhance-writer')),
         labels,
         value: mEnhance.sheet && mEnhance.sheet.writerSelect && mEnhance.sheet.writerSelect.value,
@@ -300,6 +284,8 @@ const writer = await page.evaluate(() => {
         second: second && second.endpoint_override,
         calls: window.__enhanceCalls.length
     };
+    mEnhance.sheet.close();
+    return result;
 });
 check('the enhance sheet builds a Writer select from enabled endpoints',
     writer.row && writer.labels.length == 2 && writer.labels[0] == 'Orca 27B' && writer.labels[1] == 'gemma-4-12b (unreachable)',
@@ -307,6 +293,134 @@ check('the enhance sheet builds a Writer select from enabled endpoints',
 check('opening the sheet sends the stored writer, and choosing one sends that id',
     writer.first == 'orca-27b' && writer.second == 'gemma-4-12b' && writer.stored == 'gemma-4-12b' && writer.value == 'gemma-4-12b',
     JSON.stringify(writer));
+
+const progress = await page.evaluate(() => {
+    window.__stubEnhanceSocket();
+    mEnhance.open();
+    let { content, status, progress, preview } = mEnhance.sheet;
+    let socket = window.__enhanceCalls.at(-1);
+    let before = status.textContent;
+    socket.frame({ heartbeat: true });
+    let heartbeatIgnored = before == status.textContent && !preview.value;
+    socket.frame({ status: 'running' });
+    let waiting = status.textContent;
+    socket.frame({ chunk: 'partial draft' });
+    socket.frame({ status: 'running' });
+    return {
+        before, waiting, writing: status.textContent, heartbeatIgnored,
+        bar: !progress.hidden && status.nextElementSibling == progress
+            && progress.getAttribute('role') == 'progressbar' && !!progress.getAttribute('aria-label')
+            && !progress.hasAttribute('aria-valuenow') && content.getAttribute('aria-busy') == 'true',
+        animation: getComputedStyle(progress).animationName
+    };
+});
+check('active progress is named, indeterminate and animated below the status',
+    progress.bar && progress.animation == 'm-pending-slide', JSON.stringify(progress));
+check('progress phases follow the writer and ignore heartbeat frames',
+    progress.before.startsWith('Contacting writer') && progress.waiting.startsWith('Waiting for first token')
+    && progress.writing.startsWith('Writing') && progress.heartbeatIgnored, JSON.stringify(progress));
+await page.waitForFunction(() => /Writing · [1-9]\d*s$/.test(mEnhance.sheet.status.textContent), null, { timeout: 5000 });
+check('elapsed seconds update while no frames arrive', true);
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const reduced = await page.evaluate(() => {
+    let bar = mEnhance.sheet.progress;
+    let style = getComputedStyle(bar);
+    return !bar.hidden && style.animationName == 'none' && style.backgroundColor != 'rgba(0, 0, 0, 0)';
+});
+check('reduced motion keeps a static visible bar', reduced);
+await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+const race = await page.evaluate(() => {
+    let errorBar = mUI.errorBar();
+    let errorText = () => errorBar.bar.style.display == 'none' ? '' : errorBar.line.textContent;
+    let clean = sheet => sheet.progress.hidden && !sheet.content.hasAttribute('aria-busy')
+        && !sheet.status.textContent && !sheet.preview.value
+        && [sheet.notes, sheet.conflict, sheet.passthrough].every(node => node.style.display == 'none' && !node.textContent);
+    let oldSocket = window.__enhanceCalls.at(-1);
+    let oldSheet = mEnhance.sheet;
+    let late = socket => {
+        socket.frame({ chunk: 'late chunk' });
+        socket.frame({ result: 'late result', notes: 'late notice' });
+        socket.error('late error');
+        socket.dispatchEvent(new Event('close'));
+    };
+    oldSocket.onClose = () => late(oldSocket);
+    mUI.clearError();
+    oldSheet.writeSelect.value = 'edit';
+    oldSheet.writeSelect.dispatchEvent(new Event('change'));
+    late(oldSocket);
+    let mode = clean(oldSheet) && oldSheet.content.isConnected && oldSocket.closeCount == 1
+        && window.__enhanceCalls.at(-1).payload.mode == 'edit'
+        && mEnhance.sheet.preview.value == '' && !mEnhance.applyEnabled && mEnhance.pillEl.disabled && !errorText();
+
+    let checks = [];
+    for (let [frame, node, action] of [
+        [{ result: 'draft', notes: 'review note' }, 'notes', sheet => {
+            sheet.profileSelect.selectedIndex = 1;
+            sheet.profileSelect.dispatchEvent(new Event('change'));
+        }],
+        [{ conflict: 'conflict notice' }, 'conflict', sheet => {
+            sheet.strengthSelect.value = 'faithful';
+            sheet.strengthSelect.dispatchEvent(new Event('change'));
+        }],
+        [{ result: ' ' }, 'passthrough', sheet => {
+            sheet.writerSelect.selectedIndex = 1;
+            sheet.writerSelect.dispatchEvent(new Event('change'));
+        }],
+        [{ passthrough: true, reason: 'No model selected' }, 'passthrough', sheet => {
+            [...sheet.content.querySelectorAll('button')].find(button => button.textContent == 'Reroll').click();
+        }]
+    ]) {
+        let sheet = mEnhance.sheet;
+        let socket = window.__enhanceCalls.at(-1);
+        socket.frame(frame);
+        let settled = !mEnhance.run && sheet.progress.hidden && !mEnhance.pillEl.disabled
+            && sheet[node].style.display != 'none' && !!sheet[node].textContent
+            && mEnhance.applyEnabled == !!frame.notes;
+        action(sheet);
+        late(socket);
+        checks.push(settled && clean(sheet) && !mEnhance.applyEnabled && mEnhance.pillEl.disabled && !errorText());
+    }
+    let reroll = window.__enhanceCalls.at(-1).payload.seed > 0;
+
+    let dismissals = [];
+    for (let selector of ['.m-sheet-backdrop', '.m-sheet-grip']) {
+        let sheet = mEnhance.sheet;
+        let socket = window.__enhanceCalls.at(-1);
+        let trigger = selector == '.m-sheet-backdrop'
+            ? sheet.content.parentElement.previousElementSibling : sheet.content.parentElement.querySelector(selector);
+        trigger.click();
+        late(socket);
+        dismissals.push(!mEnhance.sheet && clean(sheet) && sheet.content.isConnected
+            && socket.closeCount == 1 && !mEnhance.pillEl.disabled && !errorText());
+        mEnhance.open();
+    }
+    let socket = window.__enhanceCalls.at(-1);
+    socket.error('active error');
+    let error = !mEnhance.run && mEnhance.sheet.progress.hidden && !mEnhance.pillEl.disabled
+        && mEnhance.sheet.passthrough.textContent.includes('active error') && errorText() == 'active error';
+    mEnhance.open();
+    socket = window.__enhanceCalls.at(-1);
+    let cleared = !errorText();
+    socket.dispatchEvent(new Event('close'));
+    let closed = !mEnhance.run && mEnhance.sheet.progress.hidden && !mEnhance.pillEl.disabled
+        && errorText().includes('closed with no result');
+    showError('unrelated error');
+    mEnhance.open();
+    let preserved = errorText() == 'unrelated error';
+    socket = window.__enhanceCalls.at(-1);
+    socket.frame({ needs_input: 'more detail needed' });
+    let needsInput = !mEnhance.run && mEnhance.sheet.progress.hidden && !mEnhance.applyEnabled
+        && mEnhance.sheet.conflict.textContent.includes('more detail needed');
+    return { mode, checks, reroll, dismissals, error, closed, needsInput, cleared, preserved };
+});
+check('Mode restarts and stale socket events cannot affect the new run', race.mode);
+check('Profile, Strength, Writer and Reroll clear outgoing notices and ignore late frames', race.checks.every(Boolean), JSON.stringify(race.checks));
+check('Reroll sends a nonzero seed', race.reroll);
+check('backdrop and grip dismiss immediately and ignore late socket events', race.dismissals.every(Boolean), JSON.stringify(race.dismissals));
+check('active error and unexpected close both clear the loader', race.error && race.closed, JSON.stringify(race));
+check('retry clears only the previous Enhance error in the header', race.cleared && race.preserved);
+check('needs input shows a conflict and clears the loader', race.needsInput);
 
 await browser.close();
 

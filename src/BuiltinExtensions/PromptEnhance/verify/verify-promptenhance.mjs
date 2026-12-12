@@ -273,6 +273,7 @@ function check(name, pass, detail) {
 // ====================================================================================================
 {
     let host = buildHost(['handleFrame', 'setStatus', 'setApplyEnabled', 'showConflict', 'showPassthrough'], {
+        running: true,
         previewArea: makeFakeElement(),
         statusLine: makeFakeElement(),
         conflictBlock: makeFakeElement(),
@@ -280,6 +281,8 @@ function check(name, pass, detail) {
         applyButton: makeFakeElement()
     });
     host.handleFrame({ status: 'running', profile: 'anima', writer_model: 'qwen3:8b', endpoint: 'laptop' });
+    host.handleFrame({ heartbeat: true });
+    check('a heartbeat leaves the active stream alone', host.running && !host.previewArea.value);
     let chunks = ['a ', 'cat ', 'sitting ', 'on ', 'a ', 'wall'];
     for (let i = 0; i < chunks.length; i++) {
         host.handleFrame({ chunk: chunks[i] });
@@ -1109,12 +1112,13 @@ function check(name, pass, detail) {
         payload = data;
         return { addEventListener: () => {} };
     };
-    let host = buildHost(['open'], {
+    let host = buildHost(['open', 'startRun', 'renderProgress'], {
         writeMode: 'first_frame', profileOverride: 'minimax-h3', strength: 'full',
         fillProfileSelect: () => {}, applyStrengthOptions: () => {}, renderPill: () => {}, currentPrompt: () => 'A synthetic prompt'
     }, simpleSource);
     host.fillWriterSelect = () => {};
     host.open();
+    clearInterval(host.run.timer);
     check('Simple sends H3 video style and image roles on the actual websocket request',
         payload?.video_style == 'first_frame' && payload?.video_task == 'FL2VA' && payload?.video_has_references
         && payload?.images?.length == 4 && payload?.video_image_roles == 'init,end,picture,picture', JSON.stringify(payload));
