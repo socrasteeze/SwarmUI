@@ -109,10 +109,12 @@ public class MobileEnhancementsExtension : Extension
         API.RegisterAPICall(SimpleControlNetAPI.GetSimpleControlNetCapabilities, false, Permissions.ParamControlNet);
     }
 
-    /// <summary>Returns one entry per active generation request owned by the caller.</summary>
-    [API.APIDescription("List the caller's active generation and grid jobs. Percent values represent the latest workflow in a job and are null when unknown.",
+    /// <summary>Returns the caller's remaining image count and active generation requests.</summary>
+    [API.APIDescription("List the caller's active generation and grid jobs with the remaining image total. Count is the number of jobs. Percent values represent the latest workflow in a job and are null when unknown.",
         """
             "count": 1,
+            "remaining": 100,
+            "planning": false,
             "jobs": [{ "job_id": "<id>", "request_id": "<id>", "kind": "generation", "phase": "running", "percent": 42, "current_percent": 60, "step": 12, "total_steps": 20 }]
         """)]
     public Task<JObject> GetMyGenerationStatus(Session session,
@@ -120,6 +122,8 @@ public class MobileEnhancementsExtension : Extension
     {
         IEnumerable<Session> sessions = string.IsNullOrEmpty(forwarded_request_id) ? session.User.CurrentSessions.Values : [session];
         JArray jobs = [];
+        long remaining = 0;
+        bool planning = false;
         foreach (Session ownedSession in sessions)
         {
             foreach (Session.GenClaim claim in ownedSession.Claims.Values)
@@ -129,9 +133,20 @@ public class MobileEnhancementsExtension : Extension
                     continue;
                 }
                 jobs.Add(DescribeGeneration(claim));
+                // WaitingGenerations includes LiveGens, and both count workflows. The image tally
+                // includes queued and running outputs once, even when a workflow produces several images.
+                long pending = Interlocked.Read(ref claim.RemainingImages);
+                if (pending < 0)
+                {
+                    planning = true;
+                }
+                else
+                {
+                    remaining += pending;
+                }
             }
         }
-        return Task.FromResult(new JObject() { ["count"] = jobs.Count, ["jobs"] = jobs });
+        return Task.FromResult(new JObject() { ["count"] = jobs.Count, ["remaining"] = remaining, ["planning"] = planning, ["jobs"] = jobs });
     }
 
     /// <summary>Serializes the job phase and scalar progress used by status polling and watch snapshots.</summary>

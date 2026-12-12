@@ -140,10 +140,17 @@ await page.evaluate(() => {
     window.mGen.queueTotal = 3;
     window.__row.click();
 });
-check('confirm text names the queued work when there is some', await page.evaluate(() =>
-    window.mUI.lastConfirm.includes('interrupts 3 queued/running')), await page.evaluate(() => window.mUI.lastConfirm));
+check('confirm text names the remaining images', await page.evaluate(() =>
+    window.mUI.lastConfirm.includes('interrupts generation of 3 images.')), await page.evaluate(() => window.mUI.lastConfirm));
 check('the row disables and reports while restarting', await page.evaluate(() =>
     window.__row.disabled && window.__row.textContent == 'Restarting server...'));
+await freshRow();
+await page.evaluate(() => {
+    window.mGen.queueTotal = 1;
+    window.__row.click();
+});
+check('confirm text names one remaining image', await page.evaluate(() =>
+    window.mUI.lastConfirm.includes('interrupts generation of 1 image.')));
 
 // ---- A server-side rejection restores the row; a dead connection does not ----
 await freshRow();

@@ -26,7 +26,7 @@ Genpage applies the saved mobile/desktop layout choice before first paint.
 
 ## /simple generation reconnect
 
-Each Simple tab opens a fresh session. The queue chip counts active generation and GridGen requests for the signed-in user, including work started before the tab opened. The Create canvas shows the job phase and the latest workflow percent or step when available. Status polling pauses while the page is hidden and resumes on return, even if the old socket appears open. After a disconnect, saved outputs appear in Images when the job completes.
+Each Simple tab opens a fresh session. The queue chip counts remaining images from the signed-in user's generation and Grid Gen requests across all sessions, including images already running. The Create canvas shows the job phase and the latest workflow percent or step when available. Simple checks status when it opens or regains focus. Status polling pauses while the page is hidden and resumes on return, even if the old socket appears open. After a disconnect, saved outputs appear in Images when the job completes.
 
 The cancel button sends the tracked job IDs to the server. Forwarded jobs require a remote Swarm build that supports job cancellation. The hub requires a restart to load the new API routes and Release-cached assets. Refresh Simple with its cache bypassed after the restart if the asset version has not changed.
 

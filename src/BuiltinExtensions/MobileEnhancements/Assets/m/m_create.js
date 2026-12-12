@@ -363,7 +363,7 @@ class MCreate {
             if (this.trackedJob && this.currentRequest != this.trackedJob.job_id) {
                 this.pruneWatchedTiles([]);
             }
-            this.interruptButton?.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
+            this.interruptButton?.classList.toggle('m-interrupt-idle', !mGen.lastJobs.length);
             this.renderPreviewState();
         }
         else if (kind == 'watch-status') {
@@ -380,7 +380,7 @@ class MCreate {
             this.reconnecting = true;
             this.clearUnfinished();
         }
-        else if (kind == 'finished' && mGen.queueTotal == 0) {
+        else if (kind == 'finished' && mGen.lastJobs.length == 0) {
             this.clearUnfinished();
         }
         else if (kind == 'error') {
@@ -588,7 +588,7 @@ class MCreate {
         // queue, which resized Generate under the finger: a cancel tap that landed as the batch finished
         // hit Generate instead and queued another batch.
         this.interruptButton = mUI.el('button', 'm-interrupt-button m-interrupt-idle', '✕');
-        this.interruptButton.classList.toggle('m-interrupt-idle', mGen.queueTotal <= 0);
+        this.interruptButton.classList.toggle('m-interrupt-idle', !mGen.lastJobs?.length);
         this.interruptButton.setAttribute('aria-label', 'Cancel generation');
         this.interruptButton.addEventListener('click', () => this.doInterrupt());
         genBar.appendChild(this.interruptButton);

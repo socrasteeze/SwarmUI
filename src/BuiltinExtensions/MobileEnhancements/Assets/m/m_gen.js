@@ -10,8 +10,10 @@ class MGenSocket {
         this.socket = null;
         /** The response callback for the latest batch on the reusable socket. */
         this.socketAck = null;
-        /** Number of active jobs in the latest status response. */
+        /** Remaining images in the latest status response. */
         this.queueTotal = 0;
+        /** A request is still determining its image count. */
+        this.queuePlanning = false;
         /** Last confirmed jobs, or null while status is unknown. */
         this.jobs = null;
         /** Last confirmed job IDs, retained through transport loss. */
@@ -46,6 +48,7 @@ class MGenSocket {
             }
         });
         window.addEventListener('pageshow', () => this.onWake());
+        window.addEventListener('focus', () => this.pollStatus());
     }
 
     /** Registers a frame listener. */
@@ -279,7 +282,8 @@ class MGenSocket {
         let acknowledged = [...this.acknowledgedJobs];
         genericRequest('GetMyGenerationStatus', {}, data => {
             this.pollInFlight = false;
-            if (!Array.isArray(data.jobs) || typeof data.count != 'number') {
+            let remaining = data.remaining ?? data.count;
+            if (!Array.isArray(data.jobs) || !Number.isSafeInteger(remaining) || remaining < 0) {
                 this.jobs = null;
                 this.emit('reconnecting', null);
                 this.startPollingIfBusy();
@@ -291,7 +295,8 @@ class MGenSocket {
             }
             this.jobs = data.jobs;
             this.lastJobs = data.jobs;
-            this.queueTotal = data.count;
+            this.queueTotal = remaining;
+            this.queuePlanning = data.planning == true;
             let activeIds = new Set(this.jobs.map(job => job.job_id));
             for (let id of this.directPreviewJobs.keys()) {
                 if (!activeIds.has(id) && !this.acknowledgedJobs.has(id)) {
@@ -305,8 +310,10 @@ class MGenSocket {
             if (previous.some(id => !activeIds.has(id))) {
                 this.emit('finished', null);
             }
-            if (this.queueTotal == 0) {
+            if (this.lastJobs.length == 0 && this.queueTotal == 0) {
                 this.releaseWakeLock();
+            }
+            if (this.queueTotal == 0 && !this.queuePlanning) {
                 this.stopPolling();
             }
             this.emit('status', data);
@@ -441,8 +448,12 @@ class MGenSocket {
 
     /** Keeps one foreground polling loop while work is active or status is unknown. */
     startPollingIfBusy() {
-        if ((this.jobs == null || this.queueTotal > 0) && !this.pollTimer && !document.hidden) {
-            this.pollTimer = setInterval(() => this.pollStatus(), 3000);
+        if ((this.jobs == null || this.queuePlanning || this.queueTotal > 0) && !this.pollTimer && !document.hidden) {
+            this.pollTimer = setInterval(() => {
+                if (!this.pollInFlight) {
+                    this.pollStatus();
+                }
+            }, 3000);
         }
     }
 
@@ -465,7 +476,7 @@ class MGenSocket {
         this.emit('wake', null);
         this.pollStatus();
         this.startPollingIfBusy();
-        if (this.queueTotal > 0) {
+        if (this.lastJobs.length > 0 || this.queueTotal > 0) {
             this.acquireWakeLock();
         }
     }

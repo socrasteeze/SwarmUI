@@ -68,7 +68,8 @@ function makeTestSocket() {
         intervals,
         hide() { context.document.hidden = true; documentListeners.visibilitychange(); },
         wake() { context.document.hidden = false; documentListeners.visibilitychange(); },
-        pageShow() { windowListeners.pageshow(); }
+        pageShow() { windowListeners.pageshow(); },
+        focus() { windowListeners.focus(); }
     };
 }
 
@@ -98,9 +99,8 @@ check('interrupt sends tracked job IDs only', fixture.requests[4].route == 'Inte
 
 let fresh = makeTestSocket();
 let chip = { textContent: '0', style: { display: 'none' } };
-fresh.context.document.querySelector = () => chip;
+fresh.context.document.querySelector = selector => selector == '.m-queue-chip' ? chip : null;
 fresh.context.mGen = fresh.socket;
-vm.runInContext(readClient('m_app').split('\nmApp = new MApp();')[0] + '\nnew MApp().wireHeader();', fresh.context);
 vm.runInContext(readClient('m_create').split('\nmCreate = new MCreate();')[0] + `
     let classList = { toggle() {} };
     this.create = Object.create(MCreate.prototype);
@@ -122,13 +122,43 @@ vm.runInContext(readClient('m_images').split('\nmImages = new MImages();')[0] + 
     images.refresh = () => { images.refreshed = true; };
     mGen.onFrame((kind, data) => images.onFrame(kind, data));
 `, fresh.context);
-fresh.socket.pollStatus();
-fresh.requests[0].success({ count: 1, jobs: [{ job_id: 'previous-session-job', phase: 'running', percent: 42, step: 12, total_steps: 20 }] });
-check('a fresh session shows the recovered count and scalar progress with no socket',
-    chip.textContent == '1' && chip.style.display == '' && fresh.context.create.previewCanvasLabel.textContent == 'Running · 42% · Step 12/20');
+Object.assign(fresh.context, {
+    getSession(callback) {
+        fresh.context.session_id = 'new-session';
+        callback();
+    },
+    mState: { load() {}, refreshBackendTargets() {} },
+    mAutoComplete: { loadSettings() {} }
+});
+Object.assign(fresh.context.mUI, { registerTab() {}, initRouter() {}, initKeyboardWatch() {} });
+vm.runInContext(readClient('m_app'), fresh.context);
+let initialStatus = fresh.requests.find(request => request.route == 'GetMyGenerationStatus');
+check('app boot requests status after opening a new session', Boolean(initialStatus) && fresh.context.session_id == 'new-session');
+initialStatus.success({ count: 1, remaining: 100,
+    jobs: [{ job_id: 'previous-session-job', phase: 'running', percent: 42, step: 12, total_steps: 20 }] });
+check('boot shows the previous session image count and scalar progress',
+    chip.textContent == '100' && chip.style.display == '' && fresh.context.create.previewCanvasLabel.textContent == 'Running · 42% · Step 12/20');
+let timer = [...fresh.intervals.values()][0];
+check('active images start one three-second poll timer', fresh.intervals.size == 1 && timer.delay == 3000);
+let beforeTick = fresh.requests.length;
+timer.callback();
+timer.callback();
+fresh.requests.at(-1).success({ count: 0, remaining: 4, jobs: [] });
+check('slow responses do not stack timer requests', fresh.requests.length == beforeTick + 1);
+check('positive remaining count updates the chip and keeps polling without jobs',
+    chip.textContent == '4' && chip.style.display == '' && fresh.intervals.size == 1);
+check('a recovered job disappearing refreshes visible Images', fresh.context.images.refreshed);
+timer.callback();
+fresh.requests.at(-1).success({ count: 1, remaining: 0, jobs: [{ job_id: 'finalizing-job', phase: 'finalizing' }] });
+check('zero remaining images hide the chip and stop the timer while a job finalizes',
+    chip.style.display == 'none' && fresh.intervals.size == 0 && fresh.socket.jobs[0]?.job_id == 'finalizing-job');
+fresh.focus();
+check('focus immediately requests status from idle', fresh.requests.length == beforeTick + 3 && fresh.requests.at(-1).route == 'GetMyGenerationStatus');
+fresh.requests.at(-1).success({ count: 1, remaining: 0, planning: true, jobs: [{ job_id: 'new-remote-job' }] });
+check('polling continues while a recovered job plans its image count', chip.style.display == 'none' && fresh.intervals.size == 1);
 [...fresh.intervals.values()][0].callback();
-fresh.requests[1].success({ count: 0, jobs: [] });
-check('a recovered job disappearing refreshes visible Images', fresh.context.images.refreshed && chip.style.display == 'none');
+fresh.requests.at(-1).success({ count: 1, remaining: 7, jobs: [{ job_id: 'new-remote-job' }] });
+check('focus recovers work started elsewhere while idle', chip.textContent == '7' && chip.style.display == '' && fresh.intervals.size == 1);
 
 
 // The fake transport never connects to a server. All jobs, tiles and previews are synthetic.

@@ -395,6 +395,7 @@ public static class T2IAPI
         int max_degrees = session.User.CalcMaxT2ISimultaneous;
         List<int> discard = [];
         int batchSizeExpected = user_input.Get(T2IParamTypes.BatchSize, 1);
+        Interlocked.Exchange(ref claim.RemainingImages, (long)images * batchSizeExpected);
         void saveImage(T2IEngine.ImageOutput image, int actualIndex, T2IParamInput thisParams, string metadata)
         {
             Logs.Verbose($"T2IAPI received save request for index {actualIndex} for gen request id {thisParams.UserRequestId}, isreal={image.IsReal}");
@@ -472,7 +473,7 @@ public static class T2IAPI
                 }
             }
             int numCalls = 0;
-            tasks.Add(Task.Run(() => T2IEngine.CreateImageTask(thisParams, $"{imageIndex}", claim, output, setError, isWS,
+            tasks.Add(Task.Run(() => T2IEngine.CreateCountedImageTask(thisParams, $"{imageIndex}", claim, output, setError, isWS, batchSizeExpected,
                 (image, metadata) =>
                 {
                     int actualIndex = imageIndex + numCalls;

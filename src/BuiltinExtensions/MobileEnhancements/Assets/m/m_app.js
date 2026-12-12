@@ -129,7 +129,8 @@ class MApp {
             }
             // Says "interrupts" rather than "may interrupt" when there is actually queued work, because the
             // cost of this is entirely about what is in flight right now.
-            let queued = mGen.queueTotal > 0 ? ` This interrupts ${mGen.queueTotal} queued/running generation(s).` : '';
+            let remaining = mGen.queueTotal;
+            let queued = remaining > 0 ? ` This interrupts generation of ${remaining} ${remaining == 1 ? 'image' : 'images'}.` : '';
             mUI.confirm(`Restart the SwarmUI server?${queued}`, () => {
                 this.restartServer(restart);
             });

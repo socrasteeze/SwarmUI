@@ -102,6 +102,9 @@ public class Session : IEquatable<Session>
         /// <summary>The number of generations tracked by this object.</summary>
         public int WaitingGenerations = 0, LoadingModels = 0, WaitingBackends = 0, LiveGens = 0;
 
+        /// <summary>Expected final images still pending, including those in running workflows. Negative until planned.</summary>
+        public long RemainingImages = -1;
+
         /// <summary>The relevant original session.</summary>
         public Session Sess;
 

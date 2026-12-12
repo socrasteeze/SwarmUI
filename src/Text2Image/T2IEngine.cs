@@ -177,6 +177,29 @@ namespace SwarmUI.Text2Image
             };
         }
 
+        /// <summary>Runs a workflow whose expected images have already been counted on the claim.</summary>
+        public static async Task CreateCountedImageTask(T2IParamInput input, string batchId, Session.GenClaim claim, Action<JObject> output,
+            Action<string> setError, bool isWS, int expectedImages, Action<ImageOutput, string> saveImages)
+        {
+            int remaining = expectedImages;
+            try
+            {
+                await CreateImageTask(input, batchId, claim, output, setError, isWS, (image, metadata) =>
+                {
+                    if (image.IsReal && Interlocked.Decrement(ref remaining) >= 0)
+                    {
+                        Interlocked.Decrement(ref claim.RemainingImages);
+                    }
+                    saveImages(image, metadata);
+                });
+            }
+            finally
+            {
+                // A canceled or failed workflow can end without producing all of its expected images.
+                Interlocked.Add(ref claim.RemainingImages, -Math.Max(0, remaining));
+            }
+        }
+
         /// <summary>Internal handler route to create an image based on a user request.</summary>
         public static async Task CreateImageTask(T2IParamInput user_input, string batchId, Session.GenClaim claim, Action<JObject> output, Action<string> setError, bool isWS, Action<ImageOutput, string> saveImages)
         {

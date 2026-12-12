@@ -187,10 +187,12 @@ public class GridGeneratorExtension : Extension
                 data.Signal.Set();
             }
             T2IParamInput thisParams = param.Clone();
+            int plannedImages = (set.LocalData as GridCallData).PlannedImages;
             if (thisParams.TryGet(PresetsParameter, out string presets))
             {
                 if (!TryResolvePresetCell(data.Session.User.GetAllPresets(), presets, out List<T2IPreset> matches, out string missing))
                 {
+                    Interlocked.Add(ref data.Claim.RemainingImages, -plannedImages);
                     string message = $"Could not find preset '{missing}'.";
                     // Continue-on-error (always set by /simple) skips the cell. The sheet keeps the other cells.
                     if (data.ContinueOnError)
@@ -214,6 +216,8 @@ public class GridGeneratorExtension : Extension
             bool variationStillRandom = variationWasMinusOne && ValueStillAuto(true, hasVariation, varNow, lockedVariation);
             bool variationApplies = thisParams.Get(T2IParamTypes.VariationSeedStrength, 0) > 0;
             GridCellSeedSplit split = PlanPerImageSeeds(thisParams.Get(T2IParamTypes.BatchSize, 1), data.RandomSeedPerGen, seedStillRandom, variationStillRandom, variationApplies);
+            // Presets can change between initial planning and dispatch. Count the batch actually sent.
+            Interlocked.Add(ref data.Claim.RemainingImages, split.Count - plannedImages);
             int iteration = runner.Iteration;
             Task StartOne(T2IParamInput runParams, int splitIndex)
             {
@@ -228,7 +232,8 @@ public class GridGeneratorExtension : Extension
                     }
                     data.AddOutput(frame);
                 }
-                Task t = Task.Run(() => T2IEngine.CreateImageTask(runParams, $"{iteration}", data.Claim, sendCell, setError, true,
+                Task t = Task.Run(() => T2IEngine.CreateCountedImageTask(runParams, $"{iteration}", data.Claim, sendCell, setError, true,
+                    runParams.Get(T2IParamTypes.BatchSize, 1),
                     (image, metadata) =>
                     {
                         string tileId = image.IsReal ? $"{runParams.GridPreviewCellId}:{iteration + outputIndex++}"
@@ -304,6 +309,7 @@ public class GridGeneratorExtension : Extension
             {
                 if (data.Claim.ShouldCancel)
                 {
+                    Interlocked.Add(ref data.Claim.RemainingImages, imageIndex - split.Count);
                     break;
                 }
                 if (imageIndex > 0)
@@ -332,6 +338,10 @@ public class GridGeneratorExtension : Extension
         {
             SwarmUIGridData data = runner.Grid.LocalData as SwarmUIGridData;
             data.Claim.Extend(runner.TotalRun, 0, 0, 0);
+            if (!data.DryRun)
+            {
+                Interlocked.Exchange(ref data.Claim.RemainingImages, PlanGridImageCount(runner, data.Session.User));
+            }
             data.AddOutput(BasicAPIFeatures.GetCurrentStatusRaw(data.Session));
             if (data.SaveConfig is not null && runner.Grid.OutputType == Grid.OutputyTypeEnum.WEB_PAGE)
             {
@@ -339,6 +349,47 @@ public class GridGeneratorExtension : Extension
                 LoadableHistoryList.TryRemove(data.Session.User.UserID, out _);
             }
         };
+    }
+
+    /// <summary>Counts the planned image batches for cells that will run, excluding the assembled sheet.</summary>
+    private static long PlanGridImageCount(GridRunner runner, User user)
+    {
+        string batchId = T2IParamTypes.BatchSize.Type.ID;
+        string presetsId = PresetsParameter.Type.ID;
+        string basePresets = runner.Params.Get(PresetsParameter, "");
+        List<T2IPreset> userPresets = null;
+        long total = 0;
+        foreach (SingleGridCall set in runner.Sets)
+        {
+            if (set.Skip)
+            {
+                continue;
+            }
+            string batch = set.Params.GetValueOrDefault(batchId);
+            string presets = set.Params.GetValueOrDefault(presetsId, basePresets);
+            if (!string.IsNullOrWhiteSpace(presets))
+            {
+                userPresets ??= user.GetAllPresets();
+                if (!TryResolvePresetCell(userPresets, presets, out List<T2IPreset> matches, out _))
+                {
+                    continue;
+                }
+                foreach (T2IPreset preset in matches)
+                {
+                    foreach ((string key, string value) in preset.ParamMap)
+                    {
+                        if (T2IParamTypes.CleanTypeName(key) == batchId)
+                        {
+                            batch = value;
+                        }
+                    }
+                }
+            }
+            int planned = int.TryParse(batch, out int size) && size > 0 ? size : 1;
+            (set.LocalData as GridCallData).PlannedImages = planned;
+            total += planned;
+        }
+        return total;
     }
 
     public override void OnInit()
@@ -615,6 +666,9 @@ public class GridGeneratorExtension : Extension
 
     public class GridCallData
     {
+        /// <summary>Images reserved for this cell before it is dispatched.</summary>
+        public int PlannedImages;
+
         public List<string> Replacements = [];
 
         public List<string> Additions = [];
@@ -643,6 +697,9 @@ public class GridGeneratorExtension : Extension
         public ConcurrentDictionary<string, MediaFile> GeneratedOutputs = new();
 
         public bool ContinueOnError = false;
+
+        /// <summary>Whether to prepare the grid without generating images.</summary>
+        public bool DryRun;
 
         public bool ShowOutputs = true;
 
@@ -716,6 +773,10 @@ public class GridGeneratorExtension : Extension
     {
         Utilities.QuickGC();
         using Session.GenClaim claim = session.Claim(gens: 1, jobKind: "grid");
+        if (dryRun)
+        {
+            Interlocked.Exchange(ref claim.RemainingImages, 0);
+        }
         bool socketAvailable = true;
         async Task send(JObject message, TimeSpan timeout)
         {
@@ -774,6 +835,7 @@ public class GridGeneratorExtension : Extension
             Claim = claim,
             MaxSimul = session.User.CalcMaxT2ISimultaneous,
             ContinueOnError = continueOnError,
+            DryRun = dryRun,
             ShowOutputs = showOutputs,
             SaveConfig = raw.TryGetValue("saveConfig", out JToken saveConfig) ? saveConfig as JObject : null,
             GridRows = gridRows,

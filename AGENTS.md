@@ -1182,6 +1182,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 - `src/Accounts/Session.cs`, `src/Text2Image/T2IEngine.cs`, `T2IParamInput.cs`, `src/WebAPI/T2IAPI.cs`, and the GridGenerator and MobileEnhancements extensions. **Simple live preview reattach (SB-55 B).** `WatchMyGenerationWS` sends the current job state and tile previews to an authorized owner. The hub samples the latest backend frames and releases buffered data when workflows end. Grid tiles use the cell, split run, and backend index within the job. Simple uses the watch stream when it lacks the original generation stream, and Images reads saved finals from history.
 
+- `src/Accounts/Session.cs`, `src/Text2Image/T2IEngine.cs`, `src/WebAPI/T2IAPI.cs`, and the GridGenerator and MobileEnhancements extensions. **Simple queue badge.** Generation and Grid Gen claims track their expected images through workflow completion. `GetMyGenerationStatus` sums those images across the user's sessions and retains the existing job count and IDs.
+
 - `src/wwwroot/js/genpage/gentab/presets.js` — **Classic preset sort (2026-11-27).** Default sorts by visible name with case-insensitive natural order within each star group. Folder names use the same order. Name, Path, and Reverse keep their existing behavior.
 
 - `src/Core/Program.cs`, `src/Accounts/SessionHandler.cs` — **early user database open (2026-11-24).** Startup opens the user database before temporary directory creation, settings writes, and background services. File access failures report the cause and refuse startup without running normal shutdown hooks. Session initialization remains at its existing startup point.
