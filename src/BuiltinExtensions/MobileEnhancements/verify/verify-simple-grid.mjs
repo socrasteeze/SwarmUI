@@ -160,7 +160,7 @@ await page.evaluate(() => {
 
 // ---- Registration and shape ----
 const registered = await page.evaluate(() => mUI.moreItems.map(item => item.label));
-check('Grid generate is registered as a More-tab row', registered.includes('Grid generate'), registered.join(','));
+check('Grid Generate is registered as a More-tab row', registered.includes('Grid Generate'), registered.join(','));
 
 await page.evaluate(() => mGrid.open());
 await page.waitForFunction(() => document.querySelectorAll('.m-grid-card').length > 0);

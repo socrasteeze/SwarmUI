@@ -96,7 +96,7 @@ class MApp {
         renderBackend();
         mState.onChange(renderBackend);
         addRow('Backend', backend);
-        let clear = mUI.el('button', 'm-more-item m-danger', 'Reset mobile client state');
+        let clear = mUI.el('button', 'm-more-item m-danger', 'Reset Mobile Client');
         clear.addEventListener('click', () => {
             mUI.confirm('Clear saved prompt, presets selection, and params?', () => {
                 localStorage.removeItem('m_client_state');
@@ -105,7 +105,7 @@ class MApp {
                 location.reload();
             });
         });
-        addRow('Reset mobile client state', clear);
+        addRow('Reset Mobile Client', clear);
         let hardRefresh = mUI.el('button', 'm-more-item', 'Clear Cache');
         hardRefresh.addEventListener('click', () => {
             mUI.confirm('Clear cached app files and reload?', () => {
@@ -137,7 +137,7 @@ class MApp {
         });
         addRow('Restart Server', restart);
         // Rescans models and LoRAs on the server and reloads this page's lists. Not Clear Cache, not
-        // Reset mobile client state, and not Restart Server: no confirm, no page reload.
+        // Reset Mobile Client, and not Restart Server: no confirm, no page reload.
         let refresh = mUI.el('button', 'm-more-item', 'Refresh');
         refresh.addEventListener('click', () => {
             if (mCreate.refreshModels) {

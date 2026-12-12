@@ -117,10 +117,10 @@ let labels = await freshPanel();
 check('no page errors while loading Simple scripts', pageErrors.length == 0, pageErrors.join(' | '));
 check('More has a Refresh row', labels.includes('Refresh'));
 check('Refresh is distinct from Clear Cache, Reset, and Restart',
-    labels.includes('Clear Cache') && labels.includes('Reset mobile client state') && labels.includes('Restart Server')
+    labels.includes('Clear Cache') && labels.includes('Reset Mobile Client') && labels.includes('Restart Server')
     && labels.filter(label => label == 'Refresh').length == 1);
 check('Refresh sorts with the other rows', labels.indexOf('Refresh') > labels.indexOf('Open Classic UI')
-    && labels.indexOf('Refresh') < labels.indexOf('Reset mobile client state'));
+    && labels.indexOf('Refresh') < labels.indexOf('Reset Mobile Client'));
 
 await page.evaluate(() => {
     window.__applied = [];

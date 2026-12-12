@@ -434,7 +434,7 @@ class MGrid {
         if (typeof mUI == 'undefined' || !mUI.registerMoreItem) {
             return;
         }
-        mUI.registerMoreItem('Grid generate', () => this.open());
+        mUI.registerMoreItem('Grid Generate', () => this.open());
     }
 
     /** Currently-selected values for one axis, always an array. */
