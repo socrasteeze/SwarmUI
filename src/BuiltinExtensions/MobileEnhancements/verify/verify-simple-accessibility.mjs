@@ -201,7 +201,11 @@ async function verifyCards(browser, name) {
         window.mGen = { onFrame: () => { } };
         Object.defineProperty(window, 'localStorage', { value: { getItem: () => null, setItem: () => { } } });
         window.permissions = { hasPermission: () => true };
-        window.genericRequest = () => { };
+        window.genericRequest = (route, args, done) => {
+            if (route == 'DescribeModel') {
+                done({ model: { name: args.modelName, title: 'Model', local: true } });
+            }
+        };
         window.mState = { params: {}, getLoras: () => [], setLoras: () => { }, changed: () => counts.changed++,
             isStarred: () => false, starredFirst: rows => rows, compatFirst: rows => rows, rowMatchesActive: () => true };
         window.MState = { sameModel: (a, b) => a == b };
@@ -227,10 +231,20 @@ async function verifyCards(browser, name) {
         mImages.renderMore();
     });
     await page.locator('#model-card').focus();
+    for (let key of ['Enter', 'Space']) {
+        await page.keyboard.press(key);
+        await page.getByRole('dialog', { name: 'Model Editor' }).waitFor();
+        await page.locator('.m-sheet.m-open .m-model-editor').waitFor();
+        check(`${name}: model ${key} opens the editor without selecting`, await page.evaluate(() => counts.changed == 0));
+        await page.keyboard.press('Escape');
+        await page.locator('.m-model-editor').waitFor({ state: 'detached' });
+    }
+    let add = page.getByRole('button', { name: 'Select checkpoint' });
+    await add.focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     let model = await page.evaluate(() => ({ ...counts, selected: mState.params.model, role: document.getElementById('model-card').getAttribute('role') }));
-    check(`${name}: model Enter and Space each select once`, model.changed == 2 && model.notes == 2 && model.selected == 'folder/Model.safetensors'
+    check(`${name}: quick-add Enter and Space each select once`, model.changed == 2 && model.notes == 2 && model.selected == 'folder/Model.safetensors'
         && model.role == 'button', JSON.stringify(model));
     await page.locator('.m-trigger-chip').focus();
     await page.keyboard.press('Enter');

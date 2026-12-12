@@ -1,6 +1,6 @@
 /** MobileEnhancements standalone client - Models tab.
- * Browse checkpoints and LoRAs via ListModels; tap a checkpoint to set it as the generation model, tap a
- * LoRA to add it to the active set. A local card with no real preview and no CivitAI model link in its
+ * Open the editor from a card, or use + to select a checkpoint or add a LoRA.
+ * A local card with no real preview and no CivitAI model link in its
  * description exposes Load CivitAI preview: hash lookup, then the first still image (or a video frame)
  * saved through SaveModelPreviewImage. That writes a JPEG beside the model and updates the preview cache
  * only. It does not call EditModelMetadata, so tags and the .swarm.json sidecar stay untouched. */
@@ -567,8 +567,7 @@ class MModels {
     /** Load CivitAI preview is only for a local card that still needs an image.
      * Hidden when a real preview is already present, or when the description already holds a CivitAI model
      * link (the same link guessCivitUrl reads). A trigger phrase, title, or author does not hide it: those
-     * often ship in the file, and the button only saves a preview. There is no card details sheet, so a
-     * card that already has a preview or that link does not grow a second control. */
+     * often ship in the file, and the button only saves a preview. */
     shouldOfferCivitaiPreview(model) {
         if (model.local === false || !this.canEditMetadata()) {
             return false;
@@ -579,7 +578,7 @@ class MModels {
         return true;
     }
 
-    /** One model card: preview, heading, subtitle, trigger phrase; tap = select (checkpoint) or add (LoRA).
+    /** One model card with separate editor, quick-add, favorite, and trigger actions.
      * Checkpoints stay file-name first; LoRAs prefer the metadata title - see mUI.modelLines.
      * Local models that still need a preview get Load CivitAI preview (stopPropagation so it does not select/add). */
     buildCard(model) {
@@ -610,6 +609,15 @@ class MModels {
             card.setAttribute('aria-label', `${card.getAttribute('aria-label')}. Incompatible with current model`);
         }
         let subtype = this.subtype;
+        let add = mUI.el('button', 'm-model-quick-add', '+');
+        add.type = 'button';
+        add.title = subtype == 'LoRA' ? 'Add LoRA' : 'Select checkpoint';
+        add.setAttribute('aria-label', add.title);
+        add.addEventListener('click', e => {
+            e.stopPropagation();
+            this.activateModel(model, subtype, card);
+        });
+        card.appendChild(add);
         let favorite = mState.isStarred(subtype, model.name);
         let star = mUI.el('button', 'm-model-favorite', favorite ? '\u2605' : '\u2606');
         star.type = 'button';
@@ -637,46 +645,400 @@ class MModels {
         if (this.subtype == 'Stable-Diffusion' && mState.params['model'] == model.name) {
             card.classList.add('m-selected');
         }
-        let activate = () => {
-            if (this.subtype == 'Stable-Diffusion') {
-                if (mState.setParam) {
-                    mState.setParam('model', model.name);
-                }
-                else {
-                    mState.params['model'] = model.name;
-                }
-                mState.changed();
-                mUI.note(`Model set: ${mUI.modelName(model.name)}`);
-                for (let other of this.grid.querySelectorAll('.m-model-card')) {
-                    other.classList.remove('m-selected');
-                }
-                card.classList.add('m-selected');
-            }
-            else {
-                let cur = mState.getLoras();
-                if (!cur.some(l => MState.sameModel(l.name, model.name))) {
-                    cur.push({ 'name': model.name, 'weight': model.lora_default_weight || 1 });
-                    mState.setLoras(cur);
-                }
-                mUI.note(`LoRA added: ${mUI.modelLines(model, true).primary}`);
-            }
-        };
         card.addEventListener('click', e => {
             if (e.target.closest('button, a, input, select, textarea')) {
                 return;
             }
-            activate();
+            this.openEditor(model, subtype);
         });
         card.addEventListener('keydown', e => {
             if (e.target == card && (e.key == 'Enter' || e.key == ' ')) {
                 e.preventDefault();
-                activate();
+                this.openEditor(model, subtype);
             }
         });
         if (card.querySelector('.m-trigger-more')) {
             this.scheduleTriggerFit();
         }
         return card;
+    }
+
+    /** Sets the checkpoint or adds the LoRA at its default weight, the former card action. */
+    activateModel(model, subtype, card) {
+        if (subtype == 'Stable-Diffusion') {
+            if (mState.setParam) {
+                mState.setParam('model', model.name);
+            }
+            else {
+                mState.params['model'] = model.name;
+            }
+            mState.changed();
+            mUI.note(`Model set: ${mUI.modelName(model.name)}`);
+            for (let other of this.grid.querySelectorAll('.m-model-card')) {
+                other.classList.remove('m-selected');
+            }
+            card.classList.add('m-selected');
+            return;
+        }
+        let cur = mState.getLoras();
+        if (!cur.some(l => MState.sameModel(l.name, model.name))) {
+            cur.push({ 'name': model.name, 'weight': model.lora_default_weight || 1 });
+            mState.setLoras(cur);
+        }
+        mUI.note(`LoRA added: ${mUI.modelLines(model, true).primary}`);
+    }
+
+    /** Opens the editor with a fresh, complete model description. */
+    openEditor(card, subtype) {
+        if (this.editorSaving) {
+            mUI.note('Saving model metadata…');
+            return;
+        }
+        let content = mUI.el('form', 'm-model-editor');
+        content.appendChild(mUI.el('div', 'm-sheet-title', 'Model Editor'));
+        let header = mUI.el('div', 'm-model-editor-header');
+        let thumb = mUI.modelThumb({ 'preview_image': card.preview_image || MModels.PlaceholderPreview }, 'm-model-editor-thumb');
+        thumb.alt = '';
+        header.append(thumb, mUI.el('div', '', card.name));
+        content.appendChild(header);
+        let fields = mUI.el('fieldset', 'm-model-editor-fields');
+        let inputs = {};
+        /** Adds a labeled field to the grid or import row. */
+        let field = (parent, key, label, tag = 'input', wide = false) => {
+            let wrapper = mUI.el('label', `m-model-editor-field${wide ? ' m-model-editor-wide' : ''}`, label);
+            let input = document.createElement(tag);
+            input.name = key;
+            if (tag == 'select') {
+                input.setAttribute('aria-label', label);
+            }
+            wrapper.appendChild(input);
+            parent.appendChild(wrapper);
+            inputs[key] = input;
+            return input;
+        };
+        let title = field(fields, 'title', 'Title');
+        field(fields, 'author', 'Author');
+        field(fields, 'trigger_phrase', 'Trigger Phrase', 'input', true);
+        field(fields, 'description', 'Description', 'textarea', true).rows = 3;
+        field(fields, 'usage_hint', 'Usage Hint');
+        if (subtype == 'LoRA') {
+            field(fields, 'lora_default_weight', 'Default LoRA Weight').inputMode = 'decimal';
+        }
+        field(fields, 'tags', 'Tags');
+        let architecture = field(fields, 'type', 'Architecture / Compat Class', 'select');
+        let imports = mUI.el('div', 'm-model-editor-import m-model-editor-wide');
+        let url = field(imports, 'civitai_url', 'Civitai URL');
+        url.inputMode = 'url';
+        let pull = mUI.el('button', 'm-edit-cancel-button', 'Pull Metadata');
+        let byHash = mUI.el('button', 'm-edit-cancel-button', 'By Hash');
+        pull.type = byHash.type = 'button';
+        imports.append(pull, byHash);
+        let replaceLabel = mUI.el('label', 'm-model-editor-replace m-model-editor-wide');
+        let replace = document.createElement('input');
+        replace.type = 'checkbox';
+        replaceLabel.append(replace, document.createTextNode('Use Civitai thumbnail'));
+        replaceLabel.hidden = true;
+        fields.append(imports, replaceLabel);
+        let status = mUI.el('div', 'm-model-editor-status', 'Loading model…');
+        status.setAttribute('role', 'status');
+        let actions = mUI.el('div', 'm-edit-actions');
+        let cancel = mUI.el('button', 'm-edit-cancel-button', 'Cancel');
+        cancel.type = 'button';
+        let save = mUI.el('button', 'm-edit-save-button', 'Save');
+        save.type = 'submit';
+        actions.append(cancel, save);
+        content.append(fields, status, actions);
+        let closed = false;
+        let draft = card;
+        let editable = false;
+        let importedImage = '';
+        let busy = true;
+        let close = mUI.openSheet(content, () => { closed = true; });
+        cancel.addEventListener('click', close);
+        /** Updates controls and status together for each asynchronous request. */
+        let setStatus = (message, pending = false) => {
+            busy = pending;
+            fields.disabled = save.disabled = busy || !editable;
+            status.textContent = message;
+        };
+        /** Populates editable fields from DescribeModel without defaulting missing data from the tile. */
+        let fill = model => {
+            for (let key of ['title', 'author', 'trigger_phrase', 'description', 'usage_hint', 'tags', 'lora_default_weight']) {
+                if (inputs[key]) {
+                    inputs[key].value = key == 'tags' && Array.isArray(model.tags) ? model.tags.join(', ') : (model[key] ?? '');
+                }
+            }
+            this.fillEditorArchitectures(architecture, model.architecture || '', subtype);
+            url.value = this.guessCivitUrl(model);
+            byHash.disabled = !model.hash && !/\.(safetensors|sft)$/i.test(model.name);
+        };
+        fill(card);
+        setStatus('Loading model…', true);
+        genericRequest('DescribeModel', { 'modelName': card.name, 'subtype': subtype }, data => {
+            if (closed) {
+                return;
+            }
+            if (!data.model) {
+                setStatus('Model details unavailable.');
+                return;
+            }
+            draft = data.model;
+            editable = draft.local !== false && this.canEditMetadata();
+            fill(draft);
+            if (draft.preview_image) {
+                thumb.src = draft.preview_image;
+            }
+            imports.hidden = !editable;
+            setStatus(editable ? '' : 'Read-only model');
+            if (editable && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+                requestAnimationFrame(() => {
+                    if (!closed && document.activeElement == content.parentElement) {
+                        title.focus({ preventScroll: true });
+                    }
+                });
+            }
+        }, 0, error => {
+            if (!closed) {
+                setStatus(error || 'Could not load model details.');
+            }
+        });
+        /** Loads Civitai values into the draft. Preview replacement requires a separate opt-in. */
+        let importMetadata = link => {
+            if (closed) {
+                return;
+            }
+            let [id, version] = this.parseCivitaiUrl(link);
+            if (!id && !version) {
+                setStatus('Enter a valid Civitai URL.');
+                return;
+            }
+            setStatus('Pulling metadata…', true);
+            this.fetchCivitaiMetadata(id, version, (metadata, _image, error, imageUrl) => {
+                if (closed) {
+                    return;
+                }
+                if (!metadata) {
+                    setStatus(error || 'Could not pull Civitai metadata.');
+                    return;
+                }
+                for (let key of ['title', 'author', 'trigger_phrase', 'description', 'usage_hint', 'tags']) {
+                    if (metadata[`modelspec.${key}`] != null) {
+                        inputs[key].value = metadata[`modelspec.${key}`];
+                    }
+                }
+                importedImage = imageUrl || '';
+                replace.checked = false;
+                replaceLabel.hidden = !importedImage;
+                setStatus('Metadata ready for review.');
+            }, false);
+        };
+        pull.addEventListener('click', () => importMetadata(url.value));
+        url.addEventListener('keydown', event => {
+            if (event.key == 'Enter') {
+                event.preventDefault();
+                pull.click();
+            }
+        });
+        byHash.addEventListener('click', () => {
+            setStatus('Searching by hash…', true);
+            let lookup = hash => {
+                if (closed) {
+                    return;
+                }
+                if (!hash) {
+                    setStatus('Model hash unavailable.');
+                    return;
+                }
+                this.searchCivitaiForHash(hash, link => {
+                    if (closed) {
+                        return;
+                    }
+                    if (link) {
+                        url.value = link;
+                        importMetadata(link);
+                    }
+                    else {
+                        setStatus('No Civitai match for this hash.');
+                    }
+                });
+            };
+            if (draft.hash) {
+                lookup(draft.hash);
+            }
+            else {
+                genericRequest('GetModelHash', { 'modelName': draft.name, 'subtype': subtype }, data => {
+                    draft.hash = data.hash;
+                    lookup(data.hash);
+                }, 0, error => {
+                    if (!closed) {
+                        setStatus(error || 'Could not get model hash.');
+                    }
+                });
+            }
+        });
+        content.addEventListener('submit', event => {
+            event.preventDefault();
+            if (busy || !editable || closed || this.editorSaving) {
+                return;
+            }
+            let payload = this.editorPayload(draft, subtype, inputs);
+            let fail = error => {
+                this.editorSaving = false;
+                if (!closed) {
+                    setStatus(error || 'Could not save model.');
+                }
+                else {
+                    mUI.warn('Could not save model.');
+                }
+            };
+            let submit = () => {
+                if (closed) {
+                    this.editorSaving = false;
+                    return;
+                }
+                setStatus('Saving model…', true);
+                this.saveEditorMetadata(draft, payload, () => {
+                    this.editorSaving = false;
+                    if (!closed) {
+                        close();
+                        let stars = this.grid?.querySelectorAll('.m-model-favorite') || [];
+                        for (let star of stars) {
+                            if (star.dataset.model == draft.name) {
+                                star.closest('.m-model-card').focus({ preventScroll: true });
+                                break;
+                            }
+                        }
+                    }
+                    mUI.note('Model metadata saved.');
+                }, fail);
+            };
+            this.editorSaving = true;
+            if (replace.checked && importedImage) {
+                setStatus('Loading thumbnail…', true);
+                genericRequest('ForwardImageRequest', { 'url': importedImage }, data => {
+                    if (!data.image?.startsWith('data:image/')) {
+                        fail('Civitai thumbnail unavailable.');
+                        return;
+                    }
+                    payload.preview_image = data.image;
+                    submit();
+                }, 0, fail);
+            }
+            else {
+                submit();
+            }
+        });
+    }
+
+    /** Offers the same subtype-compatible architecture IDs as the Classic editor. */
+    fillEditorArchitectures(select, current, subtype) {
+        let suffixes = subtype == 'LoRA' ? ['lora', 'lora-depth', 'lora-canny'] : ['', 'inpaint', 'tensorrt', 'depth', 'canny', 'kontext'];
+        let classes = mState.modelClasses || {};
+        let ids = Object.keys(classes).filter(id => suffixes.includes(id.includes('/') ? id.split('/').pop() : ''));
+        if (current && !ids.includes(current)) {
+            ids.push(current);
+        }
+        let label = id => classes[id]?.name || id;
+        ids.sort((a, b) => label(a).localeCompare(label(b)));
+        select.replaceChildren(new Option('Current / Unknown', ''));
+        for (let id of ids) {
+            select.appendChild(new Option(label(id), id));
+        }
+        select.value = current;
+    }
+
+    /** Builds the full metadata payload from the description and the edited fields. */
+    editorPayload(model, subtype, inputs) {
+        return {
+            'model': model.name,
+            'subtype': subtype,
+            'title': inputs.title.value,
+            'author': inputs.author.value,
+            'type': inputs.type.value || model.architecture || '',
+            'description': inputs.description.value,
+            'standard_width': model.standard_width || 0,
+            'standard_height': model.standard_height || 0,
+            'usage_hint': inputs.usage_hint.value,
+            'date': model.date ?? '',
+            'license': model.license ?? '',
+            'trigger_phrase': inputs.trigger_phrase.value,
+            'prediction_type': model.prediction_type ?? '',
+            'tags': inputs.tags.value,
+            'is_negative_embedding': model.is_negative_embedding ?? false,
+            'lora_default_weight': inputs.lora_default_weight?.value ?? model.lora_default_weight ?? '',
+            'lora_default_confinement': model.lora_default_confinement ?? ''
+        };
+    }
+
+    /** Saves via the standard endpoint, then reads back the server's normalized values. */
+    saveEditorMetadata(original, payload, done, fail) {
+        genericRequest('EditModelMetadata', payload, data => {
+            if (!data.success) {
+                fail('Could not save model.');
+                return;
+            }
+            let finish = model => {
+                this.applyEditorSave(model, payload.subtype);
+                done();
+            };
+            let fallback = () => {
+                let model = { ...original };
+                for (let key of ['title', 'author', 'description', 'usage_hint', 'trigger_phrase', 'lora_default_weight']) {
+                    model[key] = payload[key];
+                }
+                model.tags = payload.tags.split(',').map(tag => tag.trim()).filter(Boolean);
+                model.architecture = payload.type;
+                let modelClass = mState.modelClasses[model.architecture];
+                model.class = modelClass?.name || original.class;
+                model.compat_class = modelClass?.compat_class || original.compat_class;
+                model.preview_image = payload.preview_image || original.preview_image;
+                finish(model);
+            };
+            genericRequest('DescribeModel', { 'modelName': payload.model, 'subtype': payload.subtype }, result => {
+                if (result.model) {
+                    finish(result.model);
+                }
+                else {
+                    fallback();
+                }
+            }, 0, fallback);
+        }, 0, fail);
+    }
+
+    /** Updates the inventory, picker caches, and visible Models results from a confirmed save. */
+    applyEditorSave(model, subtype) {
+        mState.updateModelArchitecture(subtype, model.name, model.architecture || '');
+        let patch = list => {
+            let row = (list || []).find(entry => entry.name == model.name);
+            if (row) {
+                Object.assign(row, model);
+                row._mSearchText = null;
+            }
+        };
+        if (subtype == 'LoRA') {
+            mCreate.mergeLoraMetadata([model]);
+            for (let result of (mCreate.loraFolderCache?.values() || [])) {
+                patch(result.files);
+            }
+        }
+        else {
+            patch(mCreate.modelList);
+        }
+        if (this.subtype == subtype && this.grid) {
+            patch(this.folderServerFiles);
+            patch(this.folderModels);
+            patch(this.pageModels);
+            this.updateArchitectures();
+            if (this.showingSearch) {
+                this.paintSearch();
+            }
+            else {
+                let sorted = MCreate.sortModels(this.folderModels, this.sortSetting());
+                this.folderModels = mState.compatFirst(mState.starredFirst(sorted, subtype), subtype);
+                this.renderPage();
+            }
+        }
+        mState.changed();
     }
 
     /** Coalesces one measurement so more appears only when the two-line clamp still hides text. */
@@ -857,48 +1219,30 @@ class MModels {
         });
     }
 
-    /** Parses model id + version id from a civitai.red / civitai.com models URL. */
+    /** Parses model and version IDs from the same Civitai URL forms as Classic. */
     parseCivitaiUrl(url) {
-        url = (url || '').trim();
-        if (url.startsWith('https://civitai.com/')) {
-            url = `https://civitai.red/${url.substring('https://civitai.com/'.length)}`;
+        let parsed;
+        try {
+            parsed = new URL(url);
         }
-        if (url.startsWith('https://civitai.green/')) {
-            url = `https://civitai.red/${url.substring('https://civitai.green/'.length)}`;
-        }
-        let prefix = 'https://civitai.red/';
-        if (!url.startsWith(prefix)) {
+        catch {
             return [null, null];
         }
-        let rest = url.substring(prefix.length);
-        let parts = typeof splitWithTail == 'function' ? splitWithTail(rest, '/', 4) : rest.split('/');
-        if (parts.length >= 2 && parts[0] == 'models') {
-            let idPart = parts[1];
-            let q = idPart.indexOf('?');
-            if (q >= 0) {
-                let id = idPart.substring(0, q);
-                let query = idPart.substring(q + 1);
-                let versMatch = query.match(/(?:^|&)modelVersionId=([^&]+)/);
-                return [id, versMatch ? versMatch[1] : null];
-            }
-            if (parts.length >= 3 && parts[2].startsWith('?')) {
-                let versMatch = parts[2].substring(1).match(/(?:^|&)modelVersionId=([^&]+)/);
-                return [idPart, versMatch ? versMatch[1] : null];
-            }
-            if (parts.length >= 3) {
-                let sub = typeof splitWithTail == 'function' ? splitWithTail(parts[2], '?modelVersionId=', 2) : parts[2].split('?modelVersionId=');
-                if (sub.length == 2) {
-                    return [idPart, sub[1]];
-                }
-            }
-            return [idPart, null];
+        if (parsed.protocol != 'https:' || !['civitai.red', 'civitai.com', 'civitai.green'].includes(parsed.host)) {
+            return [null, null];
         }
-        return [null, null];
+        let model = parsed.pathname.match(/^\/models\/(\d+)(\/|$)/);
+        if (model) {
+            let version = parsed.searchParams.get('modelVersionId');
+            return !version || /^\d+$/.test(version) ? [model[1], version] : [null, null];
+        }
+        let version = parsed.pathname.match(/^\/api\/(?:v1\/model-versions|download\/models)\/(\d+)\/?$/);
+        return [null, version ? version[1] : null];
     }
 
     /** Fetches models/{id}, picks the matching version, and returns the first still-image URL
      * (or a video-frame data URL). Does not write metadata. */
-    fetchCivitaiMetadata(id, versId, callback) {
+    fetchCivitaiMetadata(id, versId, callback, allowVideoPreview = true) {
         let doError = (msg) => callback(null, null, msg);
         let loadByVersOnly = () => {
             genericRequest('ForwardMetadataRequest', { 'url': `https://civitai.red/api/v1/model-versions/${versId}` }, (rawData) => {
@@ -907,7 +1251,7 @@ class MModels {
                     doError();
                     return;
                 }
-                this.fetchCivitaiMetadata(vers.modelId, versId, callback);
+                this.fetchCivitaiMetadata(vers.modelId, versId, callback, allowVideoPreview);
             }, 0, () => doError());
         };
         if (!id && versId) {
@@ -923,9 +1267,11 @@ class MModels {
             let rawVersion = rawData.modelVersions[0];
             if (versId) {
                 let matched = rawData.modelVersions.find(v => String(v.id) == String(versId));
-                if (matched) {
-                    rawVersion = matched;
+                if (!matched) {
+                    doError('Civitai version not found.');
+                    return;
                 }
+                rawVersion = matched;
             }
             let url = versId
                 ? `https://civitai.red/models/${id}?modelVersionId=${versId}`
@@ -954,7 +1300,7 @@ class MModels {
                 return;
             }
             let videos = rawVersion.images ? rawVersion.images.filter(img => img.type == 'video') : [];
-            if (videos.length > 0) {
+            if (allowVideoPreview && videos.length > 0) {
                 this.previewFromCivitaiVideo(videos[0].url, (frame) => applyPreview(frame, ''));
                 return;
             }

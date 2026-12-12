@@ -127,6 +127,18 @@ class MState {
         this.folderCompatCache = null;
     }
 
+    /** Updates one described model's architecture and invalidates the derived compatibility maps. */
+    updateModelArchitecture(subtype, name, architecture) {
+        let rows = this.models[subtype] || [];
+        let entry = rows.find(row => row[0] == name) || rows.find(row => MState.sameModel(row[0], name));
+        if (entry && entry[1] != architecture) {
+            entry[1] = architecture;
+            delete this.compatCache[subtype];
+            delete this.archIdCache[subtype];
+            this.folderCompatCache = null;
+        }
+    }
+
     /** The selected model's native side length, via its model class's standard width. 0 when unknown. */
     modelNativeSize(modelName) {
         if (!modelName) {

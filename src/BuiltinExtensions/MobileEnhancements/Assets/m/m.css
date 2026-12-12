@@ -112,7 +112,7 @@ html:has(.m-body) {
 /* Shared buttons. Keep text overflow and row sizing in the individual layouts. */
 .m-seed-random, .m-seg-button, .m-ratio-button, .m-picker-button, .m-wide-button,
 .m-prompt-image-add, .m-frame-paste, .m-refresh-button, .m-lora-sort-reverse,
-.m-models-sort-reverse, .m-model-favorite, .m-model-civitai-btn, .m-pagination-button,
+.m-models-sort-reverse, .m-model-favorite, .m-model-quick-add, .m-model-civitai-btn, .m-pagination-button,
 .m-coach-pill, .m-coach-profile-choice, .m-coach-mode-choice, .m-coach-apply-button,
 .m-coach-undo-button, .m-coach-lora-insert, .m-coach-role-choice, .m-coach-custom-save,
 .m-enhance-pill, .m-enhance-apply, .m-enhance-secondary, .m-interrupt-button,
@@ -1288,14 +1288,27 @@ details[open] > summary > .m-caret,
     font-size: var(--m-label);
     padding-left: var(--m-sm);
 }
-/* On a Models-tab card the star rides the top corner of the thumbnail instead of sitting in the row
-   (.m-model-card carries the position: relative this anchors to). */
-.m-model-favorite {
+/* The two thumbnail controls occupy opposite corners. */
+.m-model-favorite,
+.m-model-quick-add {
     position: absolute;
     top: var(--m-sm);
-    right: var(--m-sm);
     width: var(--m-touch);
     height: var(--m-touch);
+    z-index: 1;
+}
+.m-model-favorite {
+    right: var(--m-sm);
+}
+.m-model-quick-add {
+    left: var(--m-sm);
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    color: var(--emphasis);
+    font-size: 1.375rem;
+    font-weight: 600;
 }
 .m-model-favorite[aria-pressed="true"] {
     color: var(--emphasis);
@@ -2672,6 +2685,82 @@ details[open] > summary > .m-caret,
     display: flex;
     flex-direction: column;
 }
+.m-sheet:has(> .m-model-editor) {
+    max-width: 42rem;
+    margin-inline: auto;
+}
+.m-model-editor-header {
+    display: flex;
+    align-items: center;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
+    overflow-wrap: anywhere;
+}
+.m-model-editor-thumb {
+    width: 3rem;
+    height: 3rem;
+    flex: 0 0 auto;
+    object-fit: cover;
+    border-radius: var(--m-radius);
+    background: var(--m-field);
+}
+.m-model-editor-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--m-gap);
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+}
+.m-model-editor-wide {
+    grid-column: 1 / -1;
+}
+.m-model-editor-field {
+    display: grid;
+    gap: var(--m-xs);
+    min-width: 0;
+    margin: 0;
+    color: var(--text-soft);
+    font-size: var(--m-caption);
+}
+.m-model-editor-field > :is(input, select, textarea) {
+    width: 100%;
+    min-width: 0;
+    font-size: 16px;
+}
+.m-model-editor-field > textarea {
+    min-height: 4em;
+    padding: var(--m-sm) var(--m-gap);
+    resize: vertical;
+}
+.m-model-editor-import {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--m-sm);
+}
+.m-model-editor-import > label {
+    flex: 1 1 13rem;
+}
+.m-model-editor-import > button {
+    flex: 0 0 auto;
+}
+.m-model-editor-import[hidden] {
+    display: none;
+}
+.m-model-editor-replace {
+    display: flex;
+    align-items: center;
+    gap: var(--m-sm);
+}
+.m-model-editor-replace[hidden], .m-model-editor-status:empty {
+    display: none;
+}
+.m-model-editor-status {
+    margin-top: var(--m-gap);
+    color: var(--text-soft);
+    overflow-wrap: anywhere;
+}
 .m-model-civitai-name {
     font-size: var(--m-label);
     margin-bottom: var(--m-gap);
@@ -2822,7 +2911,8 @@ details[open] > summary > .m-caret,
    fold. Sticky pins them to the sheet's visible bottom edge while the rest scrolls behind them. Sticky stops at
    the sheet's bottom padding, so the shadow paints that strip in the panel color; the bar is the sheet's last
    child, so the shadow only ever covers that padding. */
-.m-preset-sheet > .m-edit-actions {
+.m-preset-sheet > .m-edit-actions,
+.m-model-editor > .m-edit-actions {
     position: sticky;
     bottom: 0;
     z-index: 1;
