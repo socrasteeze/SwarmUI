@@ -82,7 +82,7 @@ class MModels {
         this.sortRow = mUI.el('div', 'm-models-sort');
         this.sortSelect = document.createElement('select');
         this.sortSelect.className = 'm-sort-select';
-        this.sortSelect.setAttribute('aria-label', 'Sort Models');
+        this.sortSelect.setAttribute('aria-label', 'Sort models');
         for (let entry of MModels.SortModes) {
             let option = document.createElement('option');
             option.value = entry[0];
@@ -199,7 +199,7 @@ class MModels {
         this.sortSelect.value = sort.mode;
         this.sortReverse.classList.toggle('m-selected', sort.reverse);
         this.sortReverse.setAttribute('aria-pressed', sort.reverse ? 'true' : 'false');
-        this.search.placeholder = isLora ? 'Search all LoRAs' : 'Search all checkpoints';
+        this.search.placeholder = isLora ? 'Search LoRAs' : 'Search checkpoints';
         this.updateArchitectures();
         if (this.search.value.trim() || this.architectureFilters[this.subtype]) {
             this.breadcrumb.style.display = 'none';
@@ -251,7 +251,7 @@ class MModels {
         this.folderModels = mState.compatFirst(mState.starredFirst(this.folderServerFiles, this.subtype), this.subtype);
         this.updateArchitectures();
         if (this.folderModels.length == 0) {
-            this.grid.appendChild(mUI.el('div', 'm-strip-empty', 'No models here.'));
+            this.grid.appendChild(mUI.el('div', 'm-strip-empty', 'No models.'));
             this.pager.hidden = true;
             return;
         }
@@ -326,7 +326,7 @@ class MModels {
         this.architectureSelect.innerHTML = '';
         let all = document.createElement('option');
         all.value = '';
-        all.textContent = 'All Architectures';
+        all.textContent = 'All architectures';
         this.architectureSelect.appendChild(all);
         for (let architecture of [...architectures].sort((a, b) => label(a).localeCompare(label(b)))) {
             let option = document.createElement('option');
@@ -597,7 +597,10 @@ class MModels {
             card.appendChild(thumb);
         }
         else {
-            card.appendChild(mUI.el('div', 'm-model-card-placeholder', 'No Preview'));
+            let placeholder = mUI.el('div', 'm-model-card-placeholder');
+            placeholder.setAttribute('role', 'img');
+            placeholder.setAttribute('aria-label', 'No preview');
+            card.appendChild(placeholder);
         }
         card.title = [model.title, model.name, model.author, model.trigger_phrase].filter(Boolean).join('\n');
         card.setAttribute('aria-label', card.title.replace(/\n/g, '. '));

@@ -107,9 +107,9 @@ class MImageEdit {
         this.wrap = wrap;
 
         let controls = mUI.el('div', 'm-edit-controls');
-        let rotateButton = mUI.el('button', 'm-edit-tool-button', '⟳ Rotate');
-        let flipButton = mUI.el('button', 'm-edit-tool-button', '⇄ Flip');
-        let undoButton = mUI.el('button', 'm-edit-tool-button', '↺ Undo');
+        let rotateButton = mUI.el('button', 'm-edit-tool-button', 'Rotate');
+        let flipButton = mUI.el('button', 'm-edit-tool-button', 'Flip');
+        let undoButton = mUI.el('button', 'm-edit-tool-button', 'Undo');
         for (let button of [rotateButton, flipButton, undoButton]) {
             button.disabled = true;
         }
@@ -121,7 +121,8 @@ class MImageEdit {
         // Free rotation, incremental. The readout is the reset: it shows the accumulated angle and taps back
         // to 0, which beats a fourth button in the row and gives the number something to do.
         let angleRow = mUI.el('div', 'm-edit-angle-row');
-        angleRow.appendChild(mUI.el('span', 'm-edit-angle-label', 'Angle'));
+        angleRow.setAttribute('role', 'group');
+        angleRow.setAttribute('aria-label', 'Rotation angle');
         let step = MImageEdit.FreeRotateStepDegrees;
         let angleDownButton = mUI.el('button', 'm-edit-angle-button', '↺');
         angleDownButton.setAttribute('aria-label', `Rotate counter-clockwise by ${step} degrees`);

@@ -342,6 +342,7 @@ class MEnhance {
     buildPill() {
         let pill = mUI.el('button', 'm-enhance-pill');
         pill.type = 'button';
+        pill.setAttribute('aria-haspopup', 'dialog');
         pill.addEventListener('click', () => this.open());
         this.pillEl = pill;
         this.renderPill();
@@ -367,7 +368,7 @@ class MEnhance {
         this.pillEl.disabled = false;
         this.pillEl.classList.remove('m-enhance-pill-busy');
         this.pillEl.removeAttribute('aria-busy');
-        this.pillEl.textContent = this.buttonEnabled ? 'Enhance \u203A' : 'Enhance \u00B7 No Profile \u203A';
+        this.pillEl.textContent = this.buttonEnabled ? 'Enhance' : 'Enhance \u00B7 No Profile';
         this.pillEl.title = this.buttonReason;
         this.pillEl.classList.toggle('m-enhance-pill-disabled', !this.buttonEnabled);
     }
@@ -628,6 +629,7 @@ class MEnhance {
             return;
         }
         let content = mUI.el('div', 'm-enhance-sheet');
+        content.setAttribute('aria-label', 'Prompt Enhance');
         content.appendChild(mUI.el('div', 'm-enhance-title', 'Prompt Enhance'));
         let status = mUI.el('div', 'm-enhance-status', 'Enhancing...');
         content.appendChild(status);
@@ -638,6 +640,7 @@ class MEnhance {
         modeRow.appendChild(mUI.el('label', 'm-enhance-label', 'Mode'));
         let writeSelect = document.createElement('select');
         writeSelect.className = 'm-enhance-select';
+        writeSelect.setAttribute('aria-label', 'Mode');
         this.fillWriteModeSelect(writeSelect);
         modeRow.appendChild(writeSelect);
         controls.appendChild(modeRow);
@@ -646,6 +649,7 @@ class MEnhance {
         profileRow.appendChild(mUI.el('label', 'm-enhance-label', 'Profile'));
         let profileSelect = document.createElement('select');
         profileSelect.className = 'm-enhance-select';
+        profileSelect.setAttribute('aria-label', 'Profile');
         this.fillProfileSelect(profileSelect);
         profileRow.appendChild(profileSelect);
         controls.appendChild(profileRow);
@@ -654,6 +658,7 @@ class MEnhance {
         strengthRow.appendChild(mUI.el('label', 'm-enhance-label', 'Strength'));
         let strengthSelect = document.createElement('select');
         strengthSelect.className = 'm-enhance-select';
+        strengthSelect.setAttribute('aria-label', 'Strength');
         for (let entry of [['faithful', 'Faithful'], ['expand', 'Expand'], ['full', 'Full Scene']]) {
             let option = document.createElement('option');
             option.value = entry[0];
@@ -669,6 +674,7 @@ class MEnhance {
         writerRow.appendChild(mUI.el('label', 'm-enhance-label', 'Writer'));
         let writerSelect = document.createElement('select');
         writerSelect.className = 'm-enhance-select';
+        writerSelect.setAttribute('aria-label', 'Writer');
         this.endpointSelect = writerSelect;
         this.fillWriterSelect();
         writerRow.appendChild(writerSelect);
@@ -678,6 +684,7 @@ class MEnhance {
         let preview = document.createElement('textarea');
         preview.className = 'm-enhance-preview';
         preview.rows = 6;
+        preview.setAttribute('aria-label', 'Enhanced prompt');
         preview.readOnly = true;
         content.appendChild(preview);
 
@@ -694,6 +701,7 @@ class MEnhance {
         let actions = mUI.el('div', 'm-enhance-actions');
         let applyBtn = mUI.el('button', 'm-enhance-apply m-enhance-apply-disabled', 'Apply');
         applyBtn.type = 'button';
+        applyBtn.setAttribute('aria-disabled', 'true');
         let keepBtn = mUI.el('button', 'm-enhance-secondary', 'Keep Original');
         keepBtn.type = 'button';
         let closeBtn = mUI.el('button', 'm-enhance-secondary', 'Close');
@@ -868,6 +876,7 @@ class MEnhance {
             return;
         }
         this.sheet.applyBtn.classList.toggle('m-enhance-apply-disabled', !enabled);
+        this.sheet.applyBtn.setAttribute('aria-disabled', String(!enabled));
     }
 
 

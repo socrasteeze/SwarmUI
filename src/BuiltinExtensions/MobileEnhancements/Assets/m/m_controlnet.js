@@ -240,7 +240,9 @@ class MControlNet {
     /** Builds the compact Anima panel using the existing upload, paste, and server-browser slot implementation. */
     build() {
         this.wrap = mUI.el('details', 'm-neg-wrap m-controlnet');
-        this.wrap.appendChild(mUI.el('summary', 'm-neg-summary', 'ControlNet'));
+        let summary = mUI.el('summary', 'm-neg-summary', 'ControlNet');
+        summary.appendChild(mUI.caret());
+        this.wrap.appendChild(summary);
         this.preset = this.select('Control Preset', () => {
             mState.control.selection = this.preset.value;
             mState.control.values = {};
@@ -361,7 +363,7 @@ class MControlNet {
         this.prepared.disabled = !config.enabled;
         this.slot.hidden = !config.enabled;
         this.notice.textContent = config.enabled ? (config.error || (!state.image ? 'Add a control image.' : ''))
-            : (entries.length == 2 ? 'No compatible controls are available on this backend. Refresh after the backend starts.' : '');
+            : (entries.length == 2 ? 'No compatible controls on this backend' : '');
         if (config.enabled && !this.wasEnabled) {
             this.wrap.open = true;
         }

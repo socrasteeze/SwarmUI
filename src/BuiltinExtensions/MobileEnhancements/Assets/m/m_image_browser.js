@@ -181,6 +181,7 @@ class MImageBrowser {
         favorites.appendChild(saveRootBtn);
         let rootsBtn = mUI.el('button', 'm-imgbrowser-tool', 'Edit');
         rootsBtn.type = 'button';
+        rootsBtn.title = 'Edit favorites';
         favorites.appendChild(rootsBtn);
         content.appendChild(favorites);
         let navigation = mUI.el('div', 'm-imgbrowser-navigation');
@@ -235,12 +236,14 @@ class MImageBrowser {
         content.appendChild(searchRow);
         let body = mUI.el('div', 'm-imgbrowser-body');
         let foldersPanel = mUI.el('div', 'm-imgbrowser-folders-panel');
-        foldersPanel.appendChild(mUI.el('div', 'm-imgbrowser-panel-title', 'Folders'));
+        foldersPanel.setAttribute('role', 'group');
+        foldersPanel.setAttribute('aria-label', 'Folders');
         let foldersList = mUI.el('div', 'm-imgbrowser-folders');
         foldersPanel.appendChild(foldersList);
         body.appendChild(foldersPanel);
         let imagesPanel = mUI.el('div', 'm-imgbrowser-images-panel');
-        imagesPanel.appendChild(mUI.el('div', 'm-imgbrowser-panel-title', 'Images'));
+        imagesPanel.setAttribute('role', 'group');
+        imagesPanel.setAttribute('aria-label', 'Images');
         let grid = mUI.el('div', 'm-imgbrowser-grid');
         imagesPanel.appendChild(grid);
         body.appendChild(imagesPanel);
@@ -398,8 +401,7 @@ class MImageBrowser {
                 row.type = 'button';
                 row.title = folder.name || folder;
                 row.appendChild(mUI.el('span', 'm-imgbrowser-folder-name', folder.name || folder));
-                let chevron = mUI.el('span', 'm-imgbrowser-folder-chevron', '\u203A');
-                chevron.setAttribute('aria-hidden', 'true');
+                let chevron = mUI.caret('m-imgbrowser-folder-chevron');
                 row.appendChild(chevron);
                 row.addEventListener('click', () => {
                     if (this.source == 'machine') {
@@ -843,6 +845,7 @@ class MImageBrowser {
                     roots[i].path = pathInput.value;
                 });
                 let remove = mUI.el('button', 'm-imgbrowser-tool m-imgbrowser-root-remove', '\u00D7');
+                remove.setAttribute('aria-label', 'Remove favorite');
                 remove.addEventListener('click', () => {
                     roots.splice(i, 1);
                     render();

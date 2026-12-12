@@ -34,6 +34,13 @@ class MUI {
         return elem;
     }
 
+    /** Creates the decorative indicator for a disclosure control. */
+    caret(extraClass = '') {
+        let caret = this.el('span', extraClass ? 'm-caret ' + extraClass : 'm-caret');
+        caret.setAttribute('aria-hidden', 'true');
+        return caret;
+    }
+
     /** File-name stem of a model: folders and extension stripped. Used as the checkpoint heading, and as
      * the LoRA subtitle when a metadata title is taking the heading. */
     modelName(name) {
@@ -132,7 +139,7 @@ class MUI {
         return text;
     }
 
-    /** The tappable trigger chip. expandable adds more/less for a Models-tab card.
+    /** The tappable trigger chip. expandable adds a disclosure for a Models-tab card.
      * more toggles the full phrase inside the card and does not call onTrigger. */
     triggerChip(trigger, shown, onTrigger, expandable) {
         let button = this.el('button', 'm-trigger-chip');
@@ -155,11 +162,13 @@ class MUI {
         }
         let wrap = this.el('div', 'm-trigger-block');
         wrap.appendChild(button);
-        let more = this.el('button', 'm-trigger-more', 'more');
+        let more = this.el('button', 'm-trigger-more');
+        more.appendChild(this.caret());
         more.type = 'button';
         more.setAttribute('aria-expanded', 'false');
         more.setAttribute('aria-controls', label.id);
         more.setAttribute('aria-label', 'Show full trigger');
+        more.title = 'Show full trigger';
         if (shown != trigger) {
             more.dataset.force = '1';
         }
@@ -172,9 +181,9 @@ class MUI {
             let open = !wrap.classList.contains('m-trigger-open');
             wrap.classList.toggle('m-trigger-open', open);
             label.textContent = open ? `+ ${trigger}` : `+ ${shown}`;
-            more.textContent = open ? 'less' : 'more';
             more.setAttribute('aria-expanded', open ? 'true' : 'false');
-            more.setAttribute('aria-label', open ? 'Hide full trigger' : 'Show full trigger');
+            more.title = open ? 'Hide full trigger' : 'Show full trigger';
+            more.setAttribute('aria-label', more.title);
         });
         wrap.appendChild(more);
         return wrap;
@@ -183,7 +192,7 @@ class MUI {
     /** Most phrases a model row shows from a trigger phrase. */
     static TriggerPreviewPhrases = 6;
 
-    /** Ids for Models-tab trigger text, so more/less can name the phrase it toggles. */
+    /** Ids for Models-tab trigger text, so the disclosure can name the phrase it toggles. */
     static triggerTextSeq = 0;
 
     /** Most characters a model row shows from a trigger phrase. */
@@ -249,6 +258,7 @@ class MUI {
         let btn = this.el('button', 'm-nav-item');
         btn.dataset.mdest = name;
         let iconSpan = this.el('span', 'm-nav-icon', icon);
+        iconSpan.setAttribute('aria-hidden', 'true');
         btn.appendChild(iconSpan);
         btn.appendChild(document.createTextNode(label));
         nav.appendChild(btn);
@@ -285,6 +295,11 @@ class MUI {
         }
         for (let btn of document.querySelectorAll('.m-nav-item')) {
             btn.classList.toggle('m-nav-active', btn.dataset.mdest == name);
+            btn.setAttribute('aria-current', btn.dataset.mdest == name ? 'page' : 'false');
+        }
+        let more = document.querySelector('.m-header-link[href="#more"]');
+        if (more) {
+            more.setAttribute('aria-current', name == 'more' ? 'page' : 'false');
         }
         let tab = this.tabs[name];
         let panel = document.querySelector(`.m-panel[data-mtab="${name}"]`);
@@ -432,7 +447,7 @@ class MUI {
             if (e.key != 'Tab') {
                 return;
             }
-            let focusable = [...sheet.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            let focusable = [...sheet.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary:first-child, [tabindex]:not([tabindex="-1"])')]
                 .filter(elem => elem.offsetParent !== null);
             if (focusable.length == 0) {
                 e.preventDefault();

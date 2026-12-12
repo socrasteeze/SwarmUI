@@ -96,7 +96,7 @@ class MApp {
         renderBackend();
         mState.onChange(renderBackend);
         addRow('Backend', backend);
-        let clear = mUI.el('button', 'm-more-item', 'Reset mobile client state');
+        let clear = mUI.el('button', 'm-more-item m-danger', 'Reset mobile client state');
         clear.addEventListener('click', () => {
             mUI.confirm('Clear saved prompt, presets selection, and params?', () => {
                 localStorage.removeItem('m_client_state');
@@ -108,7 +108,7 @@ class MApp {
         addRow('Reset mobile client state', clear);
         let hardRefresh = mUI.el('button', 'm-more-item', 'Clear Cache');
         hardRefresh.addEventListener('click', () => {
-            mUI.confirm('Delete the cached app files and reload? Your prompt and settings are kept.', () => {
+            mUI.confirm('Clear cached app files and reload?', () => {
                 this.hardRefresh();
             });
         });
@@ -121,7 +121,7 @@ class MApp {
         // row, the only way to do that from a phone was the desktop-oriented Server tab on the genpage.
         // Permission is checked at click rather than at build, matching the TagDex sheet: hasPermission()
         // fails OPEN before the session lands, and this panel can be built by a #more deep link before then.
-        let restart = mUI.el('button', 'm-more-item', 'Restart Server');
+        let restart = mUI.el('button', 'm-more-item m-danger', 'Restart Server');
         restart.addEventListener('click', () => {
             if (typeof permissions != 'undefined' && !permissions.hasPermission('restart')) {
                 mUI.warn('You do not have permission to restart the server.');
@@ -129,8 +129,8 @@ class MApp {
             }
             // Says "interrupts" rather than "may interrupt" when there is actually queued work, because the
             // cost of this is entirely about what is in flight right now.
-            let queued = mGen.queueTotal > 0 ? `This interrupts ${mGen.queueTotal} queued/running generation(s). ` : '';
-            mUI.confirm(`Restart the SwarmUI server? ${queued}The app reloads when the server returns.`, () => {
+            let queued = mGen.queueTotal > 0 ? ` This interrupts ${mGen.queueTotal} queued/running generation(s).` : '';
+            mUI.confirm(`Restart the SwarmUI server?${queued}`, () => {
                 this.restartServer(restart);
             });
         });

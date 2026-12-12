@@ -521,8 +521,7 @@ class MGrid {
             let head = mUI.el('summary', 'm-grid-card-head');
             // The native disclosure marker is hidden. This chevron is the visible open/closed affordance.
             // The summary itself is still the toggle, so keyboard and screen-reader behavior stays native.
-            let chevron = mUI.el('span', 'm-grid-card-chevron');
-            chevron.setAttribute('aria-hidden', 'true');
+            let chevron = mUI.caret('m-grid-card-chevron');
             head.appendChild(chevron);
             head.appendChild(mUI.el('span', 'm-grid-card-name', axis.label));
             let summary = mUI.el('span', 'm-grid-card-summary');

@@ -45,6 +45,7 @@ class MImages {
         let bar = mUI.el('div', 'm-images-bar');
         this.sortSelect = document.createElement('select');
         this.sortSelect.className = 'm-sort-select';
+        this.sortSelect.setAttribute('aria-label', 'Sort images');
         for (let label in MImages.SortModes) {
             let opt = document.createElement('option');
             opt.value = label;
@@ -59,6 +60,7 @@ class MImages {
         });
         bar.appendChild(this.sortSelect);
         let refreshButton = mUI.el('button', 'm-refresh-button', '⟳');
+        refreshButton.setAttribute('aria-label', 'Refresh images');
         refreshButton.addEventListener('click', () => this.refresh());
         bar.appendChild(refreshButton);
         panel.appendChild(bar);
@@ -66,6 +68,7 @@ class MImages {
         this.search.type = 'search';
         this.search.className = 'm-images-search';
         this.search.placeholder = 'Search images';
+        this.search.setAttribute('aria-label', 'Search images');
         this.search.addEventListener('input', () => {
             clearTimeout(this.searchTimer);
             this.listVersion++;
@@ -248,6 +251,7 @@ class MImages {
         });
         if (this.folder != '') {
             let up = mUI.el('button', 'm-folder-chip m-folder-up', '←');
+            up.setAttribute('aria-label', 'Parent folder');
             up.addEventListener('click', () => {
                 this.folder = this.folder.includes('/') ? this.folder.substring(0, this.folder.lastIndexOf('/')) : '';
                 this.refresh(true);
@@ -291,7 +295,7 @@ class MImages {
             this.grid.appendChild(tile);
         }
         if (this.entries.length == 0) {
-            this.grid.appendChild(mUI.el('div', 'm-strip-empty m-images-empty', this.search && this.search.value.trim() ? 'No images match that search.' : 'No images here.'));
+            this.grid.appendChild(mUI.el('div', 'm-strip-empty m-images-empty', this.search && this.search.value.trim() ? 'No matching images.' : 'No images.'));
         }
         let pages = Math.max(1, Math.ceil(this.total / MImages.PageSize));
         if (this.pageStatus) {
@@ -505,7 +509,7 @@ class MImages {
         overlay.tabIndex = -1;
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
-        overlay.setAttribute('aria-label', 'Image Viewer');
+        overlay.setAttribute('aria-label', 'Image viewer');
         let imgWrap = mUI.el('div', 'm-viewer-imgwrap');
         let img = document.createElement('img');
         img.src = entry.url;
@@ -514,7 +518,7 @@ class MImages {
         let resolved = this.resolvedPrompt(entry.metadata);
         if (resolved) {
             let prompt = mUI.el('div', 'm-viewer-prompt', resolved);
-            prompt.setAttribute('aria-label', 'Resolved Prompt');
+            prompt.setAttribute('aria-label', 'Resolved prompt');
             prompt.setAttribute('role', 'note');
             overlay.appendChild(prompt);
         }
@@ -628,14 +632,14 @@ class MImages {
                 location.hash = 'create';
             }
             else {
-                mUI.warn('This image is not a saved file, so it cannot be attached as a path. Paste it into the prompt box instead.');
+                mUI.warn('Could not attach unsaved image.');
             }
         });
         if (typeof mControlNet != 'undefined' && mControlNet.isAnima(mState.mergedParams())) {
             addAction('Control Image', () => {
                 let attached = this.promptPathEntry(entry.fullsrc || entry.url);
                 if (!attached) {
-                    mUI.warn('This image is unavailable. Attach the image from a file.');
+                    mUI.warn('Image unavailable.');
                     return;
                 }
                 mState.control.image = attached;
@@ -650,7 +654,7 @@ class MImages {
         let starLabel = entry.fullsrc && entry.fullsrc.startsWith('Starred/') ? 'Unstar' : 'Star';
         let starButton = addAction(starLabel, () => {
             if (!entry.fullsrc) {
-                mUI.warn('This image is not a saved file, so it cannot be starred.');
+                mUI.warn('Unsaved images cannot be starred.');
                 return;
             }
             serverAction(starButton, starLabel, 'ToggleImageStarred', { 'path': entry.fullsrc }, () => {
@@ -661,7 +665,7 @@ class MImages {
         });
         let deleteButton = addAction('Delete', () => {
             if (!entry.fullsrc) {
-                mUI.warn('This image is not a saved file, so it cannot be deleted.');
+                mUI.warn('Could not delete unsaved image.');
                 return;
             }
             mUI.confirm('Delete this image?', () => {
@@ -675,6 +679,7 @@ class MImages {
                 });
             });
         });
+        deleteButton.classList.add('m-danger');
         addAction('Close', close);
         overlay.appendChild(actions);
         overlay.addEventListener('keydown', e => {

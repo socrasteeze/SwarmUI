@@ -993,6 +993,7 @@ class MCoach {
     buildPill() {
         let pill = mUI.el('button', 'm-coach-pill');
         pill.type = 'button';
+        pill.setAttribute('aria-haspopup', 'dialog');
         pill.addEventListener('click', () => this.openSheet());
         this.pillEl = pill;
         this.renderPill();
@@ -1015,21 +1016,22 @@ class MCoach {
         let modeLabel = { 'tags': 'Tags', 'natural': 'Natural', 'hybrid': 'Hybrid' }[this.currentMode()];
         let profileLabel = resolved.profile ? resolved.profile.label : (resolved.family ? 'Anima - pick variant' : 'No coach');
         let count = this.advisories(resolved).length;
-        this.pillEl.textContent = `${profileLabel} · ${modeLabel}${count > 0 ? `        ${count} advisor${count == 1 ? 'y' : 'ies'} ›` : ' ›'}`;
+        this.pillEl.textContent = `${profileLabel} · ${modeLabel}${count > 0 ? ` · ${count} advisor${count == 1 ? 'y' : 'ies'}` : ''}`;
     }
 
-    /** Profile section: effective checkpoint, resolved profile + confidence, the variant chooser (built-in
+    /** Profile section: the variant chooser (built-in
      * profiles plus any custom ones), "Remember for this checkpoint", and the phase-5 "new custom profile"
      * inline form. */
     buildProfileSection(resolved, rerender) {
         let section = mUI.el('div', 'm-coach-section');
-        section.appendChild(mUI.el('div', 'm-coach-section-title', 'Profile'));
         let model = this.effectiveModel();
-        section.appendChild(mUI.el('div', 'm-coach-checkpoint', model ? mUI.modelName(model) : 'No checkpoint selected'));
-        let confidenceLabel = { 'explicit': 'confirmed', 'inferred': 'suggested', 'unassigned': 'unassigned' }[resolved.confidence];
-        section.appendChild(mUI.el('div', 'm-coach-confidence',
-            resolved.profile ? `${resolved.profile.label} (${confidenceLabel})` : `No profile (${confidenceLabel})`));
+        let checkpoint = model ? mUI.modelName(model) : 'No checkpoint selected';
+        let confidence = { 'explicit': 'confirmed', 'inferred': 'suggested', 'unassigned': 'unassigned' }[resolved.confidence];
+        let profile = resolved.profile ? `${resolved.profile.label} (${confidence})` : 'No profile';
+        section.appendChild(mUI.el('div', 'm-coach-checkpoint', `${checkpoint} · ${profile}`));
         let choices = mUI.el('div', 'm-coach-profile-choices');
+        choices.setAttribute('role', 'group');
+        choices.setAttribute('aria-label', 'Profile');
         let overrideId = mState.promptGuide.checkpointProfiles[MCoach.normalizedPath(model)];
         let options = [['', 'Auto'], ['anima-base', 'Anima Base'], ['anima-aesthetic', 'Anima Aesthetic'],
             ['anima-turbo', 'Anima Turbo'], ['generic', 'Generic / off']];
@@ -1040,6 +1042,7 @@ class MCoach {
             let button = mUI.el('button', 'm-coach-profile-choice', option[1]);
             let active = (option[0] == '' && !overrideId) || option[0] == overrideId;
             button.classList.toggle('m-coach-choice-active', active);
+            button.setAttribute('aria-pressed', `${active}`);
             button.addEventListener('click', () => {
                 this.setProfileOverride(option[0] == '' ? null : option[0]);
                 rerender();
@@ -1057,7 +1060,9 @@ class MCoach {
             }
         }
         section.appendChild(choices);
-        let newToggle = mUI.el('button', 'm-coach-custom-toggle', this.customFormOpen ? 'Cancel new profile' : '+ New custom profile');
+        let newToggle = mUI.el('button', 'm-coach-custom-toggle', 'New custom profile');
+        newToggle.setAttribute('aria-expanded', `${this.customFormOpen}`);
+        newToggle.appendChild(mUI.caret());
         newToggle.addEventListener('click', () => {
             this.customFormOpen = !this.customFormOpen;
             rerender();
@@ -1109,16 +1114,18 @@ class MCoach {
         return wrap;
     }
 
-    /** Mode section: Tags / Natural language / Hybrid, with the natural-language tip text from the plan. */
+    /** Mode section: Tags / Natural language / Hybrid. */
     buildModeSection(rerender) {
         let section = mUI.el('div', 'm-coach-section');
-        section.appendChild(mUI.el('div', 'm-coach-section-title', 'Mode'));
         let row = mUI.el('div', 'm-coach-mode-row');
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', 'Mode');
         let modes = [['tags', 'Tags'], ['natural', 'Natural language'], ['hybrid', 'Hybrid']];
         let current = this.currentMode();
         for (let mode of modes) {
             let button = mUI.el('button', 'm-coach-mode-choice', mode[1]);
             button.classList.toggle('m-coach-choice-active', mode[0] == current);
+            button.setAttribute('aria-pressed', `${mode[0] == current}`);
             button.addEventListener('click', () => {
                 this.setMode(mode[0]);
                 rerender();
@@ -1133,12 +1140,9 @@ class MCoach {
      * exists. Score-tag and pure-info rows have no button - they are read-only by design. */
     buildSetupSection(resolved, rerender) {
         let section = mUI.el('div', 'm-coach-section');
-        section.appendChild(mUI.el('div', 'm-coach-section-title', 'Setup and advisories'));
         let rows = this.advisories(resolved);
         if (rows.length == 0) {
-            section.appendChild(mUI.el('div', 'm-coach-empty',
-                resolved.profile ? 'No advisories.' : 'No profile.'));
-            return section;
+            return null;
         }
         for (let row of rows) {
             let rowEl = mUI.el('div', 'm-coach-advisory-row');
@@ -1185,7 +1189,6 @@ class MCoach {
      * meaningful (or, per product rule, permitted) against prose or a hybrid caption block. */
     buildTagToolsSection(rerender) {
         let section = mUI.el('div', 'm-coach-section');
-        section.appendChild(mUI.el('div', 'm-coach-section-title', 'Tag tools'));
         let normRow = mUI.el('div', 'm-coach-advisory-row');
         let normBtn = mUI.el('button', 'm-coach-apply-button', 'Normalize');
         normBtn.addEventListener('click', () => this.confirmNormalize('prompt', 'positive', rerender));
@@ -1234,12 +1237,12 @@ class MCoach {
      * separately, per the plan's "reported separately, not an exhaustive list" requirement. */
     buildLoraSection(resolved) {
         let section = mUI.el('div', 'm-coach-section');
-        section.appendChild(mUI.el('div', 'm-coach-section-title', 'Active LoRAs'));
         let rows = this.activeLoraRows();
         if (rows.length == 0) {
             section.appendChild(mUI.el('div', 'm-coach-empty', 'No active LoRAs.'));
         }
         else {
+            section.appendChild(mUI.el('div', 'm-coach-section-title', 'Active LoRAs'));
             this.enrichActiveLoras(() => this.refreshSheet());
             let checkpointCompat = mState.activeModelCompat();
             for (let row of rows) {
@@ -1255,7 +1258,7 @@ class MCoach {
                     rowEl.appendChild(mUI.el('div', 'm-coach-lora-warning', `May not load on ${checkpointCompat}`));
                 }
                 if (row.locked) {
-                    rowEl.appendChild(mUI.el('div', 'm-coach-lora-locked', 'Locked - added by an active preset.'));
+                    rowEl.appendChild(mUI.el('div', 'm-coach-lora-locked', 'Locked by preset'));
                     section.appendChild(rowEl);
                     continue;
                 }
@@ -1294,7 +1297,7 @@ class MCoach {
             let promptLoras = checked.tokens.map(t => t.raw.trim()).filter(raw => /^<lora:/i.test(raw));
             if (promptLoras.length > 0) {
                 section.appendChild(mUI.el('div', 'm-coach-lora-prompt-syntax',
-                    `Prompt-syntax LoRA(s) found directly in the prompt text (not the LoRA parameter list, not covered above): ${promptLoras.join(', ')}`));
+                    `Prompt LoRAs: ${promptLoras.join(', ')}`));
             }
         }
         return section;
@@ -1306,6 +1309,7 @@ class MCoach {
      * a partial patch would only reintroduce the staleness bugs the rest of this client works to avoid. */
     openSheet() {
         let content = mUI.el('div', 'm-coach-sheet');
+        content.setAttribute('aria-label', 'Prompt Coach');
         this.sheetContent = content;
         this.sheetRerender = () => this.refreshSheet();
         // Opened (and therefore CONNECTED to the document) before the first render, so refreshSheet's
@@ -1346,7 +1350,10 @@ class MCoach {
             let resolved = this.resolveProfile();
             content.appendChild(this.buildProfileSection(resolved, rerender));
             content.appendChild(this.buildModeSection(rerender));
-            content.appendChild(this.buildSetupSection(resolved, rerender));
+            let setup = this.buildSetupSection(resolved, rerender);
+            if (setup) {
+                content.appendChild(setup);
+            }
             if (this.currentMode() == 'tags') {
                 content.appendChild(this.buildTagToolsSection(rerender));
             }

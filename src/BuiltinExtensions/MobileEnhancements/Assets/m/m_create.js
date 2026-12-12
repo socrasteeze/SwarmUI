@@ -290,7 +290,7 @@ class MCreate {
         // One tile stays a single full-height cell. Two or more rows share that height.
         let rows = Math.min(2, Math.max(1, Math.ceil(count / columns)));
         this.previewGrid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
-        this.previewGrid.style.setProperty('--m-preview-cell-h', rows > 1 ? 'calc((var(--m-preview-h) - 0.3rem) / 2)' : 'var(--m-preview-h)');
+        this.previewGrid.style.setProperty('--m-preview-cell-h', rows > 1 ? 'calc((var(--m-preview-h) - var(--m-sm)) / 2)' : 'var(--m-preview-h)');
         this.previewRendering = false;
     }
 
@@ -603,7 +603,9 @@ class MCreate {
         this.genTargetButton = mUI.el('button', 'm-gen-target');
         this.genTargetLabel = mUI.el('span', 'm-gen-target-label', '');
         this.genTargetButton.appendChild(this.genTargetLabel);
-        this.genTargetButton.appendChild(mUI.el('span', 'm-gen-target-caret', '\u25BE'));
+        this.genTargetButton.appendChild(mUI.caret('m-gen-target-caret'));
+        this.genTargetButton.setAttribute('aria-haspopup', 'dialog');
+        this.genTargetButton.setAttribute('aria-expanded', 'false');
         this.genTargetButton.addEventListener('click', () => this.openGenTargetSheet());
         genSplit.appendChild(this.genTargetButton);
         genBar.appendChild(genSplit);
@@ -660,6 +662,7 @@ class MCreate {
         panel.appendChild(this.buildQuickParams());
         let negWrap = mUI.el('details', 'm-neg-wrap');
         this.negSummary = mUI.el('summary', 'm-neg-summary', 'Negative prompt');
+        this.negSummary.appendChild(mUI.caret());
         negWrap.appendChild(this.negSummary);
         this.negBox = mUI.el('textarea', 'm-neg-box');
         this.negBox.rows = 2;
@@ -1052,7 +1055,7 @@ class MCreate {
             // With no snapshot the hub is still offered: it is the default, it is where an unpinned request
             // runs anyway, and refusing to draw a row would leave the sheet looking broken.
             if (locals.length == 0) {
-                add({ 'kind': 'local' }, 'This machine (hub)', 'Default', true);
+                add({ 'kind': 'local' }, 'This machine (hub)', '', true);
             }
             for (let row of locals) {
                 add({ 'kind': 'local' }, `${row.label} (hub)`, row.sub, row.usable);
@@ -1071,14 +1074,15 @@ class MCreate {
             if (remotes.length == 0) {
                 results.appendChild(mUI.el('div', 'm-strip-empty', 'No peer backends connected.'));
             }
-            add({ 'kind': 'auto' }, 'Automatic', 'Let Swarm choose', true);
+            add({ 'kind': 'auto' }, 'Automatic', '', true);
         };
         renderRows();
         mState.refreshBackendTargets(() => {
             renderRows();
             this.renderGenTarget();
         });
-        close = mUI.openSheet(content);
+        this.genTargetButton.setAttribute('aria-expanded', 'true');
+        close = mUI.openSheet(content, () => this.genTargetButton.setAttribute('aria-expanded', 'false'));
     }
 
     /** Re-renders every dynamic region from state. */
@@ -1935,7 +1939,9 @@ class MCreate {
      * x32). End does not. The aspect stepper still overrides after the frame is set. */
     buildFramesSection() {
         let wrap = mUI.el('details', 'm-neg-wrap');
-        wrap.appendChild(mUI.el('summary', 'm-neg-summary', 'Start / end frame'));
+        let summary = mUI.el('summary', 'm-neg-summary', 'Start / end frame');
+        summary.appendChild(mUI.caret());
+        wrap.appendChild(summary);
         let sameRow = mUI.el('label', 'm-frame-same-row');
         this.sameAsStartInput = document.createElement('input');
         this.sameAsStartInput.type = 'checkbox';
@@ -3711,6 +3717,7 @@ class MCreate {
     openLoraSheet() {
         mState.refreshUserData();
         let content = mUI.el('div', 'm-lora-sheet');
+        content.setAttribute('aria-label', 'LoRAs');
         let weightStep = 0.05;
         try {
             let saved = sessionStorage.getItem('m-lora-weight-step');

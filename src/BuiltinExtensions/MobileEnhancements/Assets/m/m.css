@@ -1,7 +1,4 @@
-/* MobileEnhancements standalone client styles. Loads after bootstrap/site.css/modern.css/modern_dark.css so
-   theme variables (--background, --emphasis, --button-background, ...) are available. Every class here is
-   .m- prefixed to avoid colliding with core styles.
-
+/* Standalone Simple client. Loaded after the shared theme.
    Carried-over invariants from the shell work (do not regress):
    - All focusable fields are 16px (iOS auto-zoom floor applies ONLY to form fields); body text is 13px.
    - Bottom insets flow through --m-safe-bottom = min(env(safe-area-inset-bottom), 34px) - iOS standalone
@@ -21,6 +18,61 @@ html:has(.m-body) {
     max-width: 100%;
 }
 
+/* Simple owns this palette. The shared names also theme extension controls inside Simple. */
+:root {
+    color-scheme: dark;
+    --background: #101319;
+    --background-panel: #1a1f28;
+    --m-field: #131820;
+    --button-background: #252d39;
+    --m-hover: #313c4c;
+    --border-color: #424e60;
+    --m-divider: #303947;
+    --text: #edf1f8;
+    --text-soft: #b3bfd1;
+    --emphasis: #a6baff;
+    --emphasis-text: #101a38;
+    --m-selected: #263756;
+    --m-selected-line: #7898ef;
+    --red: #ffaaa9;
+    --m-danger: #49252e;
+    --m-danger-line: #9a505e;
+    --m-scrim: rgb(4 7 12 / 68%);
+    --m-viewer: #090b0f;
+    --m-on-image: #fff;
+    --m-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+    --m-line: 1px solid var(--border-color);
+    --m-rule: 1px solid var(--m-divider);
+    --m-focus: 2px solid #bdceff;
+    --m-radius-sm: 4px;
+    --m-radius: 6px;
+    --m-radius-lg: 10px;
+    --m-xs: 2px;
+    --m-sm: 4px;
+    --m-gap: 8px;
+    --m-pad: 12px;
+    --m-section: 16px;
+    --m-caption: 12px;
+    --m-body-size: 13px;
+    --m-label: 14px;
+    --m-title: 16px;
+    --m-icon: 20px;
+    --m-touch: 44px;
+    --m-control: var(--m-touch);
+    --m-chip: 32px;
+    --m-action: 48px;
+    --m-caret-size: 16px;
+    --m-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 5.75 4.5 4.5 4.5-4.5' fill='none' stroke='%23b3bfd1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --m-chevron-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 10.25 4.5-4.5 4.5 4.5' fill='none' stroke='%23b3bfd1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+@media (min-width: 992px) and (hover: hover) and (pointer: fine) {
+    :root {
+        --m-control: 36px;
+        --m-action: 44px;
+    }
+}
+
 .m-body {
     --m-safe-bottom: min(env(safe-area-inset-bottom), 34px);
     /* Landscape notch/Dynamic Island insets. The manifest declares orientation "any", so this client really
@@ -35,9 +87,11 @@ html:has(.m-body) {
     --m-safe-left: min(env(safe-area-inset-left), 60px);
     --m-safe-right: min(env(safe-area-inset-right), 60px);
     margin: 0;
+    font-family: system-ui, sans-serif;
+    line-height: 1.4;
     background-color: var(--background);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--m-body-size);
     overscroll-behavior: none;
     /* Horizontal overflow anywhere would let the page render wider than the viewport, which is a second,
        separate way iOS ends up scaling on focus. The panels and strips all scroll inside themselves, so
@@ -47,24 +101,221 @@ html:has(.m-body) {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
 }
-.m-body input,
-.m-body textarea,
-.m-body select {
-    /* max() keeps a 16px floor even if a later rule tries to inherit the 13px body text size.
-       iOS PWA auto-zooms on focus when the *computed* size is under 16px. */
+
+/* Preserve large targets in the pickers and ControlNet, including on hybrid devices. */
+.m-sheet, .m-controlnet, .m-models-sort, .m-tagdex-browse-controls {
+    --m-control: var(--m-touch);
+}
+
+/* Shared buttons. Keep text overflow and row sizing in the individual layouts. */
+.m-seed-random, .m-seg-button, .m-ratio-button, .m-picker-button, .m-wide-button,
+.m-prompt-image-add, .m-frame-paste, .m-refresh-button, .m-lora-sort-reverse,
+.m-models-sort-reverse, .m-model-favorite, .m-model-civitai-btn, .m-pagination-button,
+.m-coach-pill, .m-coach-profile-choice, .m-coach-mode-choice, .m-coach-apply-button,
+.m-coach-undo-button, .m-coach-lora-insert, .m-coach-role-choice, .m-coach-custom-save,
+.m-enhance-pill, .m-enhance-apply, .m-enhance-secondary, .m-interrupt-button,
+.m-edit-tool-button, .m-edit-angle-button, .m-edit-pad-button, .m-edit-cancel-button,
+.m-edit-save-button, .m-grid-quick-button, .m-grid-option, .m-grid-add-button, .m-grid-seed-chip,
+.m-folder-chip, .m-preset-new-button, .m-preset-param-remove, .m-preset-small-button,
+.m-preset-star-toggle, .m-imgbrowser-close, .m-imgbrowser-tool, .m-imgbrowser-up,
+.m-imgbrowser-source, .m-imgbrowser-chooser-btn, .m-viewer-action {
+    box-sizing: border-box;
+    min-height: var(--m-control);
+    padding: 0 var(--m-gap);
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    background: var(--button-background);
+    color: var(--text);
+    font-size: var(--m-label);
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: center;
+}
+.m-body :is(button, summary, [role="button"], select) {
+    cursor: pointer;
+}
+.m-body :is(button, input, select, textarea) {
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+}
+:where(.m-body) :where(input, textarea, select):not([type="checkbox"], [type="range"]) {
+    box-sizing: border-box;
     font-size: max(16px, 100%);
     color: var(--text);
-    background-color: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    background-color: var(--m-field);
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    line-height: 1.3;
 }
+:where(.m-body) :where(input, select):not([type="checkbox"], [type="range"]) {
+    min-height: var(--m-control);
+    padding: 0 var(--m-gap);
+}
+.m-body :is(input, textarea)::placeholder {
+    color: var(--text-soft);
+    opacity: 1;
+}
+.m-body input:is([type="checkbox"], [type="range"]) {
+    accent-color: var(--emphasis);
+    cursor: pointer;
+}
+.m-body input[type="checkbox"] {
+    inline-size: var(--m-icon);
+    block-size: var(--m-icon);
+    margin: 0;
+}
+.m-body input[type="range"] {
+    min-height: var(--m-control);
+}
+.m-body select:not([multiple], [size]) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: var(--m-chevron);
+    background-repeat: no-repeat;
+    background-size: var(--m-caret-size);
+    background-position: right var(--m-gap) center;
+    padding-right: calc(var(--m-caret-size) + 2 * var(--m-gap));
+    text-overflow: ellipsis;
+}
+.m-body select:open {
+    background-image: var(--m-chevron-open);
+    border-color: var(--emphasis);
+}
+.m-coach-custom-save, .m-enhance-apply, .m-edit-save-button, .m-preset-new-button,
+.m-imgbrowser-chooser-btn:not(.m-imgbrowser-chooser-secondary), .m-generate-button, .m-gen-target {
+    background: var(--emphasis);
+    color: var(--emphasis-text);
+    border-color: transparent;
+    font-weight: 600;
+}
+.m-body :is(.m-interrupt-button, .m-edit-remove-button, .m-imgbrowser-root-remove, .m-viewer-action.m-danger) {
+    background: var(--m-danger);
+    border: 1px solid var(--m-danger-line);
+    color: var(--red);
+    border-radius: var(--m-radius);
+}
+.m-more-item.m-danger {
+    color: var(--red);
+}
+.m-body :is(.m-header-link, .m-header-error-x, .m-trigger-more, .m-coach-custom-toggle,
+    .m-coach-profile-delete, .m-lora-remove, .m-edit-angle-readout) {
+    background: transparent;
+    border: 0;
+    border-radius: var(--m-radius);
+}
+/* TagDex loads after Simple. Keep the embedded browser on the same control scale. */
+.m-body :is(.m-tagdex-action, .m-tagdex-view-toggle, .m-tagdex-page-button,
+    .m-tagdex-favorite-filter, .m-tagdex-favorite-button, .m-tagdex-alltags-button) {
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    background-color: var(--button-background);
+    min-height: var(--m-touch);
+}
+.m-body .m-tagdex-favorite-filter[aria-pressed="true"],
+.m-body :is(.m-seg-button, .m-grid-option, .m-grid-quick-button, .m-grid-seed-chip,
+    .m-folder-chip, .m-imgbrowser-source, .m-models-sort-reverse, .m-lora-sort-reverse).m-selected,
+.m-body .m-coach-choice-active, .m-body .m-preset-star-toggle[aria-pressed="true"] {
+    border-color: var(--m-selected-line);
+    color: var(--emphasis);
+    background: var(--m-selected);
+}
+.m-body :is(button, input, select, textarea):disabled,
+.m-body [aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+}
+.m-body :is(.m-header-link, .m-nav-item)[aria-current="page"] {
+    color: var(--emphasis);
+    background: var(--m-selected);
+}
+.m-body :focus-visible {
+    outline: var(--m-focus);
+    outline-offset: -2px;
+}
+.m-body :is(input, textarea, select):focus-visible {
+    border-color: var(--emphasis);
+}
+@media (hover: hover) {
+    .m-body :is(button, a, summary, [role="button"]):not(:disabled, [aria-disabled="true"]):hover {
+        filter: brightness(1.15);
+    }
+    .m-body :is(.m-header-link, .m-more-item, .m-model-result, .m-preset-row-item, .m-trigger-more,
+        .m-lora-remove, .m-coach-custom-toggle, .m-nav-item, summary):not(:disabled, [aria-disabled="true"]):hover {
+        background-color: var(--m-hover);
+    }
+}
+.m-body :is(button, a, summary, [role="button"]):not(:disabled, [aria-disabled="true"]):active {
+    filter: brightness(0.86);
+}
+
+/* Native summaries and custom disclosures use the same centered chevron as selects. */
+.m-neg-summary, .m-grid-card-head, .m-preset-section > summary, .m-preset-video > summary,
+.m-resolved-label, .m-coach-custom-toggle, .m-trigger-more {
+    display: flex;
+    align-items: center;
+    gap: var(--m-gap);
+    min-height: var(--m-control);
+    padding: 0 var(--m-gap);
+    margin: 0;
+    list-style: none;
+    font-size: var(--m-label);
+    font-weight: 500;
+    color: var(--text);
+}
+.m-body summary::marker {
+    content: "";
+}
+.m-body summary::-webkit-details-marker {
+    display: none;
+}
+.m-header-error-text::after, .m-resolved-label::before {
+    content: "";
+}
+.m-header-error-text::after, .m-resolved-label::before, .m-caret {
+    display: inline-block;
+    flex: 0 0 var(--m-caret-size);
+    width: var(--m-caret-size);
+    height: var(--m-caret-size);
+    color: var(--text-soft);
+    background: currentColor;
+    -webkit-mask: var(--m-chevron) center / contain no-repeat;
+    mask: var(--m-chevron) center / contain no-repeat;
+}
+.m-gen-target .m-caret {
+    color: inherit;
+}
+summary > .m-caret, .m-coach-custom-toggle > .m-caret {
+    order: -1;
+}
+.m-header-error-text[aria-expanded="true"]::after,
+.m-resolved-label[aria-expanded="true"]::before,
+details[open] > summary > .m-caret,
+[aria-expanded="true"] > .m-caret {
+    transform: rotate(180deg);
+}
+.m-imgbrowser-folder-chevron {
+    transform: rotate(-90deg);
+}
+@media (forced-colors: active) {
+    .m-body select:not([multiple], [size]) {
+        appearance: auto;
+        background-image: none;
+        padding-right: var(--m-gap);
+    }
+    .m-header-error-text::after, .m-resolved-label::before, .m-caret {
+        forced-color-adjust: none;
+        color: ButtonText;
+    }
+}
+
 /* touch-action kills the ~300ms double-tap-to-zoom wait on interactive elements. Scoped to every clickable
    thing rather than just <button>: this client uses <a> for nav, and <span>/<div> for the chip removers, the
    sheet grip and the history tiles, all of which took the delay while real buttons did not.
    -webkit-tap-highlight-color is the iOS grey flash drawn on tap. It is suppressed because the app already
-   draws its own press feedback (the @media (hover: none) :active rule at the end of this file); leaving both
+   draws its own press feedback with :active. Leaving both
    on gives a doubled, off-brand press state. Suppressed, not restyled - :active is the brand-consistent half. */
 .m-body button,
+.m-body summary,
 .m-body a,
 .m-body select,
 .m-body [role="button"],
@@ -97,60 +348,71 @@ html:has(.m-body) {
     box-sizing: border-box;
 }
 
+/* Bound long rows on large screens while keeping the media grids fluid. */
+@media (min-width: 992px) {
+    .m-create-panel, .m-more-list, .m-sheet {
+        max-width: 60rem;
+        margin-inline: auto;
+    }
+    .m-sheet:has(> .m-imgbrowser) {
+        max-width: 76rem;
+    }
+    .m-panel .m-image-grid {
+        grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    }
+    .m-bottom-nav .m-nav-item {
+        flex-direction: row;
+        gap: var(--m-gap);
+        padding-block: 0;
+        font-size: var(--m-label);
+    }
+}
+
 /* --- Header --- */
 .m-header {
     display: flex;
+    background: var(--background-panel);
     align-items: center;
-    gap: 0.6rem;
-    padding: 0.4rem 0.8rem;
-    padding-left: calc(0.8rem + var(--m-safe-left));
-    padding-right: calc(0.8rem + var(--m-safe-right));
-    border-bottom: 1px solid var(--border-color);
+    gap: var(--m-sm);
+    padding: var(--m-xs) var(--m-pad);
+    padding-left: calc(var(--m-pad) + var(--m-safe-left));
+    padding-right: calc(var(--m-pad) + var(--m-safe-right));
+    border-bottom: var(--m-line);
     flex: 0 0 auto;
     /* Containing block for .m-header-error-detail, which hangs below the header as an overlay. */
     position: relative;
 }
 .m-header-title {
-    font-weight: bold;
-    font-size: 15px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    font-size: var(--m-title);
 }
 .m-queue-chip {
     background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border-radius: 1rem;
-    padding: 0.05rem 0.55rem;
-    font-weight: bold;
+    color: var(--emphasis-text);
+    border-radius: var(--m-radius);
+    padding: var(--m-xs) var(--m-gap);
+    font-weight: 600;
 }
-/* 12px text alone gave roughly a 14px-tall tap target in the header. The text stays small (it is deliberately
-   de-emphasised chrome) but the tappable box is padded out to the 44px minimum. Now the More entry point
-   rather than the Classic UI escape (which lives inside the More list); same slot, same rules. */
+/* Keep the header actions at full touch height alongside the error strip. */
 .m-header-link {
     margin-left: auto;
-    color: var(--text-soft);
+    color: var(--text);
     text-decoration: none;
-    font-size: 12px;
+    font-size: var(--m-body-size);
+    font-weight: 500;
     /* The error strip claims the rest of the row when it shows, and this link is the only flexible thing left
        beside it - without this it would wrap as soon as an error arrives. The strip's own text is what gives
        way instead (it ellipsises). */
     white-space: nowrap;
     flex: 0 0 auto;
-    min-height: 44px;
+    min-height: var(--m-touch);
     display: inline-flex;
     align-items: center;
-    padding: 0 0.4rem;
-}
-/* Reset Params is a button with the same class as More. Kill the native button chrome so the two match.
-   Only the first header link keeps margin-left: auto; the one after it (More) sits immediately beside it
-   instead of splitting the free space between two auto margins. */
-button.m-header-link {
-    appearance: none;
-    -webkit-appearance: none;
-    background: transparent;
-    border: 0;
-    font: inherit;
-    font-size: 12px;
-    color: var(--text-soft);
-    cursor: pointer;
+    padding: 0 var(--m-gap);
 }
 .m-header-link + .m-header-link {
     margin-left: 0;
@@ -175,31 +437,41 @@ button.m-header-link {
 .m-header-error {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--m-gap);
     flex: 1 1 auto;
     min-width: 0;
 }
 .m-header.m-header-erred .m-header-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     display: none;
 }
 .m-header.m-header-erred {
-    border-bottom-color: color-mix(in srgb, var(--red) 55%, var(--border-color));
+    border-bottom-color: var(--m-danger-line);
 }
 .m-header-error-icon {
-    color: color-mix(in srgb, var(--red) 60%, var(--text));
-    font-size: 14px;
+    color: var(--red);
+    font-size: var(--m-label);
     flex: 0 0 auto;
 }
+.m-header-error-text::after {
+    position: absolute;
+    inset-inline-end: var(--m-sm);
+    top: calc(50% - var(--m-caret-size) / 2);
+}
 .m-header-error-text {
+    position: relative;
     flex: 1 1 auto;
     min-width: 0;
     background: none;
     border: none;
-    padding: 0;
+    padding: 0 calc(var(--m-gap) + var(--m-caret-size)) 0 0;
     color: var(--text);
-    font-size: 12px;
+    font-size: var(--m-caption);
     text-align: left;
-    min-height: 44px;
+    min-height: var(--m-touch);
     /* One line, clipped. Wrapping instead would grow the header, which is the shift this whole block exists
        to avoid; the detail panel below is where long text goes. */
     white-space: nowrap;
@@ -211,9 +483,9 @@ button.m-header-link {
     background: none;
     border: none;
     color: var(--text-soft);
-    font-size: 13px;
-    min-width: 36px;
-    min-height: 44px;
+    font-size: var(--m-body-size);
+    min-width: var(--m-touch);
+    min-height: var(--m-touch);
     padding: 0;
 }
 .m-header-error-detail {
@@ -228,14 +500,14 @@ button.m-header-link {
     max-height: 40vh;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0.6rem 0.8rem;
-    padding-left: calc(0.8rem + var(--m-safe-left));
-    padding-right: calc(0.8rem + var(--m-safe-right));
+    padding: var(--m-gap) var(--m-pad);
+    padding-left: calc(var(--m-pad) + var(--m-safe-left));
+    padding-right: calc(var(--m-pad) + var(--m-safe-right));
     box-sizing: border-box;
     background: var(--background-panel);
-    border-bottom: 1px solid var(--border-color);
-    box-shadow: 0 0.4rem 1.2rem rgba(0, 0, 0, 0.45);
-    font-size: 13px;
+    border-bottom: var(--m-line);
+    box-shadow: var(--m-shadow);
+    font-size: var(--m-body-size);
     /* Backend errors arrive as pre-formatted tracebacks; keep their line breaks, and break the long unbroken
        paths inside them rather than overflowing sideways (the body sets overflow-x: hidden). */
     white-space: pre-wrap;
@@ -258,9 +530,9 @@ button.m-header-link {
     overflow-x: hidden;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 0.5rem 0.7rem;
-    padding-left: calc(0.7rem + var(--m-safe-left));
-    padding-right: calc(0.7rem + var(--m-safe-right));
+    padding: var(--m-gap) var(--m-pad);
+    padding-left: calc(var(--m-pad) + var(--m-safe-left));
+    padding-right: calc(var(--m-pad) + var(--m-safe-right));
     box-sizing: border-box;
 }
 .m-panel.m-tab-active {
@@ -294,7 +566,7 @@ button.m-header-link {
 .m-bottom-nav {
     display: flex;
     flex: 0 0 auto;
-    border-top: 1px solid var(--border-color);
+    border-top: var(--m-line);
     padding-bottom: max(calc(var(--m-safe-bottom) - 10px), 0px);
     /* Keeps the first and last nav items clear of the landscape notch; the bar's own background still spans
        the full width, so this reads as inset content rather than a shortened bar. */
@@ -303,23 +575,27 @@ button.m-header-link {
     background: var(--background-panel);
 }
 .m-nav-item {
+    justify-content: center;
+    min-width: 0;
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.1rem;
+    gap: var(--m-xs);
     background: none;
     border: none;
     color: var(--text-soft);
-    font-size: 11px;
-    padding: 0.35rem 0 0.3rem 0;
-    min-height: 44px;
+    font-size: var(--m-caption);
+    padding: var(--m-sm) 0;
+    min-height: var(--m-touch);
 }
 .m-nav-item.m-nav-active {
+    box-shadow: inset 0 2px var(--emphasis);
+    font-weight: 600;
     color: var(--emphasis);
 }
 .m-nav-icon {
-    font-size: 19px;
+    font-size: var(--m-icon);
     line-height: 1;
     /* Geometric-shapes / miscellaneous-symbols code points, not color emoji. Without this, a dingbat
        such as U+270E (the old Create pencil) can render as an emoji and break the set. */
@@ -333,23 +609,20 @@ button.m-header-link {
 .m-preset-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
-    margin-bottom: 0.4rem;
 }
 .m-strip-empty {
     color: var(--text-soft);
-    padding: 0.5rem 0.2rem;
+    padding: var(--m-gap) var(--m-sm);
 }
 
-.m-prompt-wrap {
-    margin-top: 0.4rem;
-}
 .m-prompt-box,
 .m-neg-box {
+    display: block;
     width: 100%;
     box-sizing: border-box;
-    padding: 0.5rem;
+    padding: var(--m-gap);
     resize: none;
     /* Restated rather than only inherited from the .m-body field rule: this is the one field where a
        regression would be felt immediately (iOS zooms the page on focus below 16px), so it should survive
@@ -364,9 +637,9 @@ button.m-header-link {
 }
 .m-image-strip {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     overflow-x: auto;
-    margin-top: 0.4rem;
+    margin-top: var(--m-gap);
     -webkit-overflow-scrolling: touch;
 }
 /* The long-press that arms a reorder drag is the same gesture the OS uses to start a text selection and to
@@ -379,8 +652,8 @@ button.m-header-link {
     flex: 0 0 auto;
     width: 4.2rem;
     height: 4.2rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
     overflow: hidden;
     background: var(--background-panel);
     padding: 0;
@@ -413,18 +686,18 @@ button.m-header-link {
     position: absolute;
     top: 0;
     right: 0;
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
+    background: var(--m-scrim);
+    color: var(--m-on-image);
     width: 1.3rem;
     height: 1.3rem;
     line-height: 1.3rem;
-    font-size: 12px;
+    font-size: var(--m-caption);
     text-align: center;
-    border-bottom-left-radius: 0.5rem;
+    border-bottom-left-radius: var(--m-radius);
 }
 .m-image-add {
     color: var(--text-soft);
-    font-size: 26px;
+    font-size: var(--m-icon);
     border-style: dashed;
 }
 /* Prompt actions: + stays left. Clear and Enhance sit together on the right.
@@ -433,8 +706,8 @@ button.m-header-link {
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 /* Suggestion row above the prompt. Empty until a match exists, then a full-width strip.
    It is not in the toolbar: that row is below the caret, and the keyboard covers it while typing. */
@@ -442,60 +715,19 @@ button.m-header-link {
     min-width: 0;
     width: 100%;
 }
-.m-prompt-toolbar > .m-prompt-image-add,
-.m-prompt-toolbar > .m-prompt-image-clear,
-.m-prompt-toolbar > .m-enhance-pill {
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    height: 44px;
-    min-height: 44px;
-    margin: 0;
-    padding: 0 0.75rem;
-    font-size: 14px;
-    line-height: 1;
-    border-radius: 0.5rem;
-    white-space: nowrap;
-}
-.m-prompt-toolbar > .m-prompt-image-add {
-    width: auto;
-    min-width: 44px;
-}
 .m-prompt-toolbar > .m-prompt-image-clear {
-    margin-left: auto;
-    min-width: 0;
     flex: 0 0 auto;
+    margin-left: auto;
 }
 .m-prompt-toolbar > .m-enhance-pill {
-    flex: 0 1 auto;
     min-width: 0;
-    max-width: 14rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.m-prompt-image-clear:disabled {
-    opacity: 0.45;
 }
 .m-preset-row.m-folder-hidden {
     grid-template-columns: minmax(0, 1fr);
 }
 .m-prompt-image-add {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    border: 1px dashed var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background-panel);
-    line-height: 1;
-    font-size: 22px;
-    padding: 0;
-}
-.m-prompt-toolbar .m-coach-pill,
-.m-prompt-toolbar .m-enhance-pill {
-    min-height: 44px;
-    border-radius: 0.5rem;
+    flex: 0 0 var(--m-control);
+    border-style: solid;
 }
 .m-image-strip:empty {
     display: none;
@@ -508,24 +740,19 @@ button.m-header-link {
 .m-frame-same-row {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    margin-top: 0.45rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
     color: var(--text-soft);
-    font-size: 13px;
-    min-height: 44px;
+    font-size: var(--m-body-size);
+    min-height: var(--m-touch);
     user-select: none;
     -webkit-user-select: none;
-}
-.m-frame-same-check {
-    width: 18px;
-    height: 18px;
-    accent-color: var(--emphasis, #0d6efd);
 }
 
 .m-frame-row {
     display: flex;
-    gap: 0.6rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 .m-frame-slot {
     flex: 1 1 0;
@@ -533,8 +760,8 @@ button.m-header-link {
 }
 .m-frame-slot-label {
     color: var(--text-soft);
-    font-size: 12px;
-    margin-bottom: 0.2rem;
+    font-size: var(--m-caption);
+    margin-bottom: var(--m-sm);
 }
 .m-frame-slot-body {
     display: flex;
@@ -542,36 +769,24 @@ button.m-header-link {
 }
 .m-frame-slot.m-frame-drop-hover .m-frame-slot-body,
 .m-frame-slot.m-frame-drop-hover .m-frame-add {
-    outline: 2px solid var(--emphasis, #4a9eff);
+    outline: 2px solid var(--emphasis);
     outline-offset: 2px;
 }
 .m-frame-add {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--m-touch);
     background: var(--background-panel);
     color: var(--text-soft);
     border: 1px dashed var(--border-color);
-    border-radius: 0.5rem;
-    font-size: 26px;
+    border-radius: var(--m-radius);
+    font-size: var(--m-icon);
 }
 /* Visible Paste under each Start/End slot: iOS has no paste affordance on empty +; tap is the
    user gesture Safari requires for navigator.clipboard.read(). */
 .m-frame-paste {
     display: block;
     width: 100%;
-    margin-top: 0.35rem;
-    min-height: 44px;
-    padding: 0 0.6rem;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    font-size: 14px;
-}
-.m-frame-paste:active {
-    background: var(--emphasis, #0d6efd);
-    color: var(--emphasis-text, #fff);
-    border-color: var(--emphasis, #0d6efd);
+    margin-top: var(--m-gap);
 }
 .m-frame-tile {
     position: relative;
@@ -579,8 +794,8 @@ button.m-header-link {
     /* Matches .m-image-tile's aspect footprint so a frame thumbnail reads at the same scale as a prompt
        image, without pinning it to a fixed rem width - this slot is flex:1 and shares the row with its twin. */
     aspect-ratio: 1 / 1;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
     overflow: hidden;
     background: var(--background-panel);
 }
@@ -598,28 +813,28 @@ button.m-header-link {
     position: absolute;
     top: 0;
     right: 0;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--m-touch);
+    min-height: var(--m-touch);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    font-size: 18px;
-    border-bottom-left-radius: 0.5rem;
+    background: var(--m-scrim);
+    color: var(--m-on-image);
+    font-size: var(--m-icon);
+    border-bottom-left-radius: var(--m-radius);
 }
 
 .m-quick-row {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--m-gap);
     align-items: center;
-    margin-top: 0.4rem;
+    margin-top: var(--m-gap);
     flex-wrap: wrap;
 }
 .m-quick-item {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: var(--m-sm);
 }
 .m-seed-control {
     flex: 0 0 auto;
@@ -628,7 +843,7 @@ button.m-header-link {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
-    gap: 0.4rem;
+    gap: var(--m-gap);
 }
 .m-seed-prefix-row .m-seed-control {
     min-width: 0;
@@ -643,98 +858,97 @@ button.m-header-link {
     flex: 1 1 0;
 }
 .m-seed-prefix-row .m-seed-clear {
-    flex: 0 0 44px;
+    flex: 0 0 var(--m-control);
 }
 .m-seed-prefix-row .m-prefix-input {
     width: 100%;
-    min-height: 44px;
-}
-.m-seed-random {
-    background: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    color: var(--text);
-    padding: 0 0.7rem;
-    min-height: 44px;
+    min-height: var(--m-control);
 }
 .m-seed-input {
     width: 7rem;
-    min-height: 44px;
-    padding: 0 0.4rem;
-    border-radius: 0.5rem 0 0 0.5rem;
+    min-height: var(--m-control);
+    padding: 0 var(--m-gap);
+    border-radius: var(--m-radius) 0 0 var(--m-radius);
 }
 .m-seed-clear {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--m-control);
+    min-height: var(--m-control);
     padding: 0;
-    border: 1px solid var(--border-color);
+    border: var(--m-line);
     border-left: 0;
-    border-radius: 0 0.5rem 0.5rem 0;
+    border-radius: 0 var(--m-radius) var(--m-radius) 0;
     background: var(--background-panel);
     color: var(--text-soft);
-    font-size: 19px;
+    font-size: var(--m-icon);
 }
 .m-prefix-input {
     flex: 1 1 auto;
     box-sizing: border-box;
     min-width: 0;
-    min-height: 40px;
-    padding: 0 0.4rem;
+    min-height: var(--m-control);
+    padding: 0 var(--m-gap);
 }
 .m-seg-group {
     display: flex;
 }
 .m-seg-button {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 0.7rem;
+    border-radius: 0;
+    min-width: var(--m-control);
+}
+.m-seg-button + .m-seg-button {
+    margin-left: -1px;
+}
+.m-seg-button:is(.m-selected, :focus-visible) {
+    z-index: 1;
 }
 .m-seg-button:first-child {
-    border-radius: 0.5rem 0 0 0.5rem;
+    border-radius: var(--m-radius) 0 0 var(--m-radius);
 }
 .m-seg-button:last-child {
-    border-radius: 0 0.5rem 0.5rem 0;
-}
-.m-seg-button.m-selected {
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border-color: var(--emphasis);
+    border-radius: 0 var(--m-radius) var(--m-radius) 0;
 }
 .m-tune-row {
     flex-wrap: nowrap;
 }
 .m-number-stepper {
     display: grid;
-    grid-template-columns: 44px minmax(2.6rem, 1fr) 44px;
+    grid-template-columns: var(--m-control) minmax(2.6rem, 1fr) var(--m-control);
     align-items: center;
     flex: 1 1 0;
     min-width: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    border-radius: var(--m-radius);
     overflow: hidden;
-    background: var(--background-panel);
+    background: var(--m-field);
+}
+.m-number-stepper, .m-lora-weight-picker {
+    position: relative;
+}
+.m-number-stepper::after, .m-lora-weight-picker::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: var(--m-line);
+    border-radius: inherit;
+    pointer-events: none;
 }
 .m-stepper-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 0;
+    min-height: var(--m-control);
     padding: 0;
     border: 0;
-    border-left: 1px solid var(--border-color);
+    border-left: var(--m-line);
     border-radius: 0;
     background: var(--button-background);
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--m-icon);
 }
 .m-stepper-button:first-of-type {
-    border-right: 1px solid var(--border-color);
+    border-right: var(--m-line);
     border-left: 0;
 }
 .m-stepper-value {
     min-width: 0;
-    padding: 0 0.35rem;
+    padding: 0 var(--m-xs);
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
@@ -747,8 +961,6 @@ button.m-header-link {
     flex-wrap: nowrap;
 }
 .m-choice-select {
-    min-height: 44px;
-    padding: 0 0.4rem;
     flex: 1 1 0;
     min-width: 0;
     /* WebKit can count a native select's long label outside its box as panel scroll overflow. */
@@ -768,18 +980,12 @@ button.m-header-link {
 }
 .m-ratio-row {
     display: flex;
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 .m-ratio-button {
     flex: 1 1 0;
     min-width: 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 40px;
-    padding: 0 0.4rem;
 }
 /* --- Live preview (top of the Create panel, in normal flow: it scrolls away with everything else rather
        than staying pinned over the params)
@@ -791,15 +997,14 @@ button.m-header-link {
 .m-create-preview {
     --m-preview-h: 45dvh;
     background: var(--background);
-    padding-bottom: 0.4rem;
-    margin-bottom: 0.2rem;
+    padding-bottom: var(--m-gap);
 }
 /* --m-preview-cell-h is set by renderPreviewState. One tile fills the canvas. Two or more rows share it,
    at most two rows visible, so the block height never changes. Column count follows the box width and the
    cell aspect: a portrait cell is narrower, so more of them fit on a wide row. */
 .m-preview-grid {
     display: grid;
-    gap: 0.3rem;
+    gap: var(--m-sm);
     /* Fixed, not max-height: this box IS the reserved canvas. Extra rows scroll inside it rather than
        growing the block down over the prompt. */
     height: var(--m-preview-h);
@@ -813,13 +1018,14 @@ button.m-header-link {
 /* The stand-in for the grid while there are no tiles. Same height as the grid, by construction. */
 .m-preview-canvas {
     height: var(--m-preview-h);
-    border: 1px dashed var(--border-color);
-    border-radius: 0.4rem;
+    background: var(--m-field);
+    border: var(--m-rule);
+    border-radius: var(--m-radius);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
+    gap: var(--m-gap);
     color: var(--text-soft);
     box-sizing: border-box;
 }
@@ -829,7 +1035,7 @@ button.m-header-link {
 .m-preview-canvas-bar {
     width: 60%;
     height: 0.25rem;
-    border-radius: 0.25rem;
+    border-radius: var(--m-radius-sm);
     background: linear-gradient(90deg, transparent, var(--emphasis), transparent);
     background-size: 50% 100%;
     background-repeat: no-repeat;
@@ -852,37 +1058,25 @@ button.m-header-link {
 
 /* --- Resolved-prompt readout (below the preview, NOT inside it - see m_create.js) --- */
 .m-resolved-prompt {
-    border: 1px solid var(--border-color);
-    border-radius: 0.4rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
     background: var(--background-panel);
-    padding: 0.4rem 0.6rem;
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-resolved-prompt.m-resolved-empty {
     display: none;
 }
 .m-resolved-label {
-    display: block;
     width: 100%;
-    min-height: 32px;
-    padding: 0;
     border: 0;
-    background: none;
-    text-align: left;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--text-soft);
-}
-.m-resolved-label::before {
-    content: '\25BE\00a0';
-}
-.m-resolved-collapsed .m-resolved-label::before {
-    content: '\25B8\00a0';
+    background: transparent;
 }
 .m-resolved-collapsed .m-resolved-text,
 .m-resolved-collapsed .m-resolved-wildcards {
     display: none;
+}
+.m-resolved-text, .m-resolved-wildcards {
+    padding: 0 var(--m-gap) var(--m-gap);
 }
 .m-resolved-text {
     /* Selectable so the fully-resolved text can be copied out for comparison - the whole point of this
@@ -893,9 +1087,9 @@ button.m-header-link {
     word-break: break-word;
 }
 .m-resolved-wildcards {
-    font-size: 11px;
+    font-size: var(--m-caption);
     color: var(--text-soft);
-    margin-top: 0.3rem;
+    margin-top: var(--m-sm);
 }
 .m-resolved-wildcards:empty {
     display: none;
@@ -904,32 +1098,30 @@ button.m-header-link {
 /* --- Images tab toolbar --- */
 .m-images-bar {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 .m-sort-select {
+    min-height: var(--m-control);
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 44px;
-    padding: 0 0.4rem;
 }
 .m-refresh-button {
-    flex: 0 0 auto;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-width: 44px;
-    min-height: 44px;
-    font-size: 17px;
+    flex: 0 0 var(--m-control);
+}
+.m-prompt-image-add, .m-refresh-button, .m-imgbrowser-close, .m-imgbrowser-root-remove,
+.m-preset-param-remove, .m-model-favorite, .m-edit-angle-button, .m-edit-pad-button {
+    padding: 0;
+    font-size: var(--m-icon);
+    line-height: 1;
 }
 
 .m-preview-cell {
     position: relative;
     height: var(--m-preview-cell-h, var(--m-preview-h));
     background: var(--background-panel);
-    border-radius: 0.4rem;
+    border-radius: var(--m-radius);
     overflow: hidden;
 }
 .m-preview-cell img {
@@ -944,7 +1136,7 @@ button.m-header-link {
    not sit under a blank gap. While the box has focus (.m-ac-open, set by MAutoComplete.enableFor) the row stays
    reserved even with no chips: collapsing it would shift the focused textarea on every word boundary. */
 .m-ac-slot {
-    height: 44px;
+    height: var(--m-touch);
     min-width: 0;
     width: 100%;
 }
@@ -953,15 +1145,15 @@ button.m-header-link {
 }
 .m-ac-strip {
     display: flex;
-    gap: 0.3rem;
+    gap: var(--m-sm);
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
-    padding: 0.25rem 0;
-    min-height: 44px;
+    padding: var(--m-sm) 0;
+    min-height: var(--m-touch);
     box-sizing: border-box;
     width: 100%;
-    height: 44px;
+    height: var(--m-touch);
     background: var(--background);
 }
 .m-ac-strip:empty {
@@ -973,15 +1165,15 @@ button.m-header-link {
 .m-ac-chip {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: var(--m-sm);
     flex: 0 0 auto;
     max-width: 70vw;
     background: var(--background-panel);
     color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 1rem;
-    padding: 0 0.7rem;
-    min-height: 36px;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    padding: 0 var(--m-gap);
+    min-height: var(--m-chip);
     white-space: nowrap;
 }
 .m-ac-chip.tag-text {
@@ -999,7 +1191,7 @@ button.m-header-link {
 }
 .m-ac-chip-hint {
     color: var(--text-soft);
-    font-size: 11px;
+    font-size: var(--m-caption);
 }
 
 /* --- Create panel layout --- */
@@ -1016,9 +1208,6 @@ button.m-header-link {
 .m-arch-select,
 .m-preset-select {
     width: 100%;
-    box-sizing: border-box;
-    min-height: 44px;
-    padding: 0 0.4rem;
     min-width: 0;
 }
 /* The "limited to X / show all" escape hatch inside the model and LoRA pickers. */
@@ -1029,24 +1218,17 @@ button.m-header-link {
     background: none;
     border: none;
     color: var(--text-soft);
-    padding: 0.4rem 0.2rem;
-    min-height: 40px;
+    padding: var(--m-gap) var(--m-sm);
+    min-height: var(--m-control);
 }
 .m-picker-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    display: flex;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 .m-picker-button {
     flex: 1 1 0;
     min-width: 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0 0.5rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1072,12 +1254,12 @@ button.m-header-link {
 .m-model-result {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: var(--m-gap);
     text-align: left;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    border-bottom: var(--m-rule);
     color: var(--text);
-    padding: 0.4rem 0.2rem;
-    min-height: 48px;
+    padding: var(--m-gap) var(--m-sm);
+    min-height: var(--m-control);
 }
 /* Same signal as genpage .model-unavailable: a LoRA or other sub-model whose compat class
    does not match the selected checkpoint stays in the list, dimmed, and sorts after matches. */
@@ -1086,10 +1268,10 @@ button.m-header-link {
 }
 .m-model-thumb,
 .m-lora-thumb {
-    width: 44px;
-    height: 44px;
+    width: var(--m-touch);
+    height: var(--m-touch);
     object-fit: cover;
-    border-radius: 0.3rem;
+    border-radius: var(--m-radius-sm);
     flex: 0 0 auto;
 }
 .m-model-result.m-selected .m-model-name {
@@ -1101,33 +1283,20 @@ button.m-header-link {
 .m-model-star {
     flex: 0 0 auto;
     color: var(--emphasis);
-    font-size: 14px;
-    padding-left: 0.2rem;
+    font-size: var(--m-label);
+    padding-left: var(--m-sm);
 }
 /* On a Models-tab card the star rides the top corner of the thumbnail instead of sitting in the row
    (.m-model-card carries the position: relative this anchors to). */
 .m-model-favorite {
     position: absolute;
-    top: 0.25rem;
-    right: 0.35rem;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background-panel);
-    color: var(--text-soft);
-    font-size: 22px;
+    top: var(--m-sm);
+    right: var(--m-sm);
+    width: var(--m-touch);
+    height: var(--m-touch);
 }
 .m-model-favorite[aria-pressed="true"] {
     color: var(--emphasis);
-}
-.m-model-favorite:focus-visible {
-    outline: 2px solid var(--emphasis);
-    outline-offset: -3px;
-}
-.m-model-favorite:disabled {
-    opacity: 0.6;
 }
 .m-model-text {
     flex: 1 1 auto;
@@ -1136,64 +1305,57 @@ button.m-header-link {
 /* Names wrap to a second line rather than truncating: a folder of models whose metadata titles are all
    the same string is exactly the case where the tail of the file name is the only distinguishing part. */
 .m-model-name {
+    font-weight: 500;
     overflow-wrap: anywhere;
     line-height: 1.25;
 }
 .m-model-sub {
     color: var(--text-soft);
-    font-size: 11px;
+    font-size: var(--m-caption);
     overflow-wrap: anywhere;
 }
 .m-model-trigger {
-    margin-top: 0.15rem;
+    margin-top: var(--m-xs);
 }
 .m-trigger-chip {
-    background: color-mix(in srgb, var(--emphasis) 20%, var(--background-panel));
+    background: var(--m-selected);
+    min-height: var(--m-chip);
     color: var(--text);
-    border: 1px solid color-mix(in srgb, var(--emphasis) 45%, transparent);
-    border-radius: 0.8rem;
-    padding: 0.1rem 0.5rem;
-    font-size: 11px;
+    border: 1px solid var(--m-selected-line);
+    border-radius: var(--m-radius);
+    padding: var(--m-xs) var(--m-gap);
+    font-size: var(--m-caption);
     max-width: 100%;
     overflow-wrap: anywhere;
     text-align: left;
 }
 .m-trigger-text {
     color: var(--text-soft);
-    font-size: 11px;
+    font-size: var(--m-caption);
 }
 
 .m-neg-wrap {
-    margin-top: 0.4rem;
-}
-.m-neg-summary {
-    color: var(--text-soft);
-    min-height: 32px;
+    margin-top: var(--m-gap);
 }
 .m-wide-button {
     display: block;
     width: 100%;
-    box-sizing: border-box;
-    margin-top: 0.6rem;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
+    margin-top: var(--m-gap);
 }
 
 .m-adv-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
     align-items: center;
 }
 .m-adv-chip {
+    min-height: var(--m-chip);
     background: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 1rem;
-    padding: 0.25rem 0.6rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    padding: var(--m-sm) var(--m-gap);
     color: var(--text-soft);
     max-width: 100%;
     overflow: hidden;
@@ -1204,238 +1366,150 @@ button.m-header-link {
    is widened to roughly double the previous hit area, which is what fits here. Documented as a knowing
    shortfall rather than silently left at 19px. */
 .m-adv-chip-x {
-    margin-left: 0.4rem;
+    margin-left: var(--m-gap);
     color: var(--text);
-    font-weight: bold;
-    padding: 0.5rem 0.6rem;
-    margin-right: -0.2rem;
+    font-weight: 600;
+    padding: var(--m-gap);
+    margin-right: calc(-1 * var(--m-sm));
 }
 
 /* Non-modal by design - this only ever opens a bottom sheet, never a wizard. Text overflow is clipped rather
    than wrapped: the pill sits on one line beside the label and must not push the row to a second line. */
 .m-coach-pill {
-    background: var(--background-panel);
-    color: var(--text-soft);
-    border: 1px solid var(--border-color);
-    border-radius: 1rem;
-    padding: 0.25rem 0.7rem;
-    font-size: 12px;
     max-width: 70%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-height: 32px;
 }
 .m-coach-sheet {
     display: flex;
     flex-direction: column;
-    gap: 0.9rem;
+    gap: var(--m-section);
     max-height: 75vh;
     overflow-y: auto;
 }
-.m-coach-section-title {
-    font-weight: bold;
-    margin-bottom: 0.3rem;
-}
 .m-coach-checkpoint {
-    font-size: 15px;
+    overflow-wrap: anywhere;
+    margin-bottom: var(--m-gap);
 }
-.m-coach-confidence {
+.m-coach-empty {
     color: var(--text-soft);
-    font-size: 12px;
-    margin-bottom: 0.4rem;
+}
+.m-coach-section-title {
+    font-weight: 600;
+    margin-bottom: var(--m-sm);
 }
 .m-coach-profile-choices, .m-coach-mode-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-}
-.m-coach-profile-choice, .m-coach-mode-choice {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.35rem 0.6rem;
-    font-size: 13px;
-    min-height: 36px;
-}
-.m-coach-choice-active {
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border-color: var(--emphasis);
+    gap: var(--m-gap);
 }
 .m-coach-tip {
     color: var(--text-soft);
-    font-size: 12px;
-    margin-top: 0.4rem;
-}
-.m-coach-empty {
-    color: var(--text-soft);
-    font-size: 13px;
+    font-size: var(--m-caption);
+    margin-top: var(--m-gap);
 }
 .m-coach-advisory-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.35rem 0;
-    border-bottom: 1px solid var(--border-color);
+    gap: var(--m-gap);
+    padding: var(--m-gap) 0;
+    border-bottom: var(--m-line);
 }
 .m-coach-advisory-text {
     flex: 1 1 auto;
-    font-size: 13px;
+    font-size: var(--m-body-size);
     overflow-wrap: anywhere;
 }
 .m-coach-apply-button {
     flex: 0 0 auto;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.3rem 0.6rem;
-    min-height: 36px;
 }
 .m-coach-undo-button {
     width: 100%;
-    background: var(--background-panel);
-    color: var(--text-soft);
-    border: 1px dashed var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 40px;
-    margin-top: 0.3rem;
+    margin-top: var(--m-sm);
 }
 .m-coach-lora-row {
-    padding: 0.4rem 0;
-    border-bottom: 1px solid var(--border-color);
+    padding: var(--m-gap) 0;
+    border-bottom: var(--m-line);
 }
 .m-coach-lora-name {
-    font-size: 14px;
+    font-size: var(--m-label);
 }
 .m-coach-lora-sub {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
 }
 .m-coach-lora-warning {
     color: var(--emphasis);
-    font-size: 12px;
+    font-size: var(--m-caption);
 }
 .m-coach-lora-insert {
-    margin-top: 0.3rem;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.25rem 0.6rem;
-    min-height: 36px;
+    margin-top: var(--m-sm);
 }
 /* Phase 3 residue: role chips, locked-row notice, prompt-syntax LoRA callout, and the two-action row that
    holds "Insert exact trigger" alongside the new section-aware "Prompt" action. */
 .m-coach-role-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-top: 0.3rem;
-}
-.m-coach-role-choice {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.25rem 0.5rem;
-    font-size: 12px;
-    min-height: 32px;
+    gap: var(--m-sm);
+    margin-top: var(--m-sm);
 }
 .m-coach-lora-locked {
     color: var(--text-soft);
-    font-size: 12px;
-    font-style: italic;
-    margin-top: 0.2rem;
+    font-size: var(--m-caption);
+    margin-top: var(--m-sm);
 }
 .m-coach-lora-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-top: 0.3rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-sm);
 }
 .m-coach-lora-prompt-syntax {
     color: var(--text-soft);
-    font-size: 12px;
-    margin-top: 0.4rem;
+    font-size: var(--m-caption);
+    margin-top: var(--m-gap);
     overflow-wrap: anywhere;
 }
 /* Phase 4: normalization/ordered-draft controls. */
 .m-coach-draft-preview {
     background: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    font-size: 13px;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    padding: var(--m-gap);
+    font-size: var(--m-body-size);
     overflow-wrap: anywhere;
-    margin-top: 0.4rem;
+    margin-top: var(--m-gap);
 }
 .m-coach-draft-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 /* Phase 5: custom profile chips and the inline "new profile" form. */
 .m-coach-profile-delete {
-    background: none;
-    color: var(--text-soft);
-    border: none;
-    padding: 0 0.3rem;
-    min-height: 36px;
-    font-size: 14px;
-}
-.m-coach-custom-toggle {
-    margin-top: 0.4rem;
-    background: none;
-    color: var(--emphasis);
-    border: none;
-    padding: 0.2rem 0;
-    font-size: 13px;
-    min-height: 36px;
+    color: var(--red);
+    padding: 0;
+    min-width: var(--m-control);
+    min-height: var(--m-control);
+    font-size: var(--m-icon);
 }
 .m-coach-custom-form {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
-.m-coach-custom-input {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.4rem 0.6rem;
-    font-size: max(16px, 100%);
-    min-height: 40px;
-}
-.m-coach-custom-save {
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border: none;
-    border-radius: 0.5rem;
-    padding: 0.4rem 0.6rem;
-    min-height: 40px;
-}
-
 
 /* Prompt Enhance entry (m_enhance.js). Disabled state stays tappable
    so the sheet (and its profile override) remains reachable when auto-resolution finds nothing. */
 .m-enhance-pill {
-    background: var(--background-panel);
-    color: var(--text-soft);
-    border: 1px solid var(--border-color);
-    border-radius: 1rem;
-    padding: 0.25rem 0.7rem;
-    font-size: 12px;
     max-width: 70%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-height: 32px;
 }
 .m-enhance-pill-disabled {
     opacity: 0.75;
@@ -1467,27 +1541,23 @@ button.m-header-link {
 .m-enhance-sheet {
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
+    gap: var(--m-gap);
     max-height: 75vh;
     overflow-y: auto;
 }
-.m-enhance-title {
-    font-weight: bold;
-    font-size: 16px;
-}
 .m-enhance-status {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
 }
 .m-enhance-row {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--m-sm);
 }
 .m-enhance-controls {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.4rem;
+    gap: var(--m-gap);
 }
 .m-enhance-controls .m-enhance-writer {
     grid-column: 1 / -1;
@@ -1496,94 +1566,65 @@ button.m-header-link {
     width: 100%;
     min-width: 0;
 }
+.m-enhance-title {
+    margin-bottom: 0;
+}
 .m-enhance-label {
     color: var(--text-soft);
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-}
-.m-enhance-select {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.6rem;
-    font-size: max(16px, 100%);
-    min-height: 40px;
+    font-size: var(--m-caption);
 }
 .m-enhance-preview {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    font-size: max(16px, 100%);
+    padding: var(--m-gap);
     width: 100%;
-    box-sizing: border-box;
     resize: vertical;
     min-height: 8rem;
 }
 .m-enhance-notes {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
     white-space: pre-wrap;
 }
 .m-enhance-conflict {
-    color: #fff;
-    background: #a33;
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    font-size: 13px;
+    color: var(--m-on-image);
+    background: var(--m-danger);
+    border-radius: var(--m-radius);
+    padding: var(--m-gap);
+    font-size: var(--m-body-size);
     white-space: pre-wrap;
 }
 .m-enhance-passthrough {
     color: var(--text-soft);
     background: var(--background-panel);
     border: 1px dashed var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.5rem;
-    font-size: 13px;
+    border-radius: var(--m-radius);
+    padding: var(--m-gap);
+    font-size: var(--m-body-size);
 }
 .m-enhance-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--m-gap);
 }
-/* The norm for Simple: the buttons in an action row share the full width equally. */
-.m-enhance-actions > *,
+@media (max-width: 480px) {
+    .m-enhance-actions, .m-enhance-controls {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .m-enhance-controls .m-enhance-writer {
+        grid-column: auto;
+    }
+}
 .m-coach-lora-actions > *,
 .m-coach-draft-actions > * {
     flex: 1 1 0;
     min-width: 0;
-}
-.m-enhance-apply {
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border: none;
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.8rem;
-    min-height: 40px;
-    font-size: 14px;
-}
-.m-enhance-apply-disabled {
-    opacity: 0.45;
-}
-.m-enhance-secondary {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.8rem;
-    min-height: 40px;
-    font-size: 14px;
 }
 
 /* Sits above the prompt box, in normal flow. It used to be sticky to the bottom of the panel, which put it
    underneath the on-screen keyboard exactly when it was wanted; see the build() comment in m_create.js. */
 .m-gen-bar {
     display: flex;
-    gap: 0.5rem;
-    padding: 0.4rem 0;
+    gap: var(--m-gap);
+    padding: var(--m-gap) 0;
     background: var(--background);
 }
 /* Same opt-out as .m-image-tile above, and for the same reason: this button has a deliberate 600ms long-press
@@ -1595,51 +1636,37 @@ button.m-header-link {
    the pair reads as a single button with a divider, rather than two buttons that happen to touch. */
 .m-gen-split {
     flex: 1;
+    min-width: 0;
     display: flex;
-    border-radius: 0.7rem;
     overflow: hidden;
-    min-height: 50px;
+    border-radius: var(--m-radius);
+}
+.m-generate-button, .m-gen-target, .m-interrupt-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--m-gap);
+    min-height: var(--m-action);
+    padding: 0 var(--m-pad);
+    border: 0;
+    font-size: var(--m-title);
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
 }
 .m-generate-button {
     flex: 1;
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    font-size: 17px;
-    font-weight: bold;
-    border: none;
-    border-radius: 0;
-    min-height: 50px;
-    -webkit-touch-callout: none;
-    user-select: none;
-    -webkit-user-select: none;
 }
-/* The caret names the target as well as opening the picker: on a hub/spoke setup "which GPU is this about
-   to use" is the question the control exists to answer, so the answer is on its face, not one tap away. */
 .m-gen-target {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    border: none;
-    border-left: 1px solid rgba(255, 255, 255, 0.28);
-    padding: 0 0.7rem;
-    min-height: 50px;
+    min-width: 0;
     max-width: 45%;
-    font-size: 13px;
-    -webkit-touch-callout: none;
-    user-select: none;
-    -webkit-user-select: none;
+    font-size: var(--m-label);
+    border-left: 1px solid var(--m-selected-line);
 }
 .m-gen-target-label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-.m-gen-target-caret {
-    font-size: 11px;
-    opacity: 0.85;
-    flex: 0 0 auto;
 }
 /* The pinned target is not currently usable. Struck through rather than recoloured alone, so it still reads
    as "this one, but unavailable" on a screen where the accent colour is already the button's background. */
@@ -1648,7 +1675,7 @@ button.m-header-link {
     opacity: 0.7;
 }
 .m-gen-mode {
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-gen-mode .m-seg-button {
     flex: 1 1 0;
@@ -1660,29 +1687,19 @@ button.m-header-link {
     pointer-events: none;
 }
 .m-interrupt-button {
-    background: var(--danger-button-background, #550000);
-    color: var(--danger-button-foreground, #fff);
-    border: none;
-    border-radius: 0.7rem;
-    min-height: 50px;
-    flex: 0 0 50px;
+    flex: 0 0 var(--m-action);
     padding: 0;
-    font-size: 18px;
+    font-size: var(--m-icon);
 }
 .m-interrupt-idle {
-    opacity: 0.45;
-}
-.m-generate-button:disabled,
-.m-interrupt-button:disabled {
-    opacity: 0.45;
-    filter: grayscale(1);
+    opacity: 0.5;
 }
 
 /* --- Sheets --- */
 .m-sheet-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--m-scrim);
     opacity: 0;
     transition: opacity 0.2s ease-out;
     z-index: 1000;
@@ -1701,14 +1718,17 @@ button.m-header-link {
    transition below is only for the open/close slide and does not affect `bottom`. */
 .m-sheet {
     position: fixed;
+    box-sizing: border-box;
+    box-shadow: var(--m-shadow);
+    border-top: var(--m-line);
     left: 0;
     right: 0;
     bottom: var(--m-kb-inset, 0px);
     background: var(--background-panel);
-    border-radius: 1rem 1rem 0 0;
-    padding: 0 0.8rem calc(0.8rem + var(--m-safe-bottom)) 0.8rem;
-    padding-left: calc(0.8rem + var(--m-safe-left));
-    padding-right: calc(0.8rem + var(--m-safe-right));
+    border-radius: var(--m-radius-lg) var(--m-radius-lg) 0 0;
+    padding: 0 var(--m-pad) calc(var(--m-pad) + var(--m-safe-bottom)) var(--m-pad);
+    padding-left: calc(var(--m-pad) + var(--m-safe-left));
+    padding-right: calc(var(--m-pad) + var(--m-safe-right));
     max-height: min(75dvh, calc(100dvh - var(--m-kb-inset, 0px) - 3rem));
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1743,35 +1763,36 @@ button.m-header-link {
     transform: translateY(0);
 }
 .m-sheet-grip {
+    z-index: 2;
     position: sticky;
     top: 0;
-    padding: 0.6rem 0 0.5rem 0;
+    padding: var(--m-gap) 0;
     background: var(--background-panel);
 }
 .m-sheet-grip::after {
     content: "";
     display: block;
-    width: 2.6rem;
-    height: 0.3rem;
-    border-radius: 0.2rem;
+    width: var(--m-touch);
+    height: var(--m-sm);
+    border-radius: var(--m-radius-sm);
     background: var(--border-color);
     margin: 0 auto;
 }
-.m-sheet-title {
-    font-weight: bold;
-    font-size: 15px;
-    margin-bottom: 0.5rem;
+.m-sheet-title, .m-enhance-title {
+    font-weight: 600;
+    font-size: var(--m-title);
+    margin-bottom: var(--m-gap);
 }
 
 /* --- LoRA sheet --- */
 .m-lora-row {
-    padding: 0.25rem 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    padding: var(--m-sm) 0;
+    border-bottom: var(--m-rule);
 }
 .m-lora-row-top {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--m-gap);
 }
 .m-lora-row-top .m-model-text {
     flex: 1 1 auto;
@@ -1781,10 +1802,10 @@ button.m-header-link {
    destructive control is the worst combination of the two. */
 .m-lora-remove {
     color: var(--text-soft);
-    font-size: 19px;
-    padding: 0.2rem 0.4rem;
-    min-width: 44px;
-    min-height: 44px;
+    font-size: var(--m-icon);
+    padding: var(--m-sm) var(--m-gap);
+    min-width: var(--m-touch);
+    min-height: var(--m-touch);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1793,7 +1814,7 @@ button.m-header-link {
     display: flex;
     width: 100%;
     box-sizing: border-box;
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-lora-step-toggle .m-seg-button {
     flex: 1 1 50%;
@@ -1801,87 +1822,69 @@ button.m-header-link {
 }
 .m-lora-weight-picker {
     display: grid;
-    grid-template-columns: 4.6rem 44px minmax(4rem, 1fr) 44px;
+    grid-template-columns: 4.6rem var(--m-touch) minmax(4rem, 1fr) var(--m-touch);
     align-items: center;
-    margin-top: 0.3rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    margin-top: var(--m-sm);
+    border-radius: var(--m-radius);
     overflow: hidden;
 }
 .m-lora-weight-button {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: var(--m-touch);
+    min-height: var(--m-touch);
     padding: 0;
     border: 0;
     background: var(--button-background);
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--m-icon);
 }
 .m-lora-weight-button:first-child,
 .m-lora-section-chip + .m-lora-weight-button {
-    border-right: 1px solid var(--border-color);
+    border-right: var(--m-line);
 }
 /* Full / Base / Refine: which generation section the LoRA applies to. Fixed column width (the grid above) so the
    row does not shift as the label cycles; highlighted when the LoRA is confined to one section. */
 .m-lora-section-chip {
-    min-height: 44px;
+    min-height: var(--m-touch);
     padding: 0;
     border: 0;
-    border-right: 1px solid var(--border-color);
+    border-right: var(--m-line);
     background: var(--background-panel);
     color: var(--text-soft);
-    font-size: 13px;
+    font-size: var(--m-body-size);
 }
 .m-lora-section-chip.m-lora-section-confined {
     color: var(--emphasis);
-    font-weight: bold;
+    font-weight: 600;
 }
 .m-lora-weight-button:last-child {
-    border-left: 1px solid var(--border-color);
+    border-left: var(--m-line);
 }
 .m-lora-weight-input {
     min-width: 0;
-    min-height: 44px;
-    padding: 0 0.4rem;
+    min-height: var(--m-touch);
+    padding: 0 var(--m-gap);
     border: 0;
     border-radius: 0;
     background: var(--background-panel);
     color: var(--emphasis);
     text-align: center;
-    font-weight: bold;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 .m-lora-search {
     width: 100%;
-    box-sizing: border-box;
-    margin-top: 0.25rem;
-    padding: 0.5rem;
+    margin-top: var(--m-sm);
 }
 /* Under the search, not beside it: the field stays full width so iOS does not zoom, and the sort
    row uses the same modes as Classic's model browser. Dates read newest-first until Reverse is on. */
 .m-lora-sort {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
-    margin-top: 0.4rem;
-}
-.m-lora-sort .m-sort-select {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 44px;
+    margin-top: var(--m-gap);
 }
 .m-lora-sort-reverse {
     flex: 0 0 auto;
-    min-height: 44px;
-    padding: 0 0.7rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background-panel);
-    color: var(--text-soft);
-}
-.m-lora-sort-reverse.m-selected {
-    color: var(--emphasis);
-    border-color: var(--emphasis);
 }
 .m-lora-results {
     display: flex;
@@ -1892,17 +1895,17 @@ button.m-header-link {
 }
 .m-list-count {
     color: var(--text-soft);
-    padding: 0.2rem;
+    padding: var(--m-sm);
     text-align: center;
 }
 .m-model-plain-row {
     text-align: left;
     background: none;
     border: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    border-bottom: var(--m-rule);
     color: var(--text);
-    padding: 0.6rem 0.2rem;
-    min-height: 44px;
+    padding: var(--m-gap) var(--m-sm);
+    min-height: var(--m-touch);
     width: 100%;
 }
 
@@ -1915,10 +1918,10 @@ button.m-header-link {
     justify-content: center;
     position: relative;
     background: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 0.4rem;
-    padding: 0.5rem;
-    margin-bottom: 0.6rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
+    padding: var(--m-gap);
+    margin-bottom: var(--m-gap);
     /* Keeps the sheet from collapsing to a sliver while "Loading..." is the only content, and clips the crop
        rectangle's outside-dimming box-shadow (below) to this box rather than letting it bleed into the
        padding or past the wrap's own rounded corners. */
@@ -1963,8 +1966,8 @@ button.m-header-link {
    dot is a smaller ::after so the corner itself still reads as a thin crosshair rather than a 44px blob. */
 .m-edit-crop-handle {
     position: absolute;
-    width: 44px;
-    height: 44px;
+    width: var(--m-touch);
+    height: var(--m-touch);
     transform: translate(-50%, -50%);
     touch-action: none;
     -webkit-touch-callout: none;
@@ -1980,51 +1983,30 @@ button.m-header-link {
     height: 0.8rem;
     transform: translate(-50%, -50%);
     background: var(--emphasis);
-    border: 2px solid #fff;
+    border: 2px solid var(--m-on-image);
     border-radius: 50%;
-    box-shadow: 0 0.05rem 0.2rem rgba(0, 0, 0, 0.5);
+    box-shadow: 0 var(--m-xs) var(--m-sm) rgba(0, 0, 0, 0.5);
 }
 .m-edit-controls {
     display: flex;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
 }
 .m-edit-tool-button {
     flex: 1 1 0;
     min-width: 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0 0.4rem;
-}
-.m-edit-tool-button:disabled {
-    opacity: 0.4;
 }
 /* Nudge, readout, nudge. The readout is a button (it resets the angle) but reads as a value, so it is styled
    flat and monospaced-by-numbers rather than like the controls either side of it. */
 .m-edit-angle-row {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
-}
-.m-edit-angle-label {
-    flex: 0 0 auto;
-    color: var(--text-soft);
-    font-size: 13px;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
 }
 .m-edit-angle-button {
     flex: 1 1 0;
     min-width: 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    font-size: 18px;
-    line-height: 1;
 }
 .m-edit-angle-readout {
     flex: 0 0 3.5rem;
@@ -2032,77 +2014,42 @@ button.m-header-link {
     border: none;
     color: var(--text);
     font-variant-numeric: tabular-nums;
-    font-size: 14px;
-    min-height: 44px;
+    font-size: var(--m-label);
+    min-height: var(--m-touch);
     text-align: center;
-}
-.m-edit-angle-button:disabled,
-.m-edit-angle-readout:disabled {
-    opacity: 0.4;
 }
 /* Four sides on one row, sharing it with a label. The label takes its natural width and the four buttons
    split what's left evenly, so they stay a uniform block of targets rather than sizing to their glyphs. */
 .m-edit-pad-row {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
 }
 .m-edit-pad-label {
     flex: 0 0 auto;
     color: var(--text-soft);
-    font-size: 13px;
+    font-size: var(--m-body-size);
 }
 .m-edit-pad-button {
     flex: 1 1 0;
     min-width: 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    font-size: 18px;
-    line-height: 1;
-}
-.m-edit-pad-button:disabled {
-    opacity: 0.4;
 }
 .m-edit-actions {
     display: flex;
-    gap: 0.4rem;
-    margin-bottom: 0.4rem;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
 }
 .m-edit-cancel-button {
     flex: 1 1 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 46px;
 }
 .m-edit-save-button {
     flex: 1 1 0;
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    font-weight: bold;
-    border: none;
-    border-radius: 0.5rem;
-    min-height: 46px;
 }
-.m-edit-save-button:disabled {
-    opacity: 0.4;
-}
-/* Deliberately small and plain, not a full-width danger button - see m_image_edit.js's comment on the
-   button. Destructive, but no longer the only way to remove this image (the strip keeps its own shrunk ×),
-   so it doesn't need to fight Save/Cancel for visual weight. */
 .m-edit-remove-button {
-    display: block;
     width: 100%;
-    background: none;
-    border: none;
-    color: color-mix(in srgb, var(--red) 65%, var(--text-soft));
-    font-size: 13px;
-    min-height: 40px;
+    font-size: var(--m-label);
+    min-height: var(--m-control);
 }
 
 /* --- Grid sheet (m_grid.js) ---
@@ -2135,41 +2082,15 @@ button.m-header-link {
     display: none;
 }
 .m-grid-card {
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
-}
-.m-grid-card-head {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 48px;
-    padding: 0.4rem 0.2rem;
-    cursor: pointer;
-    list-style: none;
-}
-.m-grid-card-head::-webkit-details-marker,
-.m-grid-card-head::marker {
-    display: none;
-    content: '';
-}
-.m-grid-card-chevron {
-    flex: 0 0 auto;
-    box-sizing: border-box;
-    width: 0.45rem;
-    height: 0.45rem;
-    border-right: 2px solid var(--text-soft);
-    border-bottom: 2px solid var(--text-soft);
-    transform: rotate(-45deg);
-}
-.m-grid-card[open] > .m-grid-card-head .m-grid-card-chevron {
-    transform: rotate(45deg);
+    border-bottom: var(--m-rule);
 }
 .m-grid-card-name {
-    font-weight: bold;
+    font-weight: 600;
     flex: 0 0 auto;
 }
 .m-grid-card-summary {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
     flex: 1 1 auto;
     min-width: 0;
     text-align: right;
@@ -2181,15 +2102,15 @@ button.m-header-link {
     color: var(--emphasis);
 }
 .m-grid-card-body {
-    padding: 0 0.2rem 0.3rem;
+    padding: 0 var(--m-gap) var(--m-gap);
 }
 /* Keep selected values below the controls so the first pick does not move the tapped option. */
 .m-grid-chosen {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    height: 32px;
-    margin-top: 0.2rem;
+    gap: var(--m-sm);
+    height: var(--m-chip);
+    margin-top: var(--m-sm);
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -2213,15 +2134,17 @@ button.m-header-link {
     max-width: 80%;
 }
 .m-grid-chip {
+    min-height: var(--m-chip);
+    box-sizing: border-box;
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    gap: 0.3rem;
+    gap: var(--m-sm);
     background: var(--background-panel);
-    border: 1px solid var(--emphasis);
-    border-radius: 0.5rem;
-    padding: 0.25rem 0.5rem;
-    font-size: 13px;
+    border: 1px solid var(--m-selected-line);
+    border-radius: var(--m-radius);
+    padding: var(--m-sm) var(--m-gap);
+    font-size: var(--m-body-size);
     white-space: nowrap;
 }
 /* Same trade as the image tile's remove: smaller than the 44px minimum, because the chip it sits in is
@@ -2229,20 +2152,20 @@ button.m-header-link {
    value. */
 .m-grid-chip-x {
     color: var(--text-soft);
-    font-size: 15px;
+    font-size: var(--m-title);
     line-height: 1;
-    padding: 0 0.1rem;
+    padding: 0 var(--m-xs);
 }
 .m-grid-options {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: var(--m-sm);
 }
 /* Equal columns, so 0.25 and 1 take the same width. Chips and name rows are not this class. */
 .m-grid-quick {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
-    gap: 0.3rem;
+    gap: var(--m-sm);
 }
 .m-grid-options {
     max-height: 30vh;
@@ -2267,25 +2190,18 @@ button.m-header-link {
     align-self: stretch;
     box-sizing: border-box;
     margin: 0;
-    padding: 0.15rem 0.15rem 0.1rem;
+    padding: var(--m-xs);
     background: var(--background-panel);
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
     font-weight: 600;
     line-height: 1.2;
 }
 .m-grid-option + .m-grid-folder {
-    padding-top: 0.55rem;
+    padding-top: var(--m-gap);
 }
 .m-grid-quick-button,
 .m-grid-option {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0 0.7rem;
-    font-size: 14px;
     text-align: left;
     max-width: 100%;
     overflow: hidden;
@@ -2294,43 +2210,26 @@ button.m-header-link {
 }
 .m-grid-quick-button {
     width: 100%;
-    box-sizing: border-box;
     text-align: center;
-    padding-left: 0.25rem;
-    padding-right: 0.25rem;
-}
-.m-grid-quick-button.m-selected,
-.m-grid-option.m-selected {
-    border-color: var(--emphasis);
-    color: var(--emphasis);
+    padding-left: var(--m-sm);
+    padding-right: var(--m-sm);
 }
 .m-grid-custom {
     display: flex;
-    gap: 0.4rem;
-    margin-top: 0.4rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 .m-grid-custom-input,
 .m-grid-search {
     flex: 1 1 auto;
     min-width: 0;
-    box-sizing: border-box;
-    padding: 0.5rem;
-    min-height: 44px;
-    /* 16px, or iOS zooms the page the moment this is focused - same floor as every other field here. */
-    font-size: max(16px, 100%);
 }
 .m-grid-search {
     width: 100%;
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 .m-grid-add-button {
     flex: 0 0 auto;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0 0.9rem;
 }
 /* Same sticky+shadow contract as .m-preset-sheet > .m-edit-actions: pin the count, Random Seed chip,
    and Run Grid to the sheet's visible bottom and paint the sheet's safe-area padding so it does not
@@ -2341,49 +2240,36 @@ button.m-header-link {
     bottom: 0;
     z-index: 1;
     background: var(--background-panel);
-    box-shadow: 0 calc(0.8rem + var(--m-safe-bottom)) 0 var(--background-panel);
-    padding-top: 0.5rem;
+    box-shadow: 0 calc(var(--m-pad) + var(--m-safe-bottom)) 0 var(--background-panel);
+    padding-top: var(--m-gap);
 }
 .m-grid-count {
     color: var(--text-soft);
-    font-size: 13px;
+    font-size: var(--m-body-size);
     text-align: center;
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 .m-grid-seed-chip {
     display: flex;
     align-items: center;
     justify-content: center;
     width: fit-content;
-    margin: 0 auto 0.5rem;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0 0.9rem;
-    font-size: 14px;
-}
-.m-grid-seed-chip.m-selected {
-    border-color: var(--emphasis);
-    color: var(--emphasis);
+    margin: 0 auto var(--m-gap);
 }
 .m-grid-run {
+    border-radius: var(--m-radius);
     width: 100%;
-}
-.m-grid-run:disabled {
-    opacity: 0.4;
 }
 
 /* --- Images tab --- */
 .m-folder-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    gap: var(--m-gap);
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
-    padding-bottom: 0.4rem;
+    padding-bottom: var(--m-gap);
     align-items: center;
     /* Wrap avoids the iOS crush where overflow-x flex rows shrink/stack button chips. */
     overflow-x: visible;
@@ -2396,22 +2282,16 @@ button.m-header-link {
     flex-shrink: 0;
     width: max-content;
     max-width: 100%;
-    box-sizing: border-box;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 1rem;
-    padding: 0.3rem 0.8rem;
-    min-height: 36px;
+    border-radius: var(--m-radius);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 .m-folder-chip.m-folder-up {
-    font-weight: 700;
-    min-width: 44px;
-    padding-left: 0.7rem;
-    padding-right: 0.7rem;
+    font-weight: 600;
+    min-width: var(--m-touch);
+    padding-left: var(--m-pad);
+    padding-right: var(--m-pad);
 }
 .m-folder-current {
     color: var(--text-soft);
@@ -2420,13 +2300,13 @@ button.m-header-link {
 .m-image-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 0.3rem;
+    gap: var(--m-sm);
 }
 .m-images-empty {
     grid-column: 1 / -1;
 }
 .m-live-grid {
-    margin-bottom: 0.3rem;
+    margin-bottom: var(--m-sm);
 }
 .m-live-grid:empty {
     display: none;
@@ -2441,7 +2321,7 @@ button.m-header-link {
     position: relative;
     aspect-ratio: 1;
     background: var(--background-panel);
-    border-radius: 0.4rem;
+    border-radius: var(--m-radius);
     overflow: hidden;
     content-visibility: auto;
 }
@@ -2466,11 +2346,11 @@ button.m-header-link {
     left: 0;
     right: 0;
     bottom: 0.25rem;
-    padding: 0.4rem 0.5rem;
-    font-size: 13px;
+    padding: var(--m-gap);
+    font-size: var(--m-body-size);
     text-align: center;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.65);
+    color: var(--m-on-image);
+    background: var(--m-scrim);
 }
 .m-tile-done .m-tile-note {
     display: none;
@@ -2483,7 +2363,7 @@ button.m-header-link {
 .m-viewer {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.92);
+    background: var(--m-viewer);
     z-index: 1100;
     display: flex;
     flex-direction: column;
@@ -2506,9 +2386,9 @@ button.m-header-link {
     box-sizing: border-box;
     width: 100%;
     margin: 0;
-    padding: 0.35rem calc(0.6rem + var(--m-safe-right)) 0.2rem calc(0.6rem + var(--m-safe-left));
+    padding: var(--m-gap) calc(var(--m-gap) + var(--m-safe-right)) var(--m-sm) calc(var(--m-gap) + var(--m-safe-left));
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--m-body-size);
     line-height: 1.3;
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -2524,9 +2404,9 @@ button.m-header-link {
     box-sizing: border-box;
     width: 100%;
     margin: 0;
-    padding: 0.15rem calc(0.6rem + var(--m-safe-right)) 0.35rem calc(0.6rem + var(--m-safe-left));
+    padding: var(--m-xs) calc(var(--m-gap) + var(--m-safe-right)) var(--m-gap) calc(var(--m-gap) + var(--m-safe-left));
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--m-body-size);
     line-height: 1.3;
     max-height: calc(5.2em + 0.5rem);
     overflow-x: hidden;
@@ -2538,16 +2418,12 @@ button.m-header-link {
     flex: 0 0 auto;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.35rem;
-    padding: 0.6rem var(--m-safe-right) calc(0.6rem + var(--m-safe-bottom)) var(--m-safe-left);
+    gap: var(--m-gap);
+    padding: var(--m-gap) var(--m-safe-right) calc(var(--m-gap) + var(--m-safe-bottom)) var(--m-safe-left);
 }
 .m-viewer-action {
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    padding: 0.3rem 0.2rem;
+    min-height: var(--m-touch);
+    padding: var(--m-sm);
     min-width: 0;
     white-space: normal;
     line-height: 1.15;
@@ -2559,57 +2435,41 @@ button.m-header-link {
     display: flex;
     width: 100%;
     box-sizing: border-box;
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-models-toggle .m-seg-button {
     flex: 1 1 50%;
     min-width: 0;
 }
 .m-models-search {
-    margin: 0 0 0.25rem;
-    min-height: 44px;
-    font-size: max(16px, 100%);
+    margin: 0 0 var(--m-sm);
 }
 .m-models-sort {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-models-sort-reverse {
     flex: 0 0 auto;
-    min-height: 44px;
-    padding: 0 0.7rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background-panel);
-    color: var(--text-soft);
-}
-.m-models-sort-reverse.m-selected {
-    color: var(--emphasis);
-    border-color: var(--emphasis);
 }
 .m-model-breadcrumb {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     min-width: 0;
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 .m-images-search {
     width: 100%;
-    box-sizing: border-box;
-    min-height: 44px;
-    margin: 0 0 0.4rem 0;
-    padding: 0 0.5rem;
-    font-size: max(16px, 100%);
+    margin: 0 0 var(--m-gap) 0;
 }
 .m-image-breadcrumb {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     min-width: 0;
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 .m-image-breadcrumb:empty {
     display: none;
@@ -2625,7 +2485,7 @@ button.m-header-link {
 .m-images-search + .m-image-breadcrumb + .m-folder-chips .m-folder-chip {
     flex: 1 1 8rem;
     width: auto;
-    border-radius: 0.5rem;
+    border-radius: var(--m-radius);
 }
 .m-model-breadcrumb:empty {
     display: none;
@@ -2641,7 +2501,7 @@ button.m-header-link {
 .m-models-sort + .m-model-breadcrumb + .m-folder-chips .m-folder-chip {
     flex: 1 1 8rem;
     width: auto;
-    border-radius: 0.5rem;
+    border-radius: var(--m-radius);
 }
 /* The count/truncation note spans the grid instead of sitting in one card-sized cell. */
 .m-models-search-count {
@@ -2650,7 +2510,7 @@ button.m-header-link {
 .m-model-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: stretch;
 }
 @media (max-width: 767px) {
@@ -2660,8 +2520,8 @@ button.m-header-link {
 }
 .m-model-card {
     background: var(--background-panel);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
     overflow: hidden;
     /* Anchor for .m-model-favorite. */
     position: relative;
@@ -2682,12 +2542,12 @@ button.m-header-link {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: color-mix(in srgb, var(--background) 65%, var(--background-panel));
+    background: var(--m-field);
     color: var(--text-soft);
-    font-size: 11px;
+    font-size: var(--m-caption);
 }
 .m-model-card .m-model-text {
-    padding: 0.35rem 0.4rem 0.15rem;
+    padding: var(--m-gap) var(--m-gap) var(--m-xs);
     flex: 0 0 auto;
     min-width: 0;
     overflow: visible;
@@ -2748,18 +2608,9 @@ button.m-header-link {
     max-height: calc(1.35em * 8);
 }
 .m-trigger-more {
-    align-self: flex-start;
-    min-height: 44px;
-    min-width: 44px;
-    margin: 0;
-    padding: 0 0.15rem;
-    background: none;
-    border: none;
-    color: var(--emphasis);
-    font-size: 12px;
-    text-align: left;
-    text-decoration: underline;
-    text-underline-offset: 0.15em;
+    justify-content: center;
+    width: 100%;
+    min-height: var(--m-touch);
 }
 .m-trigger-more[hidden] {
     display: none;
@@ -2770,70 +2621,49 @@ button.m-header-link {
 }
 .m-model-card:focus-visible,
 .m-image-tile-cell:focus-visible {
-    outline: 2px solid var(--emphasis);
+    outline: var(--m-focus);
     outline-offset: 2px;
 }
-
 
 /* Load CivitAI on Models-tab cards: compact secondary action under the text, not competing with select/add. */
 .m-model-civitai-btn {
     display: block;
-    width: calc(100% - 0.8rem);
-    margin: 0 0.4rem 0.4rem 0.4rem;
-    box-sizing: border-box;
-    background: var(--background);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.4rem;
-    min-height: 36px;
-    font-size: 12px;
-    padding: 0.25rem 0.4rem;
+    width: calc(100% - 2 * var(--m-gap));
+    padding: var(--m-sm);
+    font-size: var(--m-caption);
+    margin: auto var(--m-gap) var(--m-gap);
 }
 .m-pagination {
     display: grid;
     grid-template-columns: minmax(5.5rem, 1fr) auto minmax(5.5rem, 1fr);
     align-items: center;
-    gap: 0.4rem;
-    margin-top: 0.6rem;
+    gap: var(--m-gap);
+    margin-top: var(--m-gap);
 }
 .m-pagination[hidden] {
     display: none;
 }
-.m-pagination-button {
-    min-height: 44px;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background-panel);
-    color: var(--text);
-}
-.m-pagination-button:disabled {
-    opacity: 0.4;
-}
 .m-pagination-status {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
     text-align: center;
     white-space: nowrap;
-}
-.m-model-civitai-btn:active {
-    background: color-mix(in srgb, var(--emphasis) 18%, var(--background));
 }
 .m-model-civitai-sheet {
     display: flex;
     flex-direction: column;
 }
 .m-model-civitai-name {
-    font-size: 14px;
-    margin-bottom: 0.5rem;
+    font-size: var(--m-label);
+    margin-bottom: var(--m-gap);
     overflow-wrap: anywhere;
 }
 .m-model-civitai-status {
     color: var(--text-soft);
-    font-size: 13px;
-    margin-bottom: 0.8rem;
+    font-size: var(--m-body-size);
+    margin-bottom: var(--m-pad);
     min-height: 2.5em;
 }
-
 
 /* --- More tab --- */
 .m-controlnet[hidden], .m-neg-wrap[hidden], .m-preset-video[hidden], .m-frame-slot[hidden] {
@@ -2842,10 +2672,10 @@ button.m-header-link {
 .m-control-field {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--m-sm);
     min-width: 0;
-    margin: 0.5rem 0;
-    font-size: 13px;
+    margin: var(--m-gap) 0;
+    font-size: var(--m-body-size);
     color: var(--text-soft);
 }
 /* Control Image is the only frame slot in this section, so it uses the section width and the
@@ -2882,34 +2712,29 @@ button.m-header-link {
 .m-control-prepared, .m-preset-capture-row {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
-    min-height: 44px;
+    gap: var(--m-gap);
+    min-height: var(--m-touch);
 }
 .m-control-prepared input, .m-preset-capture-row input {
-    width: 22px;
-    height: 22px;
     flex-shrink: 0;
 }
 .m-control-notice {
-    min-height: 2.7em;
-    margin: 0.4rem 0;
-    font-size: 13px;
+    margin: var(--m-gap) 0;
+    font-size: var(--m-body-size);
     color: var(--text-soft);
     overflow-wrap: anywhere;
 }
+.m-control-notice:empty {
+    display: none;
+}
 .m-control-actions {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--m-gap);
 }
 .m-preset-section {
-    border-top: 1px solid var(--border-color);
-    padding: 0.3rem 0;
+    border-top: var(--m-line);
+    padding: var(--m-sm) 0;
     min-width: 0;
-}
-.m-preset-section > summary {
-    min-height: 44px;
-    align-content: center;
-    cursor: pointer;
 }
 .m-preset-capture-text {
     display: flex;
@@ -2919,7 +2744,7 @@ button.m-header-link {
 .m-preset-capture-value {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--m-body-size);
     max-height: 6em;
     overflow: auto;
 }
@@ -2928,16 +2753,18 @@ button.m-header-link {
     flex-direction: column;
 }
 .m-more-item {
-    display: block;
+    display: flex;
+    align-items: center;
+    width: 100%;
     text-align: left;
     background: none;
     border: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    border-bottom: var(--m-rule);
     color: var(--text);
     text-decoration: none;
-    padding: 0.8rem 0.2rem;
-    font-size: 14px;
-    min-height: 48px;
+    padding: var(--m-sm) var(--m-gap);
+    font-size: var(--m-label);
+    min-height: var(--m-control);
     box-sizing: border-box;
 }
 
@@ -2949,18 +2776,16 @@ button.m-header-link {
     display: flex;
     flex-direction: column;
 }
-.m-preset-label {
+.m-preset-label:not(summary) {
     color: var(--text-soft);
-    font-size: 12px;
-    margin: 0.5rem 0 0.2rem 0;
+    font-size: var(--m-caption);
+    margin: var(--m-gap) 0 var(--m-sm);
 }
 .m-preset-field {
-    width: 100%;
     box-sizing: border-box;
-    padding: 0.5rem;
-    min-height: 44px;
-    /* Restated rather than inherited, for the same reason .m-prompt-box restates it: below 16px iOS zooms the
-       page on focus, and this sheet is nothing but focusable fields. */
+    width: 100%;
+    padding: var(--m-gap);
+    min-height: var(--m-control);
     font-size: max(16px, 100%);
 }
 /* Prompt-type values (prompt, negative prompt) are long comma lists; a one-line input showed a few words at a
@@ -2983,27 +2808,17 @@ button.m-header-link {
     bottom: 0;
     z-index: 1;
     background: var(--background-panel);
-    box-shadow: 0 calc(0.8rem + var(--m-safe-bottom)) 0 var(--background-panel);
-    padding: 0.4rem 0;
+    box-shadow: 0 calc(var(--m-pad) + var(--m-safe-bottom)) 0 var(--background-panel);
+    padding: var(--m-gap) 0;
     margin-bottom: 0;
 }
 .m-preset-new-button {
     width: 100%;
-    background: var(--emphasis);
-    color: var(--emphasis-text, #fff);
-    font-weight: bold;
-    border: none;
-    border-radius: 0.5rem;
-    min-height: 46px;
-    margin-bottom: 0.5rem;
+    margin-bottom: var(--m-gap);
 }
 .m-preset-search {
     width: 100%;
-    box-sizing: border-box;
-    padding: 0.5rem;
-    min-height: 44px;
-    font-size: max(16px, 100%);
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 /* Capped rather than free-running: the sheet itself scrolls, and without a ceiling a long preset list pushed
    Save and Cancel past the bottom of a phone screen with no hint they were there. */
@@ -3020,14 +2835,15 @@ button.m-header-link {
 }
 .m-preset-row-item {
     display: flex;
+    align-items: center;
     width: 100%;
     text-align: left;
     background: none;
     border: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    border-bottom: var(--m-rule);
     color: var(--text);
-    padding: 0.5rem 0.2rem;
-    min-height: 48px;
+    padding: var(--m-gap) var(--m-sm);
+    min-height: var(--m-control);
 }
 .m-preset-row-text {
     display: flex;
@@ -3043,7 +2859,7 @@ button.m-header-link {
 }
 .m-preset-row-sub {
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
 }
 /* No inner scroll: the sheet scrolls as one, with Save/Cancel pinned after everything. A capped inner list used
    to end behind the pinned bar, leaving its last parameter unreachable. */
@@ -3052,32 +2868,26 @@ button.m-header-link {
     flex-direction: column;
 }
 /* Always-present FL2VA video fields in the preset editor. Collapsed unless the preset already sets one. */
-.m-preset-video > summary {
-    min-height: 32px;
-    display: flex;
-    align-items: center;
-    cursor: pointer;
-}
 .m-preset-video-params {
     display: flex;
     flex-direction: column;
 }
 .m-preset-param-row {
-    margin-bottom: 0.4rem;
+    margin-bottom: var(--m-gap);
 }
 /* The parameter's own name, above its value rather than beside it: a phone-width row split between a label
    and a field left the field too narrow to read a model path or a lora list in. */
 .m-preset-param-label {
     color: var(--text-soft);
-    font-size: 12px;
-    margin-bottom: 0.15rem;
+    font-size: var(--m-caption);
+    margin-bottom: var(--m-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .m-preset-param-value {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
 }
 .m-preset-param-value .m-preset-field {
@@ -3086,49 +2896,22 @@ button.m-header-link {
     width: auto;
 }
 .m-preset-param-remove {
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 50%;
-    background: var(--background-panel);
-    color: var(--text-soft);
-    font-size: 20px;
-    line-height: 1;
+    flex: 0 0 var(--m-touch);
+    width: var(--m-touch);
+    height: var(--m-touch);
 }
 .m-preset-param-actions {
     display: flex;
-    gap: 0.4rem;
-    margin: 0.5rem 0;
+    gap: var(--m-gap);
+    margin: var(--m-gap) 0;
 }
 .m-preset-small-button {
     flex: 1 1 0;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    font-size: 13px;
-    padding: 0 0.4rem;
-}
-.m-preset-small-button:disabled {
-    opacity: 0.5;
 }
 .m-preset-star-toggle {
     width: 100%;
-    background: var(--background-panel);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    min-height: 44px;
-    margin-top: 0.5rem;
+    margin-top: var(--m-gap);
     text-align: left;
-    padding: 0 0.6rem;
-}
-.m-preset-star-toggle[aria-pressed="true"] {
-    color: var(--emphasis);
-    border-color: var(--emphasis);
 }
 
 /* --- Client toast (NOT the shared error toast: that one's header is the literal word "Error", so
@@ -3137,17 +2920,17 @@ button.m-header-link {
 .m-toast {
     position: fixed;
     /* Same --safe-top reasoning as .m-app: a bare env() here put the toast under the status bar in standalone. */
-    top: calc(var(--safe-top, env(safe-area-inset-top)) + 3rem);
+    top: calc(var(--safe-top, env(safe-area-inset-top)) + var(--m-touch) + var(--m-gap));
     left: 50%;
     transform: translate(-50%, -0.5rem);
     max-width: 88vw;
     z-index: 60;
-    padding: 0.55rem 0.9rem;
-    border-radius: 0.6rem;
+    padding: var(--m-gap) var(--m-section);
+    border-radius: var(--m-radius);
     background: var(--background-panel);
-    border: 1px solid var(--border-color);
+    border: var(--m-line);
     color: var(--text);
-    box-shadow: 0 0.4rem 1.2rem rgba(0, 0, 0, 0.45);
+    box-shadow: var(--m-shadow);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.18s ease-out, transform 0.18s ease-out;
@@ -3184,21 +2967,12 @@ button.m-header-link {
 
 /* --- Misc --- */
 .m-boot-fail {
-    padding: 2rem 1rem;
+    padding: 2rem var(--m-section);
     text-align: center;
-    color: var(--text, #e4e4e4);
+    color: var(--text);
 }
 .m-boot-fail a {
-    color: var(--emphasis, #7855e1);
-}
-
-/* Touch feedback (hover: none = real touch devices; hybrids keep hover). */
-@media (hover: none) {
-    .m-body button:active,
-    .m-model-result:active,
-    .m-model-card:active {
-        filter: brightness(1.25);
-    }
+    color: var(--emphasis);
 }
 
 /* --- Server image browser sheet (/simple) --- */
@@ -3214,7 +2988,7 @@ button.m-header-link {
 .m-imgbrowser {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     /* The two content columns scroll independently below fixed navigation controls. */
     height: min(86dvh, calc(100dvh - var(--m-kb-inset, 0px) - 3rem));
     min-height: 0;
@@ -3226,8 +3000,8 @@ button.m-header-link {
 .m-imgbrowser-title-row {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    margin-bottom: 0.15rem;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-xs);
 }
 .m-imgbrowser-title-row .m-sheet-title {
     flex: 1 1 auto;
@@ -3236,50 +3010,31 @@ button.m-header-link {
 }
 .m-imgbrowser-close {
     flex: 0 0 auto;
-    width: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: 22px;
-    line-height: 1;
+    width: var(--m-touch);
+    min-width: var(--m-touch);
 }
 .m-imgbrowser-roots {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
+    gap: var(--m-gap);
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
-    padding-bottom: 0.2rem;
+    padding-bottom: var(--m-sm);
     align-items: center;
     overflow-x: visible;
-}
-.m-imgbrowser-roots .m-folder-chip.m-selected {
-    border-color: var(--emphasis, #4a9eff);
-    color: var(--emphasis, #4a9eff);
 }
 .m-imgbrowser-favorites,
 .m-imgbrowser-navigation,
 .m-imgbrowser-footer-info {
     display: flex;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     align-items: center;
     min-width: 0;
 }
 .m-imgbrowser-favorites-select {
     flex: 1 1 0;
     min-width: 0;
-    min-height: 44px;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: max(16px, 100%);
 }
 .m-imgbrowser-machine .m-imgbrowser-path {
     display: none;
@@ -3290,7 +3045,7 @@ button.m-header-link {
     min-width: 0;
     display: grid;
     grid-template-columns: minmax(72px, 22%) minmax(0, 1fr);
-    gap: 0.25rem;
+    gap: var(--m-sm);
     overflow: hidden;
 }
 .m-imgbrowser-folders-panel,
@@ -3303,13 +3058,6 @@ button.m-header-link {
 .m-imgbrowser-folders-panel {
     padding-right: 0;
 }
-.m-imgbrowser-panel-title {
-    flex: 0 0 auto;
-    margin: 0 0 0.35rem;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-soft);
-}
 .m-imgbrowser-folders {
     flex: 1 1 0;
     min-height: 0;
@@ -3321,18 +3069,18 @@ button.m-header-link {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.15rem;
+    gap: var(--m-xs);
     width: 100%;
     min-width: 0;
-    min-height: 44px;
-    padding: 0.35rem 0.1rem;
+    min-height: var(--m-touch);
+    padding: var(--m-gap) var(--m-xs);
     text-align: left;
     border: 0;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: var(--m-line);
     border-radius: 0;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--m-body-size);
 }
 .m-imgbrowser-folder-row:hover,
 .m-imgbrowser-folder-row:focus-visible {
@@ -3344,10 +3092,6 @@ button.m-header-link {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.m-imgbrowser-folder-chevron {
-    flex: 0 0 auto;
-    color: var(--text-soft);
-}
 .m-imgbrowser-footer .m-imgbrowser-status {
     flex: 1 1 0;
     min-width: 0;
@@ -3355,13 +3099,13 @@ button.m-header-link {
 .m-imgbrowser-footer {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: var(--m-sm);
     position: sticky;
     bottom: 0;
     background: var(--background-panel);
 }
 .m-imgbrowser-footer-info {
-    min-height: 44px;
+    min-height: var(--m-touch);
     width: 100%;
 }
 .m-imgbrowser-status {
@@ -3373,44 +3117,24 @@ button.m-header-link {
     display: grid;
     grid-template-columns: minmax(60px, 1fr) minmax(64px, 1fr) minmax(60px, 1fr);
     align-items: center;
-    gap: 0.4rem;
+    gap: var(--m-gap);
     width: 100%;
 }
 .m-imgbrowser-page {
     text-align: center;
-    font-size: 13px;
+    font-size: var(--m-body-size);
     font-variant-numeric: tabular-nums;
-}
-.m-imgbrowser-pager .m-imgbrowser-tool:disabled {
-    opacity: 0.45;
-    cursor: default;
 }
 .m-imgbrowser-search {
     width: 100%;
-    min-height: 44px;
-    box-sizing: border-box;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: max(16px, 100%);
 }
 .m-imgbrowser-search-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 0.55fr);
-    gap: 0.35rem;
+    gap: var(--m-gap);
 }
 .m-imgbrowser-sort {
     min-width: 0;
-    min-height: 44px;
-    box-sizing: border-box;
-    padding: 0 0.4rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: max(16px, 100%);
 }
 @media (min-width: 640px) {
     .m-imgbrowser-body {
@@ -3441,7 +3165,7 @@ button.m-header-link {
     .m-imgbrowser-footer {
         flex-direction: row;
         align-items: center;
-        gap: 0.5rem;
+        gap: var(--m-gap);
     }
     .m-imgbrowser-footer-info,
     .m-imgbrowser-pager {
@@ -3452,26 +3176,13 @@ button.m-header-link {
 .m-imgbrowser-sources {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.35rem;
-}
-.m-imgbrowser-source {
-    min-height: 44px;
-    box-sizing: border-box;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: 14px;
-}
-.m-imgbrowser-source.m-selected {
-    border-color: var(--emphasis, #4a9eff);
-    color: var(--emphasis, #4a9eff);
+    gap: var(--m-gap);
 }
 .m-imgbrowser-path {
     flex: 1 1 auto;
     min-width: 0;
     color: var(--text-soft);
-    font-size: 12px;
+    font-size: var(--m-caption);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3479,13 +3190,6 @@ button.m-header-link {
 .m-imgbrowser-tool,
 .m-imgbrowser-up {
     flex: 0 0 auto;
-    min-height: 44px;
-    padding: 0.35rem 0.8rem;
-    background: var(--background);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    font-size: 14px;
 }
 /* Edit (last control on the favorites row, beside the output-root select) and Up (path row)
    are short labels, so the shared tool padding left them narrower than the 44px select and search.
@@ -3496,26 +3200,14 @@ button.m-header-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 44px;
-    min-height: 44px;
+    height: var(--m-touch);
+    min-height: var(--m-touch);
     min-width: 72px;
-    padding: 0 0.8rem;
+    padding: 0 var(--m-pad);
 }
 .m-imgbrowser-machine-path {
     flex: 1 1 12rem;
     min-width: 0;
-    min-height: 44px;
-    box-sizing: border-box;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.5rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: max(16px, 100%);
-}
-.m-imgbrowser-up:disabled {
-    opacity: 0.45;
-    cursor: default;
 }
 .m-imgbrowser-grid {
     flex: 1 1 auto;
@@ -3524,7 +3216,7 @@ button.m-header-link {
     overscroll-behavior: contain;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.2rem;
+    gap: var(--m-sm);
     scrollbar-gutter: stable;
     align-content: start;
     -webkit-overflow-scrolling: touch;
@@ -3542,8 +3234,8 @@ button.m-header-link {
     height: 0;
     padding: 0;
     padding-bottom: 100%;
-    border: 1px solid var(--border-color);
-    border-radius: 0.45rem;
+    border: var(--m-line);
+    border-radius: var(--m-radius);
     overflow: hidden;
     background: var(--background);
     min-height: 0;
@@ -3563,10 +3255,10 @@ button.m-header-link {
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 0.15rem 0.25rem;
-    font-size: 10px;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.55);
+    padding: var(--m-xs) var(--m-sm);
+    font-size: var(--m-caption);
+    color: var(--m-on-image);
+    background: var(--m-scrim);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3580,76 +3272,52 @@ button.m-header-link {
     white-space: nowrap;
 }
 .m-imgbrowser-tile-dir {
-    font-size: 9px;
+    font-size: var(--m-caption);
     opacity: 0.85;
 }
 .m-imgbrowser-roots-edit .m-imgbrowser-title-row {
-    margin-bottom: 0.35rem;
+    margin-bottom: var(--m-gap);
 }
 .m-imgbrowser-roots-edit .m-edit-actions {
     flex-wrap: wrap;
 }
 .m-imgbrowser-status {
     color: var(--text-soft);
-    font-size: 12px;
-    padding: 0.2rem 0;
+    font-size: var(--m-caption);
+    padding: var(--m-sm) 0;
 }
 .m-imgbrowser-roots-list,
 .m-imgbrowser-add-row {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
-    margin-bottom: 0.5rem;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
 }
 .m-imgbrowser-root-row,
 .m-imgbrowser-add-row {
     display: flex;
-    gap: 0.35rem;
+    gap: var(--m-gap);
     align-items: center;
 }
 .m-imgbrowser-root-label,
 .m-imgbrowser-root-path {
     flex: 1 1 0;
     min-width: 0;
-    min-height: 44px;
-    padding: 0.4rem 0.6rem;
-    border: 1px solid var(--border-color);
-    border-radius: 0.45rem;
-    background: var(--background);
-    color: var(--text);
-    font-size: 14px;
 }
 .m-imgbrowser-root-remove {
-    min-width: 44px;
-    font-size: 20px;
+    min-width: var(--m-touch);
+    font-size: var(--m-icon);
 }
 .m-imgbrowser-chooser {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    padding-bottom: 0.4rem;
+    gap: var(--m-gap);
+    padding-bottom: var(--m-gap);
 }
 .m-imgbrowser-chooser-btn {
-    min-height: 48px;
     width: 100%;
-    background: var(--button-background, var(--emphasis, #4a9eff));
-    color: var(--button-text, #fff);
-    border: none;
-    border-radius: 0.6rem;
-    font-size: 16px;
-    font-weight: 600;
 }
-.m-imgbrowser-chooser-secondary {
-    background: var(--background);
-    color: var(--text);
-    border: 1px solid var(--border-color);
-    font-weight: 500;
-}
-/* Vertical scrollers never scroll sideways. overflow-y: auto alone computes overflow-x to auto, so one
-   child even 1px too wide (iOS sizes selects and long labels differently) lets the whole sheet or list be
-   dragged sideways - the same fix .m-panel carries. Strips that are meant to scroll horizontally
-   (.m-image-strip, .m-ac-strip) are separate elements and are not listed here.
-   .m-viewer-actions is a 3-column grid, not a sideways strip. */
+
 .m-header-error-detail,
 .m-preview-grid,
 .m-model-results,

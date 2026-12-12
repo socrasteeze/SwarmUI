@@ -17,14 +17,15 @@
          uncapped (WCAG 1.4.4) and only this phone client re-pins it. Also keep overflow-x:hidden on html/body
          (m.css) so shrink-to-fit cannot reintroduce the same symptom via a wider-than-viewport layout. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>SwarmUI Mobile</title>
+    <title>SwarmUI Simple</title>
     <link rel="icon" href="/favicon.ico" />
     [HEADEXTRA]
     <link rel="stylesheet" href="/css/bootstrap.min.css" />
     <link rel="stylesheet" href="/css/site.css?vary=[VARY]" />
     <link rel="stylesheet" href="/css/themes/modern.css?vary=[VARY]" />
     <link rel="stylesheet" href="/css/themes/modern_dark.css?vary=[VARY]" />
-    <link rel="stylesheet" href="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m.css?vary=[VARY]" />
+    <!-- Version Simple assets independently of the shared service worker. -->
+    <link rel="stylesheet" href="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m.css?vary=[VARY]-simple-2" />
     <!-- TagDex dataset sheet styling. Loaded by explicit URL for the same reason as its two scripts below: /simple
          builds its own asset list rather than using WebServer.PageHeaderExtra, so another extension has no
          injection hook here. Must come after m.css, whose conventions it layers on. -->
@@ -36,28 +37,13 @@
     <script defer src="/js/translator.js?vary=[VARY]"></script>
     <script defer src="/js/permissions.js?vary=[VARY]"></script>
     <script defer src="/js/site.js?vary=[VARY]"></script>
-    <!-- MobileEnhancements core. A ScriptFiles entry, so it auto-injects on every Razor page but NOT here - /simple
-         builds its own script list. Loaded explicitly because /simple is the manifest's start_url and therefore the
-         primary installed-PWA surface, yet was the one surface missing all three things this file provides:
-           1. Service worker registration. Without it /simple had NO worker at all (verified: 0 registrations), so
-              the offline fallback and installability criteria never applied to the app users actually install.
-           2. --safe-top. iOS reports env(safe-area-inset-top) as 0 for home-screen web apps even under
-              black-translucent, so the header rendered behind the clock / Dynamic Island. m.css consumes
-              var(--safe-top, env(...)) - see the .m-app rule. Since 2026-08-29 the extension injects
-              status-bar-style "black" instead (iOS reserves the bar itself), so --safe-top resolves to 0 in
-              production; the measured fallback stays in place for the translucent mode.
-           3. body.pwa-standalone / body.coarse-pointer classes.
-         DELIBERATE SIDE EFFECT: its fixViewport() rewrites the viewport meta above. On /simple it keeps
-         `maximum-scale=1` (iOS PWA focus-zoom on the prompt; see the viewport comment). On genpage it omits the
-         cap so pinch zoom and WCAG 1.4.4 stay intact there. The 16px focusable-field floor (m.css) remains
-         required either way.
-         Must load BEFORE the m_* scripts so the body classes and --safe-top exist before first paint/layout.
-         `defer` is required: the constructor touches document.body. -->
+    <!-- Load mobile_core before the client for service worker registration, safe-area measurement,
+         viewport settings and standalone body classes. Defer until document.body exists. -->
     <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/mobile_core.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_state.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_gen.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_ui.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_autocomplete.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_state.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_gen.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_ui.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_autocomplete.js?vary=[VARY]-simple-2"></script>
     <!-- TagDex character/artist picker. Loaded by explicit URL because /simple builds its own script list rather
          than using WebServer.PageFooterExtra, so another extension has no injection hook here. tagdex_core.js is a
          ScriptFiles entry of TagDexExtension, which is still fetchable at this route; m_tagdex.js is an OtherAssets
@@ -68,31 +54,31 @@
     <!-- Prompt Coach (docs/SimplePromptCoach-Plan.md). Loaded after TagDex's optional hook and before
          m_create.js. The prompt-header pill now belongs to Prompt Enhance; Coach registers itself under
          More > Prompt Coach so Tags tools stay reachable. Needs only mUI/mState, both already loaded above. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_coach.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_coach.js?vary=[VARY]-simple-2"></script>
     <!-- Prompt Enhance for /simple. Same ListPromptEnhanceStatus / EnhancePrompt API as desktop
          promptenhance.js; pill placed by m_create.js via mEnhance.buildPill(). After Coach (More row is
          independent) and before m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_enhance.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_enhance.js?vary=[VARY]-simple-2"></script>
     <!-- Prompt-image crop/rotate editor, opened by tapping a thumbnail in m_create.js's image strip. Only
          needs mUI/mState (both already loaded above); m_create.js only references the global `mImageEdit`
          lazily, inside a click handler, so strict load-order before it isn't required for correctness - it's
          placed here anyway to match how every other cross-referenced global in this list is ordered before
          its first consumer. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_edit.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_browser.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_edit.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_image_browser.js?vary=[VARY]-simple-2"></script>
     <!-- FL2VA same-frame mirror + shortest-768 letterbox prep; must load before m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_frame_prep.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_controlnet.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_create.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_frame_prep.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_controlnet.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_create.js?vary=[VARY]-simple-2"></script>
     <!-- Grid builder, opened by the Generate long-press and the More > Grid generate row. Registers its More
          row at script load, so it must come before m_app.js; it reads MCreate/mCreate, so after m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_grid.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_grid.js?vary=[VARY]-simple-2"></script>
     <!-- Preset manager, reached from More > Presets. Registers its More row at script load, so it must come
          before m_app.js (which builds that tab); it reads MCreate.paramLabel, so after m_create.js. -->
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_presets.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_images.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_models.js?vary=[VARY]"></script>
-    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_app.js?vary=[VARY]"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_presets.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_images.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_models.js?vary=[VARY]-simple-2"></script>
+    <script defer src="/ExtensionFile/MobileEnhancementsExtension/Assets/m/m_app.js?vary=[VARY]-simple-2"></script>
 </head>
 <body class="m-body">
     <!-- UPSTREAM COUPLING (site.js landmine 1): site.js top-level runs
@@ -134,15 +120,15 @@
             <section class="m-panel" data-mtab="models"></section>
             <section class="m-panel" data-mtab="more"></section>
         </main>
-        <nav class="m-bottom-nav">
-            <button class="m-nav-item" data-mdest="create"><span class="m-nav-icon">&#x25B3;</span>Create</button>
-            <button class="m-nav-item" data-mdest="images"><span class="m-nav-icon">&#x25A6;</span>Images</button>
-            <button class="m-nav-item" data-mdest="models"><span class="m-nav-icon">&#x25C8;</span>Models</button>
+        <nav class="m-bottom-nav" aria-label="Main">
+            <button class="m-nav-item" data-mdest="create"><span class="m-nav-icon" aria-hidden="true">&#x25B3;</span>Create</button>
+            <button class="m-nav-item" data-mdest="images"><span class="m-nav-icon" aria-hidden="true">&#x25A6;</span>Images</button>
+            <button class="m-nav-item" data-mdest="models"><span class="m-nav-icon" aria-hidden="true">&#x25C8;</span>Models</button>
         </nav>
     </div>
     <div class="m-boot-fail" style="display:none">
-        <p>The mobile client failed to start. This usually means an update changed something it depends on.</p>
-        <p><a href="/Text2Image">Open the full UI instead</a></p>
+        <p>Simple failed to start.</p>
+        <p><a href="/Text2Image">Open Classic UI</a></p>
     </div>
 </body>
 </html>

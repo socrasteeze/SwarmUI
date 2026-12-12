@@ -203,6 +203,13 @@ class MPresets {
         return mUI.openSheet(content);
     }
 
+    /** Builds the disclosure control for a preset section. */
+    sectionSummary(label) {
+        let summary = mUI.el('summary', 'm-preset-label', label);
+        summary.appendChild(mUI.caret());
+        return summary;
+    }
+
     /** The editor for one preset. `preset` null means a new one seeded from the Create tab's settings.
      * `onSaved` re-renders whatever opened this. */
     openEditor(preset, onSaved, kind = 'generation') {
@@ -279,11 +286,12 @@ class MPresets {
             renderStar();
         });
         content.appendChild(starButton);
-        content.appendChild(mUI.el('div', 'm-preset-label', 'Parameters'));
         let paramList = mUI.el('div', 'm-preset-params');
+        paramList.setAttribute('role', 'group');
+        paramList.setAttribute('aria-label', 'Parameters');
         content.appendChild(paramList);
         let videoSection = mUI.el('details', 'm-preset-video');
-        videoSection.appendChild(mUI.el('summary', 'm-preset-label', 'Video (MiniMax H3 FL2VA)'));
+        videoSection.appendChild(this.sectionSummary('Video (MiniMax H3 FL2VA)'));
         let videoList = mUI.el('div', 'm-preset-video-params');
         videoSection.appendChild(videoList);
         let videoKeys = MPresets.FL2VAParams.map(([key]) => key).filter(key => mState.paramMeta[key]);
@@ -331,7 +339,7 @@ class MPresets {
                 if (!groups[name]) {
                     let group = mUI.el('details', 'm-preset-section');
                     group.open = true;
-                    group.appendChild(mUI.el('summary', 'm-preset-label', name));
+                    group.appendChild(this.sectionSummary(name));
                     groups[name] = group;
                 }
                 return groups[name];
@@ -555,7 +563,7 @@ class MPresets {
     /** Anima control fields use known architecture classes and explicit preprocessing choices. Blank fields inherit defaults. */
     buildControlFields(working, controlOnly) {
         let wrap = mUI.el('details', 'm-preset-section m-preset-control');
-        wrap.appendChild(mUI.el('summary', 'm-preset-label', 'ControlNet'));
+        wrap.appendChild(this.sectionSummary('ControlNet'));
         wrap.open = controlOnly || MControlNet.Keys.some(key => key in working);
         let fields = mUI.el('div', 'm-preset-control-fields');
         wrap.appendChild(fields);
@@ -692,7 +700,7 @@ class MPresets {
                 list.appendChild(row);
             }
             if (!selected.size) {
-                list.appendChild(mUI.el('div', 'm-strip-empty', 'No settings are available to capture.'));
+                list.appendChild(mUI.el('div', 'm-strip-empty', 'No settings to capture.'));
             }
         };
         source.addEventListener('change', render);
@@ -883,7 +891,7 @@ class MPresets {
             MPresets.preferAdjacentPrompt(keys);
             if (keys.length == 0) {
                 results.appendChild(mUI.el('div', 'm-strip-empty', Object.keys(mState.paramMeta).length == 0
-                    ? 'The parameter list has not loaded yet.' : 'No parameters match.'));
+                    ? 'Parameters unavailable.' : 'No parameters match.'));
                 return;
             }
             // Bounded like the model pickers: the full parameter list is long, and scrolling all of it on a
