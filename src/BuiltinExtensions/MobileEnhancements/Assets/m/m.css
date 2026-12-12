@@ -21,29 +21,31 @@ html:has(.m-body) {
 /* Simple owns this palette. The shared names also theme extension controls inside Simple. */
 :root {
     color-scheme: dark;
-    --background: #101319;
-    --background-panel: #1a1f28;
-    --m-field: #131820;
-    --button-background: #252d39;
-    --m-hover: #313c4c;
-    --border-color: #424e60;
-    --m-divider: #303947;
-    --text: #edf1f8;
-    --text-soft: #b3bfd1;
-    --emphasis: #a6baff;
-    --emphasis-text: #101a38;
-    --m-selected: #263756;
-    --m-selected-line: #7898ef;
+    --background: #151419;
+    --background-panel: #201e26;
+    --m-field: #19171e;
+    --button-background: #2e2a38;
+    --m-hover: #3b3746;
+    --border-color: #544e62;
+    --m-divider: #393542;
+    --text: #f2f0f8;
+    --text-soft: #c3bdcf;
+    --emphasis: #bca6ff;
+    --emphasis-text: #1c103b;
+    --m-primary: #6f4bd5;
+    --m-primary-text: #fff;
+    --m-selected: #392e56;
+    --m-selected-line: #a589f5;
     --red: #ffaaa9;
     --m-danger: #49252e;
     --m-danger-line: #9a505e;
-    --m-scrim: rgb(4 7 12 / 68%);
-    --m-viewer: #090b0f;
+    --m-scrim: rgb(7 5 12 / 68%);
+    --m-viewer: #0c0a10;
     --m-on-image: #fff;
     --m-shadow: 0 8px 24px rgb(0 0 0 / 32%);
     --m-line: 1px solid var(--border-color);
     --m-rule: 1px solid var(--m-divider);
-    --m-focus: 2px solid #bdceff;
+    --m-focus: 2px solid #dacdff;
     --m-radius-sm: 4px;
     --m-radius: 6px;
     --m-radius-lg: 10px;
@@ -62,8 +64,8 @@ html:has(.m-body) {
     --m-chip: 32px;
     --m-action: 48px;
     --m-caret-size: 16px;
-    --m-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 5.75 4.5 4.5 4.5-4.5' fill='none' stroke='%23b3bfd1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    --m-chevron-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 10.25 4.5-4.5 4.5 4.5' fill='none' stroke='%23b3bfd1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --m-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 5.75 4.5 4.5 4.5-4.5' fill='none' stroke='%23c3bdcf' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --m-chevron-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3.5 10.25 4.5-4.5 4.5 4.5' fill='none' stroke='%23c3bdcf' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 @media (min-width: 992px) and (hover: hover) and (pointer: fine) {
@@ -183,8 +185,8 @@ html:has(.m-body) {
 }
 .m-coach-custom-save, .m-enhance-apply, .m-edit-save-button, .m-preset-new-button,
 .m-imgbrowser-chooser-btn:not(.m-imgbrowser-chooser-secondary), .m-generate-button, .m-gen-target {
-    background: var(--emphasis);
-    color: var(--emphasis-text);
+    background: var(--m-primary);
+    color: var(--m-primary-text);
     border-color: transparent;
     font-weight: 600;
 }
@@ -391,8 +393,8 @@ details[open] > summary > .m-caret,
     font-size: var(--m-title);
 }
 .m-queue-chip {
-    background: var(--emphasis);
-    color: var(--emphasis-text);
+    background: var(--m-primary);
+    color: var(--m-primary-text);
     border-radius: var(--m-radius);
     padding: var(--m-xs) var(--m-gap);
     font-weight: 600;
@@ -2971,7 +2973,7 @@ details[open] > summary > .m-caret,
     text-align: center;
     color: var(--text);
 }
-.m-boot-fail a {
+.m-body a {
     color: var(--emphasis);
 }
 
