@@ -582,7 +582,7 @@ class ModelBrowserWrapper {
         this.modelDescribeCallbacks = [];
     }
 
-    sortModelLocal(a, b, files) {
+    sortModelLocal(a, b) {
         if (this.subType != 'Stable-Diffusion') {
             let aCorrect = isModelArchCorrect(a);
             let bCorrect = isModelArchCorrect(b);
@@ -615,9 +615,7 @@ class ModelBrowserWrapper {
         if (!aName.endsWith('.engine') && bName.endsWith('.engine')) {
             return 1;
         }
-        let aIndex = files.indexOf(a);
-        let bIndex = files.indexOf(b);
-        return aIndex - bIndex;
+        return 0;
     }
 
     listModelFolderAndFiles(path, isRefresh, callback, depth) {
@@ -867,7 +865,7 @@ class ModelBrowserWrapper {
     decorateFiles(path, serverFiles) {
         let prefix = path == '' ? '' : (path.endsWith('/') ? path : `${path}/`);
         let ordered = (serverFiles || []).slice();
-        ordered.sort((a, b) => this.sortModelLocal(a, b, ordered));
+        ordered.sort((a, b) => this.sortModelLocal(a, b));
         if (this.subType != 'Stable-Diffusion' && this.subType != 'Wildcards') {
             lastAcceptedCompatKey = acceptedCompatKey();
         }
@@ -1597,7 +1595,7 @@ class CurrentModelHelper {
     }
 
     updateDesiredModel(callback) {
-        if (!this.desiredModel || this.desiredModel == this.curModel) {
+        if (!this.desiredModel || (this.curModel && cleanModelName(this.desiredModel) == cleanModelName(this.curModel))) {
             callback?.();
             return;
         }
