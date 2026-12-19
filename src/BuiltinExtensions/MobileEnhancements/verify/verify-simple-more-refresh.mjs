@@ -3,11 +3,12 @@
  * Simple's own compact lists. It must not reload the page, wipe the app cache, or restart the server.
  *
  * The offline half loads the shipped m_*.js files from disk, so it does not use the running server's
- * in-memory asset copy. The live half, when the hub is up, serves those same files over the live API.
+ * in-memory asset copy. The live half serves those same files over the live API and runs a real rescan.
  *
  * Run from the repo root:
  *     node src/BuiltinExtensions/MobileEnhancements/verify/verify-simple-more-refresh.mjs
- * Set SWARM_CHROMIUM to override the browser. Exits non-zero if any check fails.
+ * Set SWARM_OFFLINE_ONLY=1 to skip the live rescan. Set SWARM_CHROMIUM to override the browser.
+ * Exits non-zero if any check fails.
  */
 import { chromium } from 'playwright';
 import { readFileSync, existsSync } from 'fs';
@@ -28,9 +29,16 @@ const browser = await chromium.launch(process.env.SWARM_CHROMIUM ? { executableP
 const page = await browser.newPage();
 const pageErrors = [];
 page.on('pageerror', e => pageErrors.push(e.message));
-await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }));
+await page.route('**/*', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><html><body><div id="input_image_browser_upload_container"></div></body></html>',
+}));
 await page.goto('http://localhost/simple');
+await page.clock.install();
 
+for (let script of ['util.js', 'translator.js', 'site.js']) {
+    await page.addScriptTag({ path: `${REPO}/src/wwwroot/js/${script}` });
+}
 await page.addScriptTag({ path: `${M}/m_ui.js` });
 await page.addScriptTag({ path: `${M}/m_state.js` });
 await page.evaluate(() => {
@@ -39,24 +47,36 @@ await page.evaluate(() => {
     window.__calls = [];
     window.__loraCbs = [];
     window.__holdRefresh = true;
+    window.__holdWeakRefresh = false;
     window.__failRefresh = false;
     window.__failParams = false;
+    window.__paramsTransportFailures = 0;
     window.__reloaded = false;
     window.__confirmed = false;
-    window.genericRequest = (url, data, cb, depth, errorHandle) => {
-        window.__calls.push({ 'url': url, 'data': JSON.parse(JSON.stringify(data)) });
+    window.sendJsonToServer = (path, data, callback, errorHandle, timeout) => {
+        let url = path.slice('API/'.length);
+        let cb = (body, status = 200) => callback(status, body);
+        window.__calls.push({ 'url': url, 'data': JSON.parse(JSON.stringify(data)), 'timeout': timeout });
         if (url == 'ListModels') {
             window.__loraCbs.push(cb);
             return;
         }
         if (url == 'TriggerRefresh') {
+            if (data.strong == false) {
+                if (window.__holdWeakRefresh) {
+                    window.__weakRefreshCb = cb;
+                    return;
+                }
+                cb({ 'success': true, 'refreshed': false });
+                return;
+            }
             if (window.__holdRefresh) {
                 window.__refreshCb = cb;
                 window.__refreshErr = errorHandle;
                 return;
             }
             if (window.__failRefresh) {
-                errorHandle('disk offline');
+                cb({ 'error': 'Permission denied.', 'error_id': 'permission_denied' }, 403);
                 return;
             }
             cb({ 'success': true });
@@ -64,7 +84,12 @@ await page.evaluate(() => {
         }
         if (url == 'ListT2IParams') {
             if (window.__failParams) {
-                errorHandle('params failed');
+                cb({ 'error': 'params failed' }, 500);
+                return;
+            }
+            if (window.__paramsTransportFailures > 0) {
+                window.__paramsTransportFailures--;
+                errorHandle(new ProgressEvent('timeout'));
                 return;
             }
             cb({
@@ -100,6 +125,7 @@ await page.evaluate(source => {
 async function freshPanel() {
     return await page.evaluate(() => {
         document.body.innerHTML = '';
+        window.mUI.toastBox = null;
         window.__calls = [];
         window.__loraCbs = [];
         window.__confirmed = false;
@@ -207,8 +233,10 @@ await page.evaluate(() => {
 });
 check('failure restores the row and reports', await page.evaluate(() =>
     !window.__refresh.disabled && window.__refresh.textContent == 'Refresh'
-    && window.mUI.warnings.some(message => `${message}`.includes('Could not refresh'))
+    && window.mUI.warnings.length == 1 && window.mUI.warnings[0] == 'Could not refresh: Permission denied.'
+    && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused
     && !window.__calls.some(item => item.url == 'ListT2IParams')
+    && window.__calls.filter(item => item.url == 'TriggerRefresh').length == 1
     && !window.__reloaded));
 check('a failed param reload also restores the row', await page.evaluate(() => {
     window.__calls = [];
@@ -221,6 +249,102 @@ check('a failed param reload also restores the row', await page.evaluate(() => {
         && window.__calls.some(item => item.url == 'ListT2IParams')
         && window.mUI.warnings.some(message => `${message}`.includes('Could not refresh'))
         && !window.__reloaded;
+}));
+
+await freshPanel();
+check('a lost response keeps Refresh busy while the server finishes and ignores a second tap', await page.evaluate(() => {
+    window.__holdRefresh = true;
+    window.__holdWeakRefresh = true;
+    window.__failParams = false;
+    window.mUI.warnings = [];
+    window.mState.models = { 'Stable-Diffusion': [['old-ckpt.safetensors', 'sdxl']] };
+    window.mCreate.loraList = [{ 'name': 'stale.safetensors' }];
+    window.__refresh.click();
+    window.__refreshCb(null, 502);
+    window.mCreate.refreshModels(window.__refresh);
+    let triggers = window.__calls.filter(item => item.url == 'TriggerRefresh');
+    return window.__refresh.disabled && window.__refresh.textContent == 'Refreshing'
+        && window.mCreate.catalogRefreshBusy && window.mCreate.loraFetchPaused && !window.mUI.warnings.length
+        && triggers.length == 2 && triggers[0].data.strong == true && triggers[1].data.strong == false
+        && triggers[1].data.returnData == false && !window.__calls.some(item => item.url == 'ListT2IParams');
+}));
+check('transport recovery applies the compact lists and reports Refreshed', await page.evaluate(() => {
+    window.__weakRefreshCb?.({ 'success': true, 'refreshed': false });
+    let params = window.__calls.filter(item => item.url == 'ListT2IParams');
+    return params.length == 1 && params[0].data.compact == true
+        && window.mState.models['Stable-Diffusion'][0][0] == 'kept.safetensors'
+        && window.mCreate.loraList.length == 1 && window.mCreate.loraList[0].name == 'kept-lora.safetensors'
+        && !window.__refresh.disabled && window.__refresh.textContent == 'Refresh'
+        && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused && !window.mUI.warnings.length
+        && document.querySelector('.m-toast')?.textContent == 'Refreshed';
+}));
+
+await freshPanel();
+check('a catalog transport failure keeps Refresh busy during backoff', await page.evaluate(() => {
+    window.__holdWeakRefresh = false;
+    window.__paramsTransportFailures = 5;
+    window.mUI.warnings = [];
+    window.__refresh.click();
+    window.__refreshErr(new ProgressEvent('error'));
+    return window.__refresh.disabled && window.__refresh.textContent == 'Refreshing'
+        && window.mCreate.catalogRefreshBusy && window.mCreate.loraFetchPaused && !window.mUI.warnings.length
+        && window.__calls.filter(item => item.url == 'ListT2IParams').length == 1;
+}));
+await page.clock.runFor(90000);
+check('repeated catalog transport failures report once and restore the row', await page.evaluate(() => {
+    let params = window.__calls.filter(item => item.url == 'ListT2IParams');
+    return params.length == 5 && params.every(item => item.data.compact == true && item.timeout > 0)
+        && window.__calls.filter(item => item.url == 'TriggerRefresh' && item.data.strong).length == 1
+        && !window.__refresh.disabled && window.__refresh.textContent == 'Refresh'
+        && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused
+        && window.mUI.warnings.length == 1 && window.mUI.warnings[0].startsWith('Could not refresh: ');
+}));
+
+await freshPanel();
+await page.evaluate(() => {
+    window.__paramsTransportFailures = 1;
+    window.mUI.warnings = [];
+    window.__refresh.click();
+    window.__refreshErr();
+});
+await page.clock.runFor(15000);
+check('a later compact retry can recover from an empty refresh error', await page.evaluate(() =>
+    window.__calls.filter(item => item.url == 'ListT2IParams').length == 2
+    && !window.__refresh.disabled && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused
+    && !window.mUI.warnings.length && document.querySelector('.m-toast')?.textContent == 'Refreshed'));
+
+await freshPanel();
+await page.evaluate(() => {
+    window.__holdWeakRefresh = true;
+    window.mUI.warnings = [];
+    window.__refresh.click();
+    window.__refreshErr(new ProgressEvent('error'));
+});
+await page.clock.runFor(90000);
+check('the recovery deadline releases Refresh and ignores a late acknowledgement', await page.evaluate(() => {
+    window.__weakRefreshCb?.({ 'success': true, 'refreshed': false });
+    window.__holdWeakRefresh = false;
+    return !window.__refresh.disabled && window.__refresh.textContent == 'Refresh'
+        && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused
+        && !window.__calls.some(item => item.url == 'ListT2IParams')
+        && window.mUI.warnings.length == 1 && window.mUI.warnings[0] == 'Could not refresh: request timed out'
+        && document.querySelector('.m-toast')?.textContent == window.mUI.warnings[0];
+}));
+
+await freshPanel();
+check('remote inventory failure still applies the refreshed local catalog', await page.evaluate(() => {
+    window.mUI.warnings = [];
+    window.__refresh.click();
+    window.__refreshCb({
+        'error': 'Local models refreshed. Refresh remote backends before remote generation.',
+        'error_id': 'remote_inventory_refresh_failed',
+        'local_refresh_completed': true,
+    });
+    return window.__calls.filter(item => item.url == 'TriggerRefresh').length == 1
+        && window.__calls.filter(item => item.url == 'ListT2IParams' && item.data.compact).length == 1
+        && window.__calls.some(item => item.url == 'GetMyUserData')
+        && !window.__refresh.disabled && !window.mCreate.catalogRefreshBusy && !window.mCreate.loraFetchPaused
+        && !window.mUI.warnings.some(message => message.startsWith('Could not refresh'));
 }));
 
 check('still no page errors', pageErrors.length == 0, pageErrors.join(' | '));
@@ -323,7 +447,10 @@ async function liveHub() {
 }
 
 let offlineFailed = results.some(item => !item.pass);
-if (offlineFailed) {
+if (process.env.SWARM_OFFLINE_ONLY == '1') {
+    console.log('SKIP  live hub refresh (SWARM_OFFLINE_ONLY=1)');
+}
+else if (offlineFailed) {
     check('live hub refresh', false, 'skipped because the offline checks failed');
 }
 else {

@@ -3497,25 +3497,79 @@ class MCreate {
         genericRequest('TriggerRefresh', { 'strong': true, 'refreshType': null, 'returnData': false }, () => {
             this.reloadCatalog(row);
         }, 0, err => {
+            if (this.isRefreshTransportError(err)) {
+                this.reloadCatalog(row, { recovering: true, waitForRefresh: true });
+                return;
+            }
+            // genericRequest exposes only the error text for a JSON rejection.
+            if (err == 'Local models refreshed. Refresh remote backends before remote generation.') {
+                this.reloadCatalog(row, { recovering: true });
+                return;
+            }
             this.finishRefresh(row, true, `Could not refresh: ${err || 'request failed'}`);
         });
     }
 
-    /** Compact param reload after a TriggerRefresh that succeeded. */
-    reloadCatalog(row) {
-        genericRequest('ListT2IParams', { 'compact': true }, data => {
-            try {
-                this.resumeLoraFetches();
-                this.applyRefreshedCatalog(data);
-                this.finishRefresh(row, false, null);
+    /** Checks the transport errors passed through by genericRequest. */
+    isRefreshTransportError(err) {
+        return err == null || err instanceof ProgressEvent
+            || (typeof err == 'string' && (!err.trim() || err == genericServerErrorMsg.get() || err == genericAjaxError.get()));
+    }
+
+    /** Reloads the compact catalog. Recovery shares a 90s limit and four retries across both requests. */
+    reloadCatalog(row, { recovering = false, waitForRefresh = false } = {}) {
+        let retryDelay = 1000;
+        let finished = false;
+        let deadline;
+        let requestTimeout = recovering ? 15000 : 0;
+        let finish = (failed, message) => {
+            finished = true;
+            clearTimeout(deadline);
+            this.finishRefresh(row, failed, message);
+        };
+        let onError = err => {
+            if (finished) {
+                return;
             }
-            catch (e) {
-                console.error(e);
-                this.finishRefresh(row, true, 'Could not refresh.');
+            if (recovering && retryDelay <= 8000 && this.isRefreshTransportError(err)) {
+                setTimeout(load, retryDelay);
+                retryDelay *= 2;
+                return;
             }
-        }, 0, err => {
-            this.finishRefresh(row, true, `Could not refresh: ${err || 'request failed'}`);
-        });
+            finish(true, `Could not refresh: ${err || 'request failed'}`);
+        };
+        let load = () => {
+            if (finished) {
+                return;
+            }
+            if (waitForRefresh) {
+                // A weak refresh waits for the strong refresh without starting another rescan.
+                genericRequest('TriggerRefresh', { 'strong': false, 'refreshType': null, 'returnData': false }, () => {
+                    waitForRefresh = false;
+                    load();
+                }, 0, onError, requestTimeout);
+                return;
+            }
+            genericRequest('ListT2IParams', { 'compact': true }, data => {
+                if (finished) {
+                    return;
+                }
+                try {
+                    this.resumeLoraFetches();
+                    this.applyRefreshedCatalog(data);
+                }
+                catch (e) {
+                    console.error(e);
+                    finish(true, 'Could not refresh.');
+                    return;
+                }
+                finish(false, null);
+            }, 0, onError, requestTimeout);
+        };
+        if (recovering) {
+            deadline = setTimeout(() => finish(true, 'Could not refresh: request timed out'), 90000);
+        }
+        load();
     }
 
     /** Replaces checkpoint and LoRA caches from a compact ListT2IParams response. Keeps the current
