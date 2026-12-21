@@ -344,8 +344,15 @@ public static class PromptEnhanceClient
     /// output-relative path. A value that cannot be decoded is skipped. Never throws.</summary>
     public static List<string> PrepareReferenceImages(Session session, string[] raw, out string digest)
     {
+        return PrepareReferenceImages(session, raw, out digest, out _);
+    }
+
+    /// <summary>Also returns one original decoded size per encoded reference, in attachment order.</summary>
+    internal static List<string> PrepareReferenceImages(Session session, string[] raw, out string digest, out List<(uint Width, uint Height)> originalSizes)
+    {
         List<string> encoded = [];
         List<byte[]> bytes = [];
+        originalSizes = [];
         digest = "";
         if (raw is null)
         {
@@ -360,13 +367,14 @@ public static class PromptEnhanceClient
             }
             try
             {
-                byte[] jpeg = ToReferenceJpeg(session, item.Trim());
+                byte[] jpeg = ToReferenceJpeg(session, item.Trim(), out (uint Width, uint Height) originalSize);
                 if (jpeg is null || jpeg.Length == 0)
                 {
                     continue;
                 }
                 bytes.Add(jpeg);
                 encoded.Add(Convert.ToBase64String(jpeg));
+                originalSizes.Add(originalSize);
             }
             catch (Exception ex)
             {
@@ -377,9 +385,45 @@ public static class PromptEnhanceClient
         return encoded;
     }
 
-    /// <summary>Loads one reference value and returns a JPEG no larger than <paramref name="maxSide"/> on
-    /// its longest side. Throws when the bytes are not an image; the caller skips that value.</summary>
-    private static byte[] ToReferenceJpeg(Session session, string item)
+    /// <summary>Wraps the directed Ideogram edit prompt with each attachment's original aspect ratio.</summary>
+    internal static string BuildIdeogramEditUserMessage(string directed, IReadOnlyList<(uint Width, uint Height)> originalSizes)
+    {
+        StringBuilder message = new("REFERENCE IMAGE ASPECT RATIOS:\n");
+        for (int i = 0; i < originalSizes.Count; i++)
+        {
+            (uint width, uint height) = originalSizes[i];
+            if (width == 0 || height == 0)
+            {
+                continue;
+            }
+            message.Append($"  image {i + 1}: {IdeogramReferenceAspectRatio(width, height)}\n");
+        }
+        return message.Append("Image 1 is the image being edited.\n\nUSER PROMPT:\n").Append(directed).ToString();
+    }
+
+    /// <summary>Reduces a positive aspect ratio to lowest terms within Ideogram's supported 1:6 to 6:1 range.</summary>
+    private static string IdeogramReferenceAspectRatio(uint width, uint height)
+    {
+        if (width > 6L * height)
+        {
+            return "6:1";
+        }
+        if (height > 6L * width)
+        {
+            return "1:6";
+        }
+        uint divisor = width;
+        uint remainder = height;
+        while (remainder != 0)
+        {
+            (divisor, remainder) = (remainder, divisor % remainder);
+        }
+        return $"{width / divisor}:{height / divisor}";
+    }
+
+    /// <summary>Loads one reference value and returns its original size and a JPEG capped at
+    /// <see cref="MaxReferenceSide"/> on its longest side. Throws when the bytes are not an image.</summary>
+    private static byte[] ToReferenceJpeg(Session session, string item, out (uint Width, uint Height) originalSize)
     {
         string data = item;
         if (!data.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !data.StartsWith("{", StringComparison.Ordinal) && session is not null && T2IParamTypes.IsOutputRelativeMediaPath(data))
@@ -401,17 +445,19 @@ public static class PromptEnhanceClient
         {
             image = ImageFile.FromBase64(data, MediaType.ImagePng);
         }
-        return DownscaleJpeg(image, MaxReferenceSide);
+        return DownscaleJpeg(image, MaxReferenceSide, out originalSize);
     }
 
     /// <summary>Encodes <paramref name="image"/> as JPEG, shrinking it so the longest side is at most
-    /// <paramref name="maxSide"/>. A smaller image is re-encoded without being enlarged.</summary>
-    private static byte[] DownscaleJpeg(ImageFile image, int maxSide)
+    /// <paramref name="maxSide"/>. Also returns the original decoded size. A smaller image is re-encoded
+    /// without being enlarged.</summary>
+    private static byte[] DownscaleJpeg(ImageFile image, int maxSide, out (uint Width, uint Height) originalSize)
     {
         // ToMagick is cached on the file. Clone before a resize, and do not dispose the cached image.
         IMagickImage<ushort> source = image.ToMagick;
         uint width = source.Width;
         uint height = source.Height;
+        originalSize = (width, height);
         if (width < 1 || height < 1)
         {
             return null;

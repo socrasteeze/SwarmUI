@@ -236,7 +236,7 @@ public static class PromptEnhanceAPI
             if (resolvedMode == "edit" || (h3 && hasImages))
             {
                 string[] selectedImages = SelectReferenceImages(profile.ID, resolvedMode, images, imageRoles);
-                preparedImages = PromptEnhanceClient.PrepareReferenceImages(session, selectedImages, out imageDigest);
+                preparedImages = PromptEnhanceClient.PrepareReferenceImages(session, selectedImages, out imageDigest, out List<(uint Width, uint Height)> originalSizes);
                 if (preparedImages.Count > 0)
                 {
                     if (h3)
@@ -246,6 +246,10 @@ public static class PromptEnhanceAPI
                         {
                             directed = $"{imageNote}\n\n{directed}";
                         }
+                    }
+                    else if (resolvedMode == "edit" && PromptEnhanceProfiles.IsIdeogramFamily(profile.ID))
+                    {
+                        directed = PromptEnhanceClient.BuildIdeogramEditUserMessage(directed, originalSizes);
                     }
                     else
                     {

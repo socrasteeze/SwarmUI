@@ -255,6 +255,8 @@ The server resolves the writer profile mode to `t2i` for every style.
 
 Ideogram 4.6 (`ideogram-4`, display "Ideogram 4.6") has a second control, Style, shown only for that profile.
 `json` (the default) asks for the minified caption Comfy's Ideogram 4.6 magic prompt emits, without `aspect_ratio` or `bbox`.
+For generation, the JSON profile asks the writer to form a silent brief for the medium, scene, elements,
+exact text and placement, and visual treatment. The writer returns only the caption in the same call.
 `prose` asks for one paragraph with the same facts. The default is `PromptEnhanceProfiles.DefaultCaptionStyle` (`json`).
 Classic sends `caption_style` on status and enhance. `/simple` omits it and gets that default.
 A JSON reply is parsed, reordered, and not dash-sanitized or comma-collapsed. Swarm tags are put back in front of the JSON, not inside it.
@@ -276,11 +278,17 @@ Edit mode looks up a dedicated profile file for the base profile:
 dedicated edit variant get a copy with `GenericEditAppendix` and the same edit strength cap.
 
 Both clients label edit attachments with `image_roles`. In Ideogram edit mode, the writer receives up to four
-Prompt Images in their original order. The first Prompt Image is `image 1`, the image being edited. If the
+Prompt Images in their original order. The first attached Prompt Image is `image 1`, the image being edited. If the
 request has only an init image or a video end image, Auto still resolves to Edit and the writer receives text
 without reference images or an image-order note. Requests from older clients that omit `image_roles` retain
 the original attachment order. An init or end frame in that list can shift the writer's numbers relative to
 the generation's Prompt Images. API callers should send `image_roles` to align the two sequences.
+
+With attached references, both Ideogram edit styles start the writer message with `REFERENCE IMAGE ASPECT RATIOS:`.
+Each indented `image i: W:H` line uses the original decoded image dimensions before downscaling. Ratios are
+reduced to lowest terms and clamped to the range from `1:6` to `6:1`. If dimensions cannot be read, the writer
+message omits that ratio line and keeps the other image numbers. Next comes `Image 1 is the image being edited.`
+and a blank line. The `USER PROMPT:` heading precedes the existing directed prompt.
 
 Other edit profiles and MiniMax H3 in T2I writer mode receive up to four images. The init image comes first,
 then the video end image, then Prompt Images. Image profiles in explicit T2I mode do not attach images.

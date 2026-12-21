@@ -932,7 +932,7 @@ function check(name, pass, detail) {
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
-    check('pack version is 1.6.7+ideogram-edit-lists', version == '1.6.7+ideogram-edit-lists', version);
+    check('pack version is 1.6.8+ideogram-magic-align', version == '1.6.8+ideogram-magic-align', version);
     check('klein 9b maps to its edit profile', profiles.includes('["flux2-klein-9b"] = "flux2-klein-9b.edit"'), '');
     check('qwen image 2.1 maps to its edit profile', profiles.includes('["qwen-image-2.1"] = "qwen-image-2.1.edit"'), '');
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
@@ -973,6 +973,29 @@ function check(name, pass, detail) {
     check('ideogram json asset is the caption shape without aspect ratio or bbox', ideogramJson.includes('"high_level_description"') && ideogramJson.includes('No `aspect_ratio`') && ideogramJson.includes('No `bbox`') && ideogramJson.includes('photograph'), '');
     check('ideogram prose asset is one paragraph', ideogramProse.includes('one long natural-language paragraph') && ideogramProse.includes('No JSON'), '');
     check('ideogram edit asset drops target canvas', ideogramEdit.includes('instruction_caption') && ideogramEdit.includes('no `target_canvas`'), '');
+    let ideogramEditTypes = {
+        content_change_instructions: [
+            'object_reference:object_modify', 'object_reference:object_move', 'object_add', 'object_remove',
+            'character_reference:character_modify', 'character_reference:character_move', 'character_add', 'character_remove',
+            'text_reference:text_modify', 'text_reference:text_move', 'text_add', 'text_remove',
+            'perspective_shift', 'spot_change', 'background_variation', 'color_palette', 'layout_reference', 'background_removal',
+            'ui_change', 'inpainting', 'upscale', 'resolution_changes', 'aspect_ratio_changes', 'general_edits'
+        ],
+        content_that_stay_the_same: [
+            'object_reference:object_same', 'character_reference:character_same', 'text_reference:text_same',
+            'background_reference', 'layout_reference', 'style_reference'
+        ],
+        style_change_instructions: ['style_reference', 'style_transfer', 'color_palette'],
+        style_that_stay_the_same: ['style_reference', 'color_palette']
+    };
+    let sections = ideogramEdit.split(/^\s*#+\s+`?([a-z_]+)`?\s*$|^\s*#+\s+[^\r\n]+$/m);
+    for (let [group, expectedTypes] of Object.entries(ideogramEditTypes)) {
+        let index = sections.indexOf(group);
+        let tokens = new Set(index < 0 ? [] : sections[index + 1].match(/[a-z_]+(?::[a-z_]+)?/g));
+        let missing = expectedTypes.filter(type => !tokens.has(type));
+        check('ideogram edit asset lists all ' + group + ' types', missing.length == 0, missing.join(', '));
+    }
+    check('ideogram edit asset permits requested additions', !/Do not invent new objects/i.test(ideogramEdit), '');
     check('classic sends caption_style', source.includes("'caption_style': this.captionStyleValue()"), '');
 }
 

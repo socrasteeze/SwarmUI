@@ -1,3 +1,4 @@
+using ImageMagick;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using SwarmUI.Builtin_PromptEnhanceExtension;
@@ -1630,27 +1631,58 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceAPI.SelectReferenceImages("minimax-h3", "t2i", images, ""), Is.SameAs(images));
     }
 
+    /// <summary>The header preserves attachment numbering and the directed prompt when dimensions are missing.</summary>
+    [Test]
+    public void IdeogramEditUserMessage_OrdersAndReducesReadableRatios()
+    {
+        string directed = "Mode: rewrite\n\n  Replace the sign.\n";
+        (uint Width, uint Height)[] originalSizes = [(30, 20), (0, 20), (20, 0), (20, 30)];
+        string expected = "REFERENCE IMAGE ASPECT RATIOS:\n  image 1: 3:2\n  image 4: 2:3\nImage 1 is the image being edited.\n\nUSER PROMPT:\n" + directed;
+        Assert.That(PromptEnhanceClient.BuildIdeogramEditUserMessage(directed, originalSizes), Is.EqualTo(expected));
+    }
+
+    /// <summary>Ratios at or beyond each supported boundary emit that boundary.</summary>
+    [TestCase(72u, 10u, "6:1")]
+    [TestCase(60u, 10u, "6:1")]
+    [TestCase(10u, 60u, "1:6")]
+    [TestCase(10u, 72u, "1:6")]
+    public void IdeogramEditUserMessage_ClampsRatios(uint width, uint height, string ratio)
+    {
+        string expected = $"REFERENCE IMAGE ASPECT RATIOS:\n  image 1: {ratio}\nImage 1 is the image being edited.\n\nUSER PROMPT:\nReplace the sign.";
+        Assert.That(PromptEnhanceClient.BuildIdeogramEditUserMessage("Replace the sign.", [(width, height)]), Is.EqualTo(expected));
+    }
+
+    /// <summary>The ratio uses the original dimensions while the encoded attachment and digest stay the same.</summary>
+    [Test]
+    public void IdeogramEditUserMessage_UsesOriginalDecodedDimensions()
+    {
+        using MagickImage image = new(MagickColors.Black, 1000, 501);
+        string source = Convert.ToBase64String(image.ToByteArray(MagickFormat.Png));
+        string[] raw = ["not base64", source];
+        List<string> images = PromptEnhanceClient.PrepareReferenceImages(null, raw, out string digest, out List<(uint Width, uint Height)> originalSizes);
+        List<string> standardImages = PromptEnhanceClient.PrepareReferenceImages(null, raw, out string standardDigest);
+        Assert.That(images, Has.Count.EqualTo(1));
+        Assert.That(images, Is.EqualTo(standardImages));
+        Assert.That(digest, Is.EqualTo(standardDigest));
+        MagickImageInfo jpeg = new();
+        jpeg.Read(Convert.FromBase64String(images[0]));
+        Assert.That((jpeg.Width, jpeg.Height), Is.EqualTo((768u, 385u)));
+        string expected = "REFERENCE IMAGE ASPECT RATIOS:\n  image 1: 1000:501\nImage 1 is the image being edited.\n\nUSER PROMPT:\nReplace the sign.";
+        Assert.That(PromptEnhanceClient.BuildIdeogramEditUserMessage("Replace the sign.", originalSizes), Is.EqualTo(expected));
+    }
+
     /// <summary>The Ideogram edit profile states the numbered-reference and caption rules and shows valid JSON.</summary>
     [Test]
     public void IdeogramEditProfile_UsesOfficialCaptionConventions()
     {
         string profile = ReadPromptEnhanceProfile("ideogram-4.edit.system.md");
         Assert.That(profile, Does.Contain("image 1 is the image being edited"));
-        Assert.That(profile, Does.Contain("Every change and keep instruction applies to image 1"));
-        Assert.That(profile, Does.Contain("Later images are additional references"));
-        Assert.That(profile, Does.Contain("Use them only to supply requested details for image 1"));
-        Assert.That(profile, Does.Contain("only as \"image 1\", \"image 2\", and so on through \"image N\""));
-        Assert.That(profile, Does.Contain("Never use labels such as \"the second image\" or \"the first picture\""));
-        string[] types = ["object_add", "object_remove", "character_reference:character_modify", "text_reference:text_modify", "background_variation",
-            "style_transfer", "object_reference:object_same", "background_reference", "character_reference:character_same", "style_reference"];
-        foreach (string type in types)
-        {
-            Assert.That(profile, Does.Contain($"`{type}`"));
-        }
-        Assert.That(profile, Does.Contain("Put unchanged style in `style_that_stay_the_same`"));
-        Assert.That(profile, Does.Contain("Never put a \"Keep ...\" statement in any `*_change_instructions` list"));
-        Assert.That(profile, Does.Contain("exact text to render in double quotation marks"));
-        Assert.That(profile, Does.Contain("Escape those quotation marks as `\\\"`"));
+        Assert.That(profile, Does.Contain("Later images supply requested details"));
+        Assert.That(profile, Does.Contain("Name each reference only as \"image 1\", \"image 2\", and so on in attachment order"));
+        Assert.That(profile, Does.Contain("name its numbered source"));
+        Assert.That(profile, Does.Contain("Never use `_same` types or a \"Keep ...\" statement in a change list"));
+        Assert.That(profile, Does.Contain("Copy visible text exactly, including spelling and case"));
+        Assert.That(profile, Does.Contain("double quotation marks escaped as `\\\"`"));
         string example = Array.Find(profile.Split('\n'), line => line.StartsWith("{\"instruction_caption\":"))?.TrimEnd('\r');
         Assert.That(example, Is.Not.Null);
         string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(example, true);
@@ -1685,19 +1717,24 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("{\"positive_prompt\":\"hello\"}", false), Is.Null);
     }
 
-    /// <summary>Edit captions drop target_canvas and bbox and keep the instruction key order.</summary>
+    /// <summary>Edit captions preserve instruction types, drop extraneous fields, and restore the exact key order.</summary>
     [Test]
-    public void IdeogramEditJson_DropsCanvasAndBbox()
+    public void IdeogramEditJson_CanonicalizesModernInstructionTypes()
     {
-        string raw = "{\"target_canvas\":\"1:1\",\"instruction_caption\":{\"style_that_stay_the_same\":[{\"desc\":\"keep the photo\",\"type\":\"style\",\"bbox\":[1]}],\"high_level_instruction\":\"Make the hat red.\",\"content_change_instructions\":[{\"desc\":\"The hat becomes red.\",\"type\":\"obj\"}],\"content_that_stay_the_same\":[],\"style_change_instructions\":[]}}";
-        string json = PromptEnhanceClient.CanonicalizeIdeogramJson(raw, true);
-        Assert.That(json, Is.Not.Null);
-        Assert.That(json, Does.Not.Contain("target_canvas"));
-        Assert.That(json, Does.Not.Contain("bbox"));
-        Assert.That(json, Does.StartWith("{\"instruction_caption\":{\"high_level_instruction\":"));
-        Assert.That(json.IndexOf("content_change_instructions"), Is.LessThan(json.IndexOf("content_that_stay_the_same")));
-        Assert.That(json.IndexOf("style_change_instructions"), Is.LessThan(json.IndexOf("style_that_stay_the_same")));
-        Assert.That(json, Does.Contain("\"type\":\"style\",\"desc\":\"keep the photo\""));
+        string raw = """
+            {
+                "target_canvas": "1:1",
+                "instruction_caption": {
+                    "style_that_stay_the_same": [{"desc":"Keep the lighting.","type":"style_reference","bbox":[1]}],
+                    "high_level_instruction": "Make the hat red and widen the frame.",
+                    "style_change_instructions": [{"desc":"Change blue to red.","type":"color_palette","color_palette":"#ff0033"}],
+                    "content_change_instructions": [{"desc":"The hat becomes red.","type":"object_reference:object_modify"},{"desc":"Widen the frame.","type":"aspect_ratio_changes"}],
+                    "content_that_stay_the_same": [{"desc":"Keep the person.","type":"character_reference:character_same"}]
+                }
+            }
+            """;
+        string expected = """{"instruction_caption":{"high_level_instruction":"Make the hat red and widen the frame.","content_change_instructions":[{"type":"object_reference:object_modify","desc":"The hat becomes red."},{"type":"aspect_ratio_changes","desc":"Widen the frame."}],"content_that_stay_the_same":[{"type":"character_reference:character_same","desc":"Keep the person."}],"style_change_instructions":[{"type":"color_palette","desc":"Change blue to red."}],"style_that_stay_the_same":[{"type":"style_reference","desc":"Keep the lighting."}]}}""";
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(raw, true), Is.EqualTo(expected));
     }
 
     /// <summary>The final edit caption preserves streamed lists, including encoded arrays, before a notes line.</summary>
