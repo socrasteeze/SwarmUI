@@ -273,7 +273,16 @@ Edit mode looks up a dedicated profile file for the base profile:
 `qwen-image-edit-2511` is already an edit profile and is used as-is. Image base profiles without a
 dedicated edit variant get a copy with `GenericEditAppendix` and the same edit strength cap.
 
-In edit mode, and for MiniMax H3 in T2I writer mode, the init image, video end image, then prompt images are attached to the writer request. At most 4 are used. Image profiles in explicit T2I mode do not attach images. H3 prepends a note that names each JPEG: keyframes are not `<Picture N>` slots, and Prompt Images are `<Picture 1>`, `<Picture 2>`, and so on. Informal `<Image N>` tags are rewritten to `<Picture N>` on the H3 path only.
+Both clients label edit attachments with `image_roles`. In Ideogram edit mode, the writer receives up to four
+Prompt Images in their original order. The first Prompt Image is `image 1`, the image being edited. If the
+request has only an init image or a video end image, Auto still resolves to Edit and the writer receives text
+without reference images or an image-order note. Requests from older clients that omit `image_roles` retain
+the original attachment order.
+
+Other edit profiles and MiniMax H3 in T2I writer mode receive up to four images. The init image comes first,
+then the video end image, then Prompt Images. Image profiles in explicit T2I mode do not attach images.
+H3 numbers Prompt Images as `<Picture 1>`, `<Picture 2>`, and so on. Its note identifies keyframes by role.
+H3 also rewrites informal `<Image N>` tags to `<Picture N>`.
 Each is downscaled on the server to a JPEG whose longest side is 768 pixels. Ollama receives them on the user
 message's `images` field. The digest of those JPEG bytes is part of the cache key. Swarm's receive limit
 (`Network.MaxReceiveBytes`, default 200 MB) already covers the payloads the browser sends before that
@@ -414,7 +423,7 @@ question. The contract they're written against (`profiles-noninteractive`, autho
 
 ## Profile pack
 
-Shipped profile-pack version: **`1.6.4+krea-civitai-tune`** (`Assets/profiles/VERSION`, read at extension init and
+Shipped profile-pack version is **`1.6.6+ideogram-4-edit`** (`Assets/profiles/VERSION`, read at extension init and
 folded into every cache key and provenance record, so a stale copy is detectable rather than silently
 mismatched against a newer grading run).
 

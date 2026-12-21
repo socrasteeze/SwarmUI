@@ -294,6 +294,32 @@ check('opening the sheet sends the stored writer, and choosing one sends that id
     writer.first == 'orca-27b' && writer.second == 'gemma-4-12b' && writer.stored == 'gemma-4-12b' && writer.value == 'gemma-4-12b',
     JSON.stringify(writer));
 
+const editPayload = await page.evaluate(() => {
+    let { initImage, videoEndImage, promptImages } = mState;
+    let writeMode = mEnhance.writeMode;
+    let fixture = value => ({ kind: 'path', value: 'raw/' + value + '.png' });
+    try {
+        mState.initImage = fixture('frame-start');
+        mState.videoEndImage = fixture('frame-end');
+        mState.promptImages = ['picture-1', 'picture-2', 'picture-3', 'picture-4', 'picture-5'].map(fixture);
+        mEnhance.writeMode = 'auto';
+        window.__stubEnhanceSocket();
+        mEnhance.open();
+        return window.__enhanceCalls.at(-1).payload;
+    }
+    finally {
+        mEnhance.sheet?.close();
+        mEnhance.writeMode = writeMode;
+        Object.assign(mState, { initImage, videoEndImage, promptImages });
+    }
+});
+check('Simple edit websocket sends frames and up to four prompt images with matching roles',
+    editPayload.mode == 'auto' && editPayload.resolved_mode == 'edit'
+    && JSON.stringify(editPayload.images) == JSON.stringify(['raw/frame-start.png', 'raw/frame-end.png', 'raw/picture-1.png',
+        'raw/picture-2.png', 'raw/picture-3.png', 'raw/picture-4.png'])
+    && editPayload.image_roles == 'init,end,picture,picture,picture,picture' && !('video_image_roles' in editPayload),
+    JSON.stringify(editPayload));
+
 const progress = await page.evaluate(() => {
     window.__stubEnhanceSocket();
     mEnhance.open();

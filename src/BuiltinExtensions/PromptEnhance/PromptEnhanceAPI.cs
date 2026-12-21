@@ -1,3 +1,4 @@
+using FreneticUtilities.FreneticExtensions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
@@ -122,7 +123,8 @@ public static class PromptEnhanceAPI
         [API.APIParameter("Writer seed. 0 uses the fixed default and the result cache. Any other value is a reroll: it skips the cache read, and its result replaces the cached one.")] int seed = 0,
         [API.APIParameter("Exact Backend ID for generation. Empty uses the desktop writer scope (0).")] string exactbackendid = "",
         [API.APIParameter("MiniMax H3 video style: 'auto' follows reference presence, 'first_frame' suppresses Ref2VA, and 'reference' selects Ref2VA. Unknown values use auto. Ignored for other profiles.")] string video_style = "auto",
-        [API.APIParameter("Ideogram caption style: 'json' or 'prose'. Blank uses the server default. Ignored for other profiles.")] string caption_style = "")
+        [API.APIParameter("Ideogram caption style: 'json' or 'prose'. Blank uses the server default. Ignored for other profiles.")] string caption_style = "",
+        [API.APIParameter("Optional comma-separated roles for image edit requests, aligned with images: init, end, or picture. Ideogram uses only picture entries. Other profiles use the first four candidates. Omit for legacy image handling or use video_image_roles for MiniMax H3.")] string image_roles = "")
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
@@ -136,7 +138,7 @@ public static class PromptEnhanceAPI
         }
         await RunUntilDisconnect(socket, disconnected => API.RunWebsocketHandlerCallWS(
             (owner, input, output, isWS) => EnhancePrompt_Internal(owner, input, output, isWS, disconnected),
-            session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style, caption_style), socket));
+            session, (prompt, model, profile_override, endpoint_override, strength, video_task, video_duration, mode, resolved_mode, images, video_has_references, video_image_roles, seed, exactbackendid, video_style, caption_style, image_roles), socket));
         return null;
     }
 
@@ -189,13 +191,14 @@ public static class PromptEnhanceAPI
 
     /// <summary>Internal handler: resolves a profile and endpoint, dispatches (or reuses a cached reply from)
     /// the writer LLM, and reports status/chunks/the terminal frame back over the websocket.</summary>
-    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle, string CaptionStyle) input, Action<JObject> output, bool isWS, CancellationToken disconnected = default)
+    public static async Task EnhancePrompt_Internal(Session session, (string Prompt, string Model, string ProfileOverride, string EndpointOverride, string Strength, string VideoTask, double VideoDuration, string Mode, string ResolvedMode, string[] Images, bool VideoHasReferences, string VideoImageRoles, int Seed, string ExactBackendId, string VideoStyle, string CaptionStyle, string ImageRoles) input, Action<JObject> output, bool isWS, CancellationToken disconnected = default)
     {
-        (string prompt, string model, string profileOverride, string endpointOverride, string strength, string videoTask, double videoDuration, string mode, string resolvedModeHint, string[] images, bool videoHasReferences, string videoImageRoles, int seed, string exactBackendId, string videoStyle, string captionStyle) = input;
+        (string prompt, string model, string profileOverride, string endpointOverride, string strength, string videoTask, double videoDuration, string mode, string resolvedModeHint, string[] images, bool videoHasReferences, string videoImageRoles, int seed, string exactBackendId, string videoStyle, string captionStyle, string imageRoles) = input;
         try
         {
             T2IModel t2iModel = string.IsNullOrWhiteSpace(model) ? null : Program.MainSDModels.GetModel(model);
             PromptEnhanceProfile profile = PromptEnhanceProfiles.Resolve(t2iModel, profileOverride, out string reason);
+            // Resolve Auto before filtering so a frame-only request keeps its existing edit mode.
             bool hasImages = HasAnyImage(images);
             string resolvedMode = PromptEnhanceProfiles.ResolveWriteModeForProfile(profile, mode, resolvedModeHint, hasImages);
             profile = PromptEnhanceProfiles.ApplyResolvedStyle(profile, resolvedMode, captionStyle, out _);
@@ -232,7 +235,8 @@ public static class PromptEnhanceAPI
             string imageDigest = "";
             if (resolvedMode == "edit" || (h3 && hasImages))
             {
-                preparedImages = PromptEnhanceClient.PrepareReferenceImages(session, images, out imageDigest);
+                string[] selectedImages = SelectReferenceImages(profile.ID, resolvedMode, images, imageRoles);
+                preparedImages = PromptEnhanceClient.PrepareReferenceImages(session, selectedImages, out imageDigest);
                 if (preparedImages.Count > 0)
                 {
                     if (h3)
@@ -437,6 +441,42 @@ public static class PromptEnhanceAPI
             return cleaned;
         }
         return PromptEnhanceClient.NormalizeH3ImageTags(cleaned);
+    }
+
+    /// <summary>Selects the image candidates before decoding. Ideogram edits use Prompt Images in
+    /// generation order. Labeled requests can carry two extra candidates so frames do not consume
+    /// Ideogram's reference slots. Other profiles keep the same four candidates as older clients.</summary>
+    internal static string[] SelectReferenceImages(string profileId, string resolvedMode, string[] images, string imageRoles)
+    {
+        if (images is null || string.IsNullOrWhiteSpace(imageRoles))
+        {
+            return images;
+        }
+        if (resolvedMode != "edit" || !PromptEnhanceProfiles.IsIdeogramFamily(profileId))
+        {
+            return images.Length > PromptEnhanceClient.MaxReferenceImages ? images[..PromptEnhanceClient.MaxReferenceImages] : images;
+        }
+        string[] roles = imageRoles.Split(',', StringSplitOptions.TrimEntries);
+        if (roles.Length != images.Length)
+        {
+            return images;
+        }
+        List<string> references = [];
+        for (int i = 0; i < roles.Length; i++)
+        {
+            switch (roles[i].ToLowerFast())
+            {
+                case "picture":
+                    references.Add(images[i]);
+                    break;
+                case "init":
+                case "end":
+                    break;
+                default:
+                    return images;
+            }
+        }
+        return [.. references];
     }
 
     /// <summary>True when <paramref name="images"/> contains at least one non-blank value.</summary>

@@ -968,7 +968,7 @@ class PromptEnhanceHelperClass {
                 select.appendChild(option);
             }
         }
-        let isEdit = !isVideo && this.resolvedWriteMode(this.referenceImageValues().length > 0) == 'edit';
+        let isEdit = !isVideo && this.resolvedWriteMode(this.referenceImages().images.length > 0) == 'edit';
         select.options[0].textContent = isVideo ? 'Auto' : isEdit ? 'Auto (Edit)' : 'Auto (T2I)';
         select.value = this.selectedWriteMode(isVideo);
     }
@@ -1017,95 +1017,55 @@ class PromptEnhanceHelperClass {
         return this.profileOverride == 'minimax-h3';
     }
 
-    /** Init image, end image, then prompt images, capped at 4. Values are whatever the generation request would send. */
-    referenceImageValues() {
+    /** Collects images and roles from the same generation input. Video uses four slots total.
+     * Image edits include the frames and up to four prompt images so the server can select by role. */
+    referenceImages(isVideo = false) {
         let images = [];
-        let add = value => {
-            if (images.length >= 4) {
-                return;
-            }
-            if (value == null || `${value}` == '') {
+        let roles = [];
+        let limit = 4;
+        let add = (role, value) => {
+            if (images.length >= limit || value == null || `${value}` == '') {
                 return;
             }
             images.push(`${value}`);
+            roles.push(role);
+            if (!isVideo && role != 'picture') {
+                limit++;
+            }
         };
         try {
-            if (typeof getGenInput != 'function') {
-                return images;
-            }
-            let input = getGenInput();
-            if (!input) {
-                return images;
-            }
-            add(input['initimage']);
-            add(input['videoendimage']);
-            let prompts = input['promptimages'];
-            if (Array.isArray(prompts)) {
-                for (let i = 0; i < prompts.length; i++) {
-                    add(prompts[i]);
+            let input = typeof getGenInput == 'function' ? getGenInput() : null;
+            if (input) {
+                add('init', input['initimage']);
+                add('end', input['videoendimage']);
+                let prompts = input['promptimages'];
+                if (Array.isArray(prompts)) {
+                    for (let i = 0; i < prompts.length; i++) {
+                        add('picture', prompts[i]);
+                    }
                 }
-            }
-            else {
-                add(prompts);
+                else {
+                    add('picture', prompts);
+                }
             }
         }
         catch (e) {
             // The parameter form is not built yet. Treat that as no reference images.
         }
-        return images;
-    }
-
-    /** Comma-separated init, end, and picture roles for the same images referenceImageValues sends. */
-    videoImageRoles() {
-        let roles = [];
-        let add = (role, value) => {
-            if (roles.length >= 4) {
-                return;
-            }
-            if (value == null || `${value}` == '') {
-                return;
-            }
-            roles.push(role);
-        };
-        try {
-            if (typeof getGenInput != 'function') {
-                return '';
-            }
-            let input = getGenInput();
-            if (!input) {
-                return '';
-            }
-            add('init', input['initimage']);
-            add('end', input['videoendimage']);
-            let prompts = input['promptimages'];
-            if (Array.isArray(prompts)) {
-                for (let i = 0; i < prompts.length; i++) {
-                    add('picture', prompts[i]);
-                }
-            }
-            else {
-                add('picture', prompts);
-            }
-        }
-        catch (e) {
-            return '';
-        }
-        return roles.join(',');
+        return { images, roles };
     }
 
     /** Mode fields for EnhancePrompt. Image profiles attach images only in edit mode.
      * MiniMax H3 stays in t2i and still attaches init, end, and prompt images. */
     enhanceRequestFields() {
-        let images = this.referenceImageValues();
         let isVideo = this.isVideoProfile();
+        let { images, roles } = this.referenceImages(isVideo);
         let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
         let resolved = isVideo ? 't2i' : this.resolvedWriteMode(images.length > 0);
         let fields = { 'mode': mode, 'resolved_mode': resolved, 'caption_style': this.captionStyleValue() };
         if (images.length > 0 && (resolved == 'edit' || isVideo)) {
             fields['images'] = images;
-            if (isVideo) {
-                fields['video_image_roles'] = this.videoImageRoles();
-            }
+            fields[isVideo ? 'video_image_roles' : 'image_roles'] = roles.join(',');
         }
         return fields;
     }
@@ -1264,7 +1224,7 @@ class PromptEnhanceHelperClass {
         let requestSeq = this.statusRequestSeq;
         let isVideo = this.isVideoProfile();
         let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
-        let local = isVideo ? 't2i' : this.resolvedWriteMode(this.referenceImageValues().length > 0);
+        let local = isVideo ? 't2i' : this.resolvedWriteMode(this.referenceImages().images.length > 0);
         let statusKey = JSON.stringify([model, this.profileOverride]);
         let backend = this.effectiveBackend();
         this.statusBackend = backend;

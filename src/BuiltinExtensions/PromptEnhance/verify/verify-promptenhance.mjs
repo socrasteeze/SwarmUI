@@ -128,7 +128,7 @@ function buildHost(methodNames, extraProps, methodSource = source) {
         methodNames.push('videoRequestFields');
     }
     if (methodNames.some(name => ['open', 'refreshStatus', 'runAutoEnhance', 'enhanceRequestFields', 'videoRequestFields', 'syncWriteModeLabel', 'fillWriteModeSelect'].includes(name))) {
-        let extras = ['enhanceRequestFields', 'referenceImageValues', 'videoImageRoles', 'resolvedWriteMode', 'normalizeWriteMode', 'fillWriteModeSelect', 'isVideoProfile', 'selectedWriteMode', 'autoVideoStyle', 'effectiveModel'];
+        let extras = ['enhanceRequestFields', 'referenceImages', 'resolvedWriteMode', 'normalizeWriteMode', 'fillWriteModeSelect', 'isVideoProfile', 'selectedWriteMode', 'autoVideoStyle', 'effectiveModel'];
         if (methodSource == source) {
             extras.push('syncWriteModeLabel', 'syncCaptionStyle', 'isIdeogramProfile', 'captionStyleValue', 'normalizeCaptionStyle');
         }
@@ -892,15 +892,18 @@ function check(name, pass, detail) {
 // Part 20: writer mode. Auto is edit when the generation has an init image or prompt images.
 // ====================================================================================================
 {
-    getGenInput = () => ({ initimage: 'init-bytes', promptimages: ['p1', 'p2', 'p3', 'p4'] });
+    getGenInput = () => ({ initimage: 'init-bytes', videoendimage: 'end-bytes', promptimages: ['p1', '', 'p2', null, 'p3', 'p4', 'p5'] });
     let host = buildHost(['enhanceRequestFields'], { writeMode: 'auto', profileOverride: '', statusIsVideo: false });
     host.statusProfileKey = JSON.stringify([host.effectiveModel(), host.profileOverride]);
     let fields = host.enhanceRequestFields();
     check('auto with an init image resolves to edit', fields.mode == 'auto' && fields.resolved_mode == 'edit', JSON.stringify(fields));
-    check('init image is first and the list is capped at 4', fields.images && fields.images.length == 4 && fields.images[0] == 'init-bytes' && fields.images[3] == 'p3', JSON.stringify(fields.images));
+    check('Classic sends frames and up to four prompt images with matching image roles',
+        JSON.stringify(fields.images) == JSON.stringify(['init-bytes', 'end-bytes', 'p1', 'p2', 'p3', 'p4'])
+        && fields.image_roles == 'init,end,picture,picture,picture,picture' && !('video_image_roles' in fields), JSON.stringify(fields));
     host.writeMode = 't2i';
     let forced = host.enhanceRequestFields();
-    check('explicit t2i stays t2i and does not attach images', forced.mode == 't2i' && forced.resolved_mode == 't2i' && forced.images == null, JSON.stringify(forced));
+    check('explicit t2i sends neither images nor roles', forced.mode == 't2i' && forced.resolved_mode == 't2i'
+        && !('images' in forced) && !('image_roles' in forced), JSON.stringify(forced));
     host.writeMode = 'edit';
     getGenInput = () => ({});
     let editOnly = host.enhanceRequestFields();
@@ -929,7 +932,7 @@ function check(name, pass, detail) {
     let unload = readFileSync(`${root}/PromptEnhanceUnload.cs`, 'utf8');
     let extension = readFileSync(`${root}/PromptEnhanceExtension.cs`, 'utf8');
     let version = readFileSync(`${root}/Assets/profiles/VERSION`, 'utf8').trim();
-    check('pack version is 1.6.5+ideogram-4', version == '1.6.5+ideogram-4', version);
+    check('pack version is 1.6.6+ideogram-4-edit', version == '1.6.6+ideogram-4-edit', version);
     check('klein 9b maps to its edit profile', profiles.includes('["flux2-klein-9b"] = "flux2-klein-9b.edit"'), '');
     check('qwen image 2.1 maps to its edit profile', profiles.includes('["qwen-image-2.1"] = "qwen-image-2.1.edit"'), '');
     check('krea 2 maps to its reference profile', profiles.includes('["krea-2"] = "krea-2.reference"'), '');
@@ -1027,7 +1030,7 @@ function check(name, pass, detail) {
             host.refreshStatus();
             let fields = host.enhanceRequestFields();
             check(client + ' image profile ignores stored ' + mode, select.value == 'auto' && fields.mode == 'auto'
-                && fields.resolved_mode == 'edit' && fields.images?.[0] == 'first-frame'
+                && fields.resolved_mode == 'edit' && fields.images?.[0] == 'first-frame' && fields.image_roles == 'init'
                 && !('video_style' in host.videoRequestFields()) && statusInput.mode == 'auto' && statusInput.resolved_mode == 'edit'
                 && localStorage.getItem('promptenhance_write_mode') == mode, JSON.stringify(fields));
         }
@@ -1101,7 +1104,8 @@ function check(name, pass, detail) {
             let fields = host.enhanceRequestFields();
             check(client + ' ' + mode + ' uploads two keyframes followed by pictures, capped at four',
                 JSON.stringify(fields.images) == JSON.stringify(['first-frame', 'last-frame', 'p1', 'p2'])
-                && fields.video_image_roles == 'init,end,picture,picture' && fields.resolved_mode == 't2i', JSON.stringify(fields));
+                && fields.video_image_roles == 'init,end,picture,picture' && !('image_roles' in fields)
+                && fields.resolved_mode == 't2i', JSON.stringify(fields));
         }
     }
     document = { createElement: makeModeSelect };
@@ -1127,8 +1131,10 @@ function check(name, pass, detail) {
     mState.initImage = { kind: 'path', value: 'first-frame' };
     mState.videoEndImage = { kind: 'path', value: 'last-frame' };
     mState.promptImages = [{ kind: 'path', value: 'prompt-reference' }];
-    check('Simple fallback preserves init/end/prompt image order',
-        JSON.stringify(host.referenceImageValues()) == JSON.stringify(['first-frame', 'last-frame', 'prompt-reference']), '');
+    let fallback = host.referenceImages();
+    check('Simple fallback preserves init/end/prompt image order and roles',
+        JSON.stringify(fallback.images) == JSON.stringify(['first-frame', 'last-frame', 'prompt-reference'])
+        && fallback.roles.join(',') == 'init,end,picture', JSON.stringify(fallback));
     document = { createElement: () => ({}), getElementById: () => null };
     mUI = null;
     mState = null;

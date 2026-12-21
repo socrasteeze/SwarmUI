@@ -126,91 +126,37 @@ class MEnhance {
         return this.profileOverride == 'minimax-h3';
     }
 
-    /** Init image, end image, then prompt images, capped at 4. Values match what Generate would send. */
-    referenceImageValues() {
+    /** Collects images and roles from the same generation input. Video uses four slots total.
+     * Image edits include the frames and up to four prompt images so the server can select by role. */
+    referenceImages(isVideo = false) {
         let images = [];
-        let add = value => {
-            if (images.length >= 4) {
-                return;
-            }
-            if (value == null || `${value}` == '') {
+        let roles = [];
+        let limit = 4;
+        let add = (role, value) => {
+            if (images.length >= limit || value == null || `${value}` == '') {
                 return;
             }
             images.push(`${value}`);
+            roles.push(role);
+            if (!isVideo && role != 'picture') {
+                limit++;
+            }
         };
         try {
             let input = mState.buildGenInput();
             if (input) {
-                add(input['initimage']);
-                add(input['videoendimage']);
+                add('init', input['initimage']);
+                add('end', input['videoendimage']);
                 let prompts = input['promptimages'];
                 if (Array.isArray(prompts)) {
                     for (let i = 0; i < prompts.length; i++) {
-                        add(prompts[i]);
+                        add('picture', prompts[i]);
                     }
                 }
                 else {
-                    add(prompts);
+                    add('picture', prompts);
                 }
-                return images;
-            }
-        }
-        catch (e) {
-            // Fall through to the raw client state.
-        }
-        try {
-            if (mState.initImage) {
-                add(mState.initImage.value);
-            }
-            if (mState.videoEndImage) {
-                add(mState.videoEndImage.value);
-            }
-            let list = mState.promptImages || [];
-            for (let i = 0; i < list.length; i++) {
-                if (list[i]) {
-                    add(list[i].value);
-                }
-            }
-        }
-        catch (e) {
-            // No generation state yet.
-        }
-        return images;
-    }
-
-    /** Comma-separated init, end, and picture roles for the same images referenceImageValues sends. */
-    videoImageRoles() {
-        let roles = [];
-        let add = (role, value) => {
-            if (roles.length >= 4) {
-                return;
-            }
-            if (value == null || `${value}` == '') {
-                return;
-            }
-            roles.push(role);
-        };
-        let apply = input => {
-            if (!input) {
-                return;
-            }
-            add('init', input['initimage']);
-            add('end', input['videoendimage']);
-            let prompts = input['promptimages'];
-            if (Array.isArray(prompts)) {
-                for (let i = 0; i < prompts.length; i++) {
-                    add('picture', prompts[i]);
-                }
-            }
-            else {
-                add('picture', prompts);
-            }
-        };
-        try {
-            let input = mState.buildGenInput();
-            if (input) {
-                apply(input);
-                return roles.join(',');
+                return { images, roles };
             }
         }
         catch (e) {
@@ -231,24 +177,22 @@ class MEnhance {
             }
         }
         catch (e) {
-            return '';
+            // No generation state yet.
         }
-        return roles.join(',');
+        return { images, roles };
     }
 
     /** Mode fields for EnhancePrompt. Image profiles attach images only in edit mode.
      * MiniMax H3 stays in t2i and still attaches init, end, and prompt images. */
     enhanceRequestFields() {
-        let images = this.referenceImageValues();
         let isVideo = this.isVideoProfile();
+        let { images, roles } = this.referenceImages(isVideo);
         let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
         let resolved = isVideo ? 't2i' : this.resolvedWriteMode(images.length > 0);
         let fields = { 'mode': mode, 'resolved_mode': resolved };
         if (images.length > 0 && (resolved == 'edit' || isVideo)) {
             fields['images'] = images;
-            if (isVideo) {
-                fields['video_image_roles'] = this.videoImageRoles();
-            }
+            fields[isVideo ? 'video_image_roles' : 'image_roles'] = roles.join(',');
         }
         return fields;
     }
@@ -323,7 +267,7 @@ class MEnhance {
                 select.appendChild(option);
             }
         }
-        let isEdit = !isVideo && this.resolvedWriteMode(this.referenceImageValues().length > 0) == 'edit';
+        let isEdit = !isVideo && this.resolvedWriteMode(this.referenceImages().images.length > 0) == 'edit';
         select.options[0].textContent = isVideo ? 'Auto' : isEdit ? 'Auto (Edit)' : 'Auto (T2I)';
         select.value = this.selectedWriteMode(isVideo);
     }
@@ -423,7 +367,7 @@ class MEnhance {
         let requestSeq = this.statusRequestSeq;
         let isVideo = this.isVideoProfile();
         let mode = isVideo ? 'auto' : this.selectedWriteMode(false);
-        let local = isVideo ? 't2i' : this.resolvedWriteMode(this.referenceImageValues().length > 0);
+        let local = isVideo ? 't2i' : this.resolvedWriteMode(this.referenceImages().images.length > 0);
         let statusKey = JSON.stringify([model, this.profileOverride]);
         let backend = this.effectiveBackend();
         this.statusBackend = backend;

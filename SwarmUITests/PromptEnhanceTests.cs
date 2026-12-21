@@ -1580,6 +1580,85 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceProfiles.IsIdeogramJsonAsset(editProse), Is.False);
     }
 
+    /// <summary>Both Ideogram edit styles give the writer all four prompt images in generation order.</summary>
+    [TestCase("ideogram-4.edit")]
+    [TestCase("ideogram-4.prose")]
+    public void IdeogramEditImages_SkipFramesBeforeTheReferenceCap(string profileId)
+    {
+        string[] images = ["init", "end", "one", "two", "three", "four"];
+        string[] selected = PromptEnhanceAPI.SelectReferenceImages(profileId, "edit", images, "init,end,picture,picture,picture,picture");
+        Assert.That(selected, Is.EqualTo(new[] { "one", "two", "three", "four" }));
+    }
+
+    /// <summary>Auto keeps edit mode for a frame-only request. The writer gets no references.</summary>
+    [Test]
+    public void IdeogramEditImages_FrameOnlyKeepsEditMode()
+    {
+        PromptEnhanceProfile profile = new("ideogram-4", "Ideogram 4.6", "Ideogram-4.6", "json system");
+        string resolvedMode = PromptEnhanceProfiles.ResolveWriteModeForProfile(profile, "auto", "edit", true);
+        Assert.That(resolvedMode, Is.EqualTo("edit"));
+        Assert.That(PromptEnhanceAPI.SelectReferenceImages(profile.ID, resolvedMode, ["init"], "init"), Is.Empty);
+    }
+
+    /// <summary>Omitted or unrecognized roles preserve the legacy image list.</summary>
+    [TestCase("")]
+    [TestCase("init")]
+    [TestCase("init,unknown")]
+    public void IdeogramEditImages_RequireMatchingRoles(string roles)
+    {
+        string[] images = ["init", "one"];
+        Assert.That(PromptEnhanceAPI.SelectReferenceImages("ideogram-4.edit", "edit", images, roles), Is.SameAs(images));
+    }
+
+    /// <summary>Other image profiles keep the same four candidates sent by older clients.</summary>
+    [TestCase("flux2-klein-9b.edit")]
+    [TestCase("krea-2.reference")]
+    [TestCase("qwen-image.edit")]
+    [TestCase("qwen-image-2.1.edit")]
+    public void OtherEditImages_KeepFrameOrderAndCap(string profileId)
+    {
+        string[] images = ["init", "end", "one", "two", "three", "four"];
+        string[] selected = PromptEnhanceAPI.SelectReferenceImages(profileId, "edit", images, "init,end,picture,picture,picture,picture");
+        Assert.That(selected, Is.EqualTo(new[] { "init", "end", "one", "two" }));
+    }
+
+    /// <summary>H3 uses its own video role field, so its incoming images keep their original order.</summary>
+    [Test]
+    public void H3VideoImages_KeepExistingCandidates()
+    {
+        string[] images = ["init", "end", "one", "two"];
+        Assert.That(PromptEnhanceAPI.SelectReferenceImages("minimax-h3", "t2i", images, ""), Is.SameAs(images));
+    }
+
+    /// <summary>The Ideogram edit profile states the numbered-reference and caption rules and shows valid JSON.</summary>
+    [Test]
+    public void IdeogramEditProfile_UsesOfficialCaptionConventions()
+    {
+        string profile = ReadPromptEnhanceProfile("ideogram-4.edit.system.md");
+        Assert.That(profile, Does.Contain("image 1 is the image being edited"));
+        Assert.That(profile, Does.Contain("Later images are additional references"));
+        Assert.That(profile, Does.Contain("only as \"image 1\", \"image 2\", and so on through \"image N\""));
+        Assert.That(profile, Does.Contain("Never use labels such as \"the second image\" or \"the first picture\""));
+        string[] types = ["object_add", "object_remove", "character_reference:character_modify", "text_reference:text_modify", "background_variation",
+            "style_transfer", "object_reference:object_same", "background_reference", "character_reference:character_same", "style_reference"];
+        foreach (string type in types)
+        {
+            Assert.That(profile, Does.Contain($"`{type}`"));
+        }
+        Assert.That(profile, Does.Contain("Put unchanged style in `style_that_stay_the_same`"));
+        Assert.That(profile, Does.Contain("Never put a \"Keep ...\" statement in any `*_change_instructions` list"));
+        Assert.That(profile, Does.Contain("exact text to render in double quotation marks"));
+        Assert.That(profile, Does.Contain("Escape those quotation marks as `\\\"`"));
+        string example = Array.Find(profile.Split('\n'), line => line.StartsWith("{\"instruction_caption\":"))?.TrimEnd('\r');
+        Assert.That(example, Is.Not.Null);
+        string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(example, true);
+        Assert.That(canonical, Is.EqualTo(example));
+        JObject caption = (JObject)JObject.Parse(canonical)["instruction_caption"];
+        Assert.That(caption["style_change_instructions"], Is.Empty);
+        Assert.That(caption["style_that_stay_the_same"][0].Value<string>("type"), Is.EqualTo("style_reference"));
+        Assert.That(caption["content_change_instructions"][0].Value<string>("desc"), Does.Contain("\"NORTH GATE\""));
+    }
+
     /// <summary>JSON captions drop aspect ratio and bbox, keep key order, keep an em dash inside a string,
     /// and accept a fence. Tags are prepended outside the object. Unparseable text fails open.</summary>
     [Test]
