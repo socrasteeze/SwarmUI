@@ -258,6 +258,8 @@ Ideogram 4.6 (`ideogram-4`, display "Ideogram 4.6") has a second control, Style,
 `prose` asks for one paragraph with the same facts. The default is `PromptEnhanceProfiles.DefaultCaptionStyle` (`json`).
 Classic sends `caption_style` on status and enhance. `/simple` omits it and gets that default.
 A JSON reply is parsed, reordered, and not dash-sanitized or comma-collapsed. Swarm tags are put back in front of the JSON, not inside it.
+Edit instruction lists belong inside `instruction_caption`. If the writer puts a field at the top level, the
+canonicalizer uses it when the nested field is missing. Lists returned as JSON-encoded arrays are decoded.
 A reply with no JSON object fails open. Ollama unload, the writer switcher, and per-machine routing are unchanged.
 
 Edit mode looks up a dedicated profile file for the base profile:
@@ -277,7 +279,8 @@ Both clients label edit attachments with `image_roles`. In Ideogram edit mode, t
 Prompt Images in their original order. The first Prompt Image is `image 1`, the image being edited. If the
 request has only an init image or a video end image, Auto still resolves to Edit and the writer receives text
 without reference images or an image-order note. Requests from older clients that omit `image_roles` retain
-the original attachment order.
+the original attachment order. An init or end frame in that list can shift the writer's numbers relative to
+the generation's Prompt Images. API callers should send `image_roles` to align the two sequences.
 
 Other edit profiles and MiniMax H3 in T2I writer mode receive up to four images. The init image comes first,
 then the video end image, then Prompt Images. Image profiles in explicit T2I mode do not attach images.
@@ -423,7 +426,7 @@ question. The contract they're written against (`profiles-noninteractive`, autho
 
 ## Profile pack
 
-Shipped profile-pack version is **`1.6.6+ideogram-4-edit`** (`Assets/profiles/VERSION`, read at extension init and
+Shipped profile-pack version is **`1.6.7+ideogram-edit-lists`** (`Assets/profiles/VERSION`, read at extension init and
 folded into every cache key and provenance record, so a stale copy is detectable rather than silently
 mismatched against a newer grading run).
 

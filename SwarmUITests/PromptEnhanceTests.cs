@@ -1636,7 +1636,9 @@ public class PromptEnhanceTests : SwarmUITest
     {
         string profile = ReadPromptEnhanceProfile("ideogram-4.edit.system.md");
         Assert.That(profile, Does.Contain("image 1 is the image being edited"));
+        Assert.That(profile, Does.Contain("Every change and keep instruction applies to image 1"));
         Assert.That(profile, Does.Contain("Later images are additional references"));
+        Assert.That(profile, Does.Contain("Use them only to supply requested details for image 1"));
         Assert.That(profile, Does.Contain("only as \"image 1\", \"image 2\", and so on through \"image N\""));
         Assert.That(profile, Does.Contain("Never use labels such as \"the second image\" or \"the first picture\""));
         string[] types = ["object_add", "object_remove", "character_reference:character_modify", "text_reference:text_modify", "background_variation",
@@ -1696,6 +1698,78 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(json.IndexOf("content_change_instructions"), Is.LessThan(json.IndexOf("content_that_stay_the_same")));
         Assert.That(json.IndexOf("style_change_instructions"), Is.LessThan(json.IndexOf("style_that_stay_the_same")));
         Assert.That(json, Does.Contain("\"type\":\"style\",\"desc\":\"keep the photo\""));
+    }
+
+    /// <summary>The final edit caption preserves streamed lists, including encoded arrays, before a notes line.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task IdeogramEditJson_StreamWithNotesPreservesInstructions(bool encodeLists)
+    {
+        string caption = """{"instruction_caption":{"high_level_instruction":"Change the background of image 1 to a sunny beach.","content_change_instructions":[{"type":"background_variation","desc":"Replace the plain studio backdrop with a beach."}],"content_that_stay_the_same":[{"type":"object_reference:object_same","desc":"Keep the toy boat from image 1."},{"type":"object_reference:object_same","desc":"Maintain the framing of image 1."}],"style_change_instructions":[],"style_that_stay_the_same":[{"type":"style_reference","desc":"Keep the snapshot style of image 1."}]}}""";
+        string streamed = caption;
+        if (encodeLists)
+        {
+            JObject root = JObject.Parse(caption);
+            foreach (JProperty property in ((JObject)root["instruction_caption"]).Properties())
+            {
+                if (property.Value is JArray array)
+                {
+                    property.Value = array.ToString(Newtonsoft.Json.Formatting.None);
+                }
+            }
+            streamed = root.ToString(Newtonsoft.Json.Formatting.None);
+        }
+        string notesLine = "NOTES: image 2 is not referenced in the edit.";
+        string[] deltas = [streamed[..100], streamed[100..], "\r\n", notesLine];
+        string[] frames = Array.ConvertAll(deltas, delta => new JObject() { ["message"] = new JObject() { ["content"] = delta } }.ToString(Newtonsoft.Json.Formatting.None));
+        using StreamReader reader = new(new MemoryStream(Encoding.UTF8.GetBytes(string.Join('\n', frames) + "\n{\"done\":true}")));
+        List<string> chunks = [];
+
+        string reply = await PromptEnhanceClient.ReadReplyStream(reader, true, chunks.Add, CancellationToken.None);
+        (string promptPart, string notes) = PromptEnhanceClient.ExtractNotes(reply);
+
+        Assert.That(reply, Is.EqualTo(string.Concat(chunks)));
+        Assert.That(notes, Is.EqualTo(notesLine));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(promptPart, true), Is.EqualTo(caption));
+    }
+
+    /// <summary>Preserves sibling lists from the writer's reply and keeps the result stable on cache retrieval.</summary>
+    [Test]
+    public void IdeogramEditJson_RecoversSiblingListsFromRawReply()
+    {
+        string reply = """
+            {"instruction_caption":{"high_level_instruction":"Change the background in image 1 to a sunny beach."},"content_change_instructions":[{"type":"background_variation","desc":"Replace the indoor room, corkboard wall, and tiled floor from image 1 with a sunny beach scene featuring sand and sky."}],"content_that_stay_the_same":[{"type":"object_reference:object_same","desc":"Keep the woman's pose, body, face, and headphones from image 1."},{"type":"object_reference:object_same","desc":"Keep her holding the phone in the same position."}],"style_change_instructions":[],"style_that_stay_the_same":[{"type":"style_reference","desc":"Keep the casual snapshot look of image 1."}]}}
+            NOTES: The request references image 2, but no specific changes were requested for it.
+            """;
+        string expected = """{"instruction_caption":{"high_level_instruction":"Change the background in image 1 to a sunny beach.","content_change_instructions":[{"type":"background_variation","desc":"Replace the indoor room, corkboard wall, and tiled floor from image 1 with a sunny beach scene featuring sand and sky."}],"content_that_stay_the_same":[{"type":"object_reference:object_same","desc":"Keep the woman's pose, body, face, and headphones from image 1."},{"type":"object_reference:object_same","desc":"Keep her holding the phone in the same position."}],"style_change_instructions":[],"style_that_stay_the_same":[{"type":"style_reference","desc":"Keep the casual snapshot look of image 1."}]}}""";
+
+        (string promptPart, string notes) = PromptEnhanceClient.ExtractNotes(reply);
+        Assert.That(notes, Is.EqualTo("NOTES: The request references image 2, but no specific changes were requested for it."));
+        // The raw reply has one extra closing brace after the full JSON object.
+        Assert.That(PromptEnhanceClient.ExtractFirstJsonObject(promptPart), Is.EqualTo(promptPart[..^1]));
+        string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(promptPart, true);
+        Assert.That(canonical, Is.EqualTo(expected));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(canonical, true), Is.EqualTo(canonical));
+    }
+
+    /// <summary>Uses top-level fields only when the corresponding nested fields are missing.</summary>
+    [Test]
+    public void IdeogramEditJson_UsesNestedFieldsBeforeSiblingFields()
+    {
+        string reply = """
+            {
+                "instruction_caption": {
+                    "content_change_instructions": [],
+                    "content_that_stay_the_same": [{"desc":"Keep the framing.","type":"object_reference:object_same"}]
+                },
+                "high_level_instruction": "Match the lighting.",
+                "content_change_instructions": [{"type":"object_add","desc":"Add a hat."}],
+                "style_change_instructions": [{"type":"style_transfer","desc":"Match the soft daylight."}]
+            }
+            """;
+        string expected = """{"instruction_caption":{"high_level_instruction":"Match the lighting.","content_change_instructions":[],"content_that_stay_the_same":[{"type":"object_reference:object_same","desc":"Keep the framing."}],"style_change_instructions":[{"type":"style_transfer","desc":"Match the soft daylight."}],"style_that_stay_the_same":[]}}""";
+
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(reply, true), Is.EqualTo(expected));
     }
 
     /// <summary>Reads one Prompt Enhance profile asset by walking up from the test output directory.</summary>

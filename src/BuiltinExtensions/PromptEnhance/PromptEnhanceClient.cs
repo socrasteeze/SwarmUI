@@ -1199,7 +1199,7 @@ public static class PromptEnhanceClient
         return caption;
     }
 
-    /// <summary>Rebuilds an edit instruction caption. Null when <c>instruction_caption</c> is missing.</summary>
+    /// <summary>Rebuilds an edit instruction caption, using top-level fields when nested fields are missing.</summary>
     private static JObject CanonicalIdeogramEdit(JObject parsed)
     {
         JObject instruction = parsed["instruction_caption"] as JObject;
@@ -1215,14 +1215,14 @@ public static class PromptEnhanceClient
         for (int i = 0; i < IdeogramInstructionKeys.Length; i++)
         {
             string key = IdeogramInstructionKeys[i];
-            JToken value = instruction[key];
+            JToken value = instruction[key] ?? parsed[key];
             if (key == "high_level_instruction")
             {
                 rebuilt[key] = JsonString(value);
             }
             else
             {
-                rebuilt[key] = CanonicalIdeogramInstructions(value as JArray);
+                rebuilt[key] = CanonicalIdeogramInstructions(value);
             }
         }
         return new JObject() { ["instruction_caption"] = rebuilt };
@@ -1267,15 +1267,27 @@ public static class PromptEnhanceClient
         return elements;
     }
 
-    /// <summary>Rebuilds edit-list items as <c>type</c> then <c>desc</c> only.</summary>
-    private static JArray CanonicalIdeogramInstructions(JArray source)
+    /// <summary>Accepts an array or a JSON-encoded array and rebuilds each item as <c>type</c> then <c>desc</c>.</summary>
+    private static JArray CanonicalIdeogramInstructions(JToken source)
     {
         JArray items = new();
-        if (source is null)
+        JArray entries = source as JArray;
+        if (source?.Type == JTokenType.String)
+        {
+            try
+            {
+                entries = JArray.Parse(source.Value<string>());
+            }
+            catch (Newtonsoft.Json.JsonReaderException)
+            {
+                return items;
+            }
+        }
+        if (entries is null)
         {
             return items;
         }
-        foreach (JToken token in source)
+        foreach (JToken token in entries)
         {
             if (token.Type == JTokenType.String)
             {
