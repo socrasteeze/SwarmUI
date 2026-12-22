@@ -312,28 +312,19 @@ function getHtmlForParam(param, prefix, isPreset = false, widthEntries = null) {
                         runnable: () => {
                             let elem = getRequiredElementById(`${prefix}${param.id}`);
                             let select2Opts = { theme: "bootstrap-5", width: 'style', placeholder: $(this).data('placeholder'), closeOnSelect: false };
-                            if (elem.dataset.lazyOptions) {
-                                // A genuinely huge list (see multiselectLazyThreshold in site.js): a local
-                                // select2 `ajax` data source means select2 only ever builds the current page
-                                // of matches, never the full list - this replaces both the ~16s DOM-materialize
-                                // and the ~13s unpaginated select2 render that fillLazyMultiselectOnOpen's
-                                // eager-fill-on-first-open still pays once at that scale (see AGENTS.md Fork
-                                // Delta). fillLazyMultiselectOnOpen itself is untouched and still used below for
-                                // any lazy control that doesn't go through this runnable.
+                            if (elem.dataset.lazyOptions || param.subtype == 'LoRA' || param.id == 'loras') {
+                                // Rank the full library before rendering one page, even for a small LoRA library.
                                 select2Opts.ajax = buildLazyMultiselectAjaxSource(getListValues);
                                 select2Opts.minimumInputLength = 0;
                             }
                             $(elem).select2(select2Opts);
-                            if (!elem.dataset.lazyOptions) {
-                                fillLazyMultiselectOnOpen(`${prefix}${param.id}`, listValues);
-                            }
                         }
                     };
                 }
                 return {html: makeTextInput(param.feature_flag, `${prefix}${param.id}`, param.id, param.name, param.description, param.default, param.view_type, param.description, param.toggleable, false, !param.no_popover) + pop};
             case 'model':
                 let subType = param.subtype || 'Stable-Diffusion';
-                let modelList = param.values && param.values.length > 0 ? param.values : modelsHelpers.listModelNames(subType);
+                let modelList = param.values && param.values.length > 0 ? param.values.slice() : modelsHelpers.listModelNames(subType);
                 let modelAltNames = [];
                 for (let i = 0; i < modelList.length; i++) {
                     let model = modelsHelpers.getDataFor(subType, modelList[i]);
@@ -1210,6 +1201,7 @@ function refreshParameterValues(strong = true, refreshType = null, callback = nu
                 origParam.value_names = param.value_names;
             }
         }
+        modelsHelpers.loadClassesFromServer(data.models, data.model_compat_classes, data.model_classes);
         updateAllModels(data.models);
         wildcardHelpers.newWildcardList(data.wildcards);
         let promises = [Promise.resolve(true)];
@@ -1267,7 +1259,7 @@ function refreshParameterValues(strong = true, refreshType = null, callback = nu
                         triggerChangeFor(elem);
                     }
                 }
-                else if (param.type == "list" && values && !elem.dataset.lazyOptions) {
+                else if (param.type == "list" && values && !elem.dataset.lazyOptions && param.subtype != 'LoRA' && param.id != 'loras') {
                     // Skipped for a lazy control on purpose: its <option> list is deliberately never
                     // materialized (see makeMultiselectInput in site.js and the select2 ajax source wired in
                     // getHtmlForParam), so appending the whole refreshed list here would re-pay the

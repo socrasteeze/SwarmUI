@@ -1,45 +1,28 @@
-/** Client model-browser search: every word is a case-insensitive substring, in any order.
- *     node src/BuiltinExtensions/MobileEnhancements/verify/verify-model-search.mjs
- */
-import assert from 'assert/strict';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, resolve } from 'path';
+/** Shared Classic model matcher. Browser requests and paging are exercised in verify-model-list-cap.mjs. */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const utilSrc = readFileSync(`${repo}/src/wwwroot/js/genpage/helpers/browsers.js`, 'utf8');
-const start = utilSrc.indexOf('function textMatchesSearch(');
-if (start < 0) {
-    throw new Error('textMatchesSearch not found');
-}
-let open = utilSrc.indexOf('{', start);
-let depth = 0;
-let end = -1;
-for (let i = open; i < utilSrc.length; i++) {
-    if (utilSrc[i] == '{') {
-        depth++;
-    }
-    else if (utilSrc[i] == '}') {
-        depth--;
-        if (depth == 0) {
-            end = i + 1;
-            break;
-        }
-    }
-}
-let textMatchesSearch = new Function(`${utilSrc.slice(start, end)}; return textMatchesSearch;`)();
+let source = readFileSync(new URL('../../../wwwroot/js/util.js', import.meta.url), 'utf8');
+let { rankTextSearch, textMatchesSearch } = runInNewContext(`${source}\n({ rankTextSearch, textMatchesSearch });`, {
+    document: { addEventListener() {} }
+});
 
-let hay = 'SomeFolder/word_word2.safetensors, Title: Style Pack, Trigger Phrase: pose';
-assert.equal(textMatchesSearch(hay, 'word2'), true);
-assert.equal(textMatchesSearch(hay, 'WORD2'), true);
-assert.equal(textMatchesSearch(hay, 'word2 style'), true);
-assert.equal(textMatchesSearch(hay, 'style word2'), true);
-assert.equal(textMatchesSearch('foo_word2_bar.safetensors', 'word2'), true);
-assert.equal(textMatchesSearch(hay, 'word2 missing'), false);
-assert.equal(textMatchesSearch(hay, ''), true);
-assert.equal(textMatchesSearch(hay, '   '), true);
-assert.equal(textMatchesSearch('other.safetensors', 'word2'), false);
+let fields = ['SomeFolder/Craterbloom.safetensors', 'Style Pack', 'Lunar Pose'];
+assert.equal(textMatchesSearch(fields, 'BLOOM'), true);
+assert.equal(textMatchesSearch(fields, 'pack\tBLOOM lunar'), true);
+assert.equal(textMatchesSearch(fields, 'bloom somefolder pack'), true);
+assert.equal(textMatchesSearch(fields, 'bloom missing'), false);
+assert.equal(textMatchesSearch(fields, '   '), true);
+assert.equal(textMatchesSearch('Set/Élan Star', 'ÉLAN'), true);
 
-let browsers = readFileSync(`${repo}/src/wwwroot/js/genpage/helpers/browsers.js`, 'utf8');
-assert.equal(browsers.includes('textMatchesSearch(desc.searchable, this.filter)'), true);
-console.log('PASS  model browser search');
+let models = ['Shelf/Megabloom', 'Shelf/Soft(Bloom)', 'Shelf/Bloom Wash', 'Shelf/Bloom', 'Shelf/Bloom Mist'];
+assert.deepEqual(Array.from(rankTextSearch(models, 'bloom')), [
+    'Shelf/Bloom', 'Shelf/Bloom Wash', 'Shelf/Bloom Mist', 'Shelf/Soft(Bloom)', 'Shelf/Megabloom'
+]);
+assert.deepEqual(Array.from(rankTextSearch(models, 'MiST\u00a0OOM')), ['Shelf/Bloom Mist']);
+assert.deepEqual(Array.from(rankTextSearch(models, 'shelf/bloom mist')), ['Shelf/Bloom Mist']);
+assert.deepEqual(Array.from(rankTextSearch(['Shelf/Bloom Mist.safetensors', 'Shelf/Bloom.safetensors'], 'bloom')), [
+    'Shelf/Bloom.safetensors', 'Shelf/Bloom Mist.safetensors'
+]);
+console.log('PASS  shared Classic model search');

@@ -27,6 +27,7 @@ public class ModelListSearchLimitTests : SwarmUITest
         Assert.That(ModelListWindow.Matches("SomeFolder/style_x.safetensors", "Pack", "", "word2 style"), Is.False);
         Assert.That(ModelListWindow.Matches("style_word_word2.safetensors", "", "", "word2 style"), Is.True);
         Assert.That(ModelListWindow.Matches("other.safetensors", "Nope", "unrelated", "word2"), Is.False);
+        Assert.That(ModelListWindow.Matches("sets/deep/Blågarn/CafÉstone.safetensors", "", "", "fÉsT BLÅG"), Is.True);
     }
 
     /// <summary>An empty search stays inside the browse depth. A search does not, so a nested name is still a hit.</summary>
@@ -62,6 +63,18 @@ public class ModelListSearchLimitTests : SwarmUITest
         Assert.That(ModelListWindow.Matches("red.safetensors", "", "hat", "red hat"), Is.True);
     }
 
+    /// <summary>Classic wildcard search can match across the path and wildcard contents, in either term order.</summary>
+    [Test]
+    public static void TestMatches_WildcardContents()
+    {
+        const string name = "sets/deep/folds/QuartzBox/harbor";
+        const string raw = "silver lantern\ncopper compass";
+        const string query = "MPASS\tArtz";
+        Assert.That(ModelListWindow.Matches(name, "harbor", "", query, extraText: raw), Is.True);
+        Assert.That(ModelListWindow.Matches(name, "harbor", "", query), Is.False);
+        Assert.That(ModelListWindow.Matches(name, "harbor", "", query, "name_title", raw), Is.False);
+    }
+
     /// <summary><c>name_title</c> matches the file stem and the title. It ignores folders, trigger phrases, and the weight-file extension.
     /// The default search still matches a folder and a trigger phrase.</summary>
     [Test]
@@ -93,6 +106,54 @@ public class ModelListSearchLimitTests : SwarmUITest
         Assert.That(page.Total, Is.EqualTo(3));
         Assert.That(page.Returned, Is.EqualTo(2));
         Assert.That(page.Truncated, Is.True);
+    }
+
+    /// <summary>Classic search ranks exact names, prefixes, word starts, and substrings. Reverse applies within each rank.</summary>
+    [Test]
+    public static void TestPage_SearchRankStableWithinSelectedSort()
+    {
+        List<ModelListCandidate> rows = Rows("a/Ultrasprig.safetensors", "b/Soft#Sprig.safetensors", "c/Sprig Dry.safetensors", "d/Sprig Frost.safetensors", "z/deep/set/inner/far/Sprig.safetensors");
+        ModelListPage page = ModelListWindow.Page(rows, ModelsAPI.ModelHistorySortMode.Name, true, 0, 5, 5, "sPRig");
+        Assert.That(Names(page), Is.EqualTo(new[] { rows[4].Name, rows[3].Name, rows[2].Name, rows[1].Name, rows[0].Name }));
+        ModelListPage fullPath = ModelListWindow.Page(rows, ModelsAPI.ModelHistorySortMode.Name, false, 0, 1, 5, "z/deep/set/inner/far/sprig");
+        Assert.That(Names(fullPath), Is.EqualTo(new[] { rows[4].Name }));
+    }
+
+    /// <summary>Low-depth searches rank before the sanity cap, keep deep mid-word matches, and visit every match across pages.</summary>
+    [Test]
+    public static void TestPage_DeepMidWordSearchAcrossSanityCap()
+    {
+        const string exact = "z/deep/set/inner/far/Glow.safetensors";
+        const string deepMidWord = "z/deep/set/inner/far/CopperAfterglow.safetensors";
+        List<ModelListCandidate> rows = Rows(exact, deepMidWord);
+        for (int i = 0; i < 620; i++)
+        {
+            rows.Add(Row($"a/set/inner/far/Afterglow{i:D3}.safetensors", 0));
+        }
+        const string query = "gLoW";
+        List<ModelListCandidate> matches = rows.FindAll(row => ModelListWindow.InFileWindow(row.Name, 1, query) && ModelListWindow.Matches(row.Name, row.Title, row.TriggerPhrase, query));
+        HashSet<string> covered = new();
+        for (int offset = 0; offset < matches.Count;)
+        {
+            ModelListPage page = ModelListWindow.Page(matches, ModelsAPI.ModelHistorySortMode.Name, false, offset, 500, 100, query);
+            Assert.That(page.Total, Is.EqualTo(rows.Count));
+            Assert.That(page.Returned, Is.InRange(1, 100));
+            if (offset == 0)
+            {
+                Assert.That(page.Rows[0].Name, Is.EqualTo(exact));
+            }
+            foreach (string name in Names(page))
+            {
+                Assert.That(covered.Add(name), Is.True, name);
+            }
+            offset += page.Returned;
+        }
+        Assert.That(covered.Count, Is.EqualTo(rows.Count));
+        Assert.That(covered, Does.Contain(deepMidWord));
+        const string specificQuery = "rGlow\tCopper";
+        List<ModelListCandidate> specific = rows.FindAll(row => ModelListWindow.Matches(row.Name, row.Title, row.TriggerPhrase, specificQuery));
+        ModelListPage first = ModelListWindow.Page(specific, ModelsAPI.ModelHistorySortMode.Name, false, 0, 500, 100, specificQuery);
+        Assert.That(Names(first), Is.EqualTo(new[] { deepMidWord }));
     }
 
     /// <summary>A positive limit is min'd with the sanity cap. A limit of 0 uses the sanity cap alone.</summary>

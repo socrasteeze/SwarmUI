@@ -71,7 +71,7 @@ class ModelsHelpers {
         }
         this.models = {};
         for (let key of Object.keys(modelsMap)) {
-            let set = {};
+            let set = Object.create(null);
             for (let modelData of modelsMap[key]) {
                 set[modelData[0]] = new Model(modelData[0], key, this.modelClasses[modelData[1]]);
             }
@@ -117,6 +117,22 @@ class ModelsHelpers {
         }
         let set = this.models[subType];
         return Object.keys(set);
+    }
+
+    /** Uses the main selected checkpoint and the browser's LoRA architecture rules for suggestion order. */
+    getLoraSearchPriority() {
+        let selected = currentModelHelper.modelSelector.value;
+        let compat = currentModelHelper.curCompatClass;
+        if (!selected || !currentModelHelper.curModel || !compat || compat == 'unknown' || !this.compatClasses[compat]
+            || cleanModelName(selected) != cleanModelName(currentModelHelper.curModel)) {
+            return null;
+        }
+        return name => {
+            let modelClass = this.getDataFor('LoRA', name)?.modelClass;
+            let modelCompat = modelClass?.compatClass?.id;
+            let known = modelClass?.id && modelCompat && modelCompat != 'unknown';
+            return known && isModelArchCorrect({ architecture: modelClass.id, compat_class: modelCompat }, compat) ? 0 : 1;
+        };
     }
 }
 
@@ -547,7 +563,7 @@ function browseModelHistory(type, model) {
 }
 
 class ModelBrowserWrapper {
-    /** One page of a LoRA listing. Search and Load more use the same size. */
+    /** One page of search results or of a LoRA folder listing. */
     static ClientModelListLimit = 500;
 
     constructor(subType, subIds, container, id, selectOne, extraHeader = '') {
@@ -573,8 +589,8 @@ class ModelBrowserWrapper {
         this.pageTotal = 0;
         this.pageCompat = '';
         this.pageCompatHidden = 0;
-        this.unfilteredTruncated = false;
         this.browser.afterBuildContent = container => this.appendListMore(container);
+        this.browser.serverFilter = text => this.onServerFilter(text);
         this.browser.resolveMissingFile = name => this.resolveMissingModel(name);
         this.browser.refreshHandler = (callback) => {
             refreshParameterValues(true, subType == 'Wildcards' ? 'wildcards' : null, callback);
@@ -627,7 +643,7 @@ class ModelBrowserWrapper {
         }
         let sort = this.readSort();
         let fix = sort.fix;
-        this.fetchModels(path, depth, sort.sortBy, sort.reverse, '', 0, isRefresh, callback, fix, false);
+        this.fetchModels(path, depth, sort.sortBy, sort.reverse, this.browser.filter.trim(), 0, isRefresh, callback, fix, false);
     }
 
     /** The sort the header is showing, or the stored sort on the first call before that header exists. */
@@ -708,44 +724,52 @@ class ModelBrowserWrapper {
         return `${path}\n${Math.round(depth)}\n${sortBy}\n${reverse ? '1' : '0'}\n${search || ''}\n${compat}`;
     }
 
-    /**
-     * Loads one ListModels window. LoRA sends limit/offset/search. Other subtypes keep the uncapped request.
-     * A saved filter on a truncated LoRA folder is sent as a follow-up search instead of hiding the first page locally.
-     */
+    /** Loads one ListModels window. A typed search covers the full subtype library. */
     fetchModels(path, depth, sortBy, reverse, search, offset, isRefresh, callback, fix, append) {
         if (isRefresh && offset == 0 && !append) {
             this.listCache = new Map();
-            this.unfilteredTruncated = false;
         }
         // Load more keeps the filter its first page used, even if the inputs moved since.
         let compat = append ? this.pageCompat : this.compatFilterValue();
         let key = this.listCacheKey(path, depth, sortBy, reverse, search, compat);
-        if (!append && offset == 0 && !isRefresh) {
+        if (search && this.searchCacheKey != key) {
+            this.listCache.delete(this.searchCacheKey);
+            this.searchCacheKey = key;
+        }
+        let token = ++this.listToken;
+        if (!search && !append && offset == 0 && !isRefresh) {
             let cached = this.listCache.get(key);
             if (cached) {
-                this.applyCached(path, depth, sortBy, reverse, search, cached, callback, fix);
+                this.pageMoreBusy = false;
+                this.browser.loadRequested = false;
+                this.publishListing(path, depth, sortBy, reverse, search, cached, callback, fix);
                 return;
             }
         }
-        let token = ++this.listToken;
         this.pageMoreBusy = true;
         let request = {
-            'path': path,
+            'path': search ? '' : path,
             'depth': Math.round(depth),
             'subtype': this.subType,
             'sortBy': sortBy,
             'sortReverse': reverse
         };
-        if (this.subType == 'LoRA') {
+        if (search || this.subType == 'LoRA') {
             request.limit = ModelBrowserWrapper.ClientModelListLimit;
             request.offset = offset;
             request.search = search || '';
-            if (compat != '') {
-                request.compat = compat;
-            }
+        }
+        else if (offset > 0) {
+            request.offset = offset;
+        }
+        if (search) {
+            request.rank_search = true;
+        }
+        if (compat) {
+            request.compat = compat;
         }
         genericRequest('ListModels', request, data => {
-            if (token != this.listToken) {
+            if (token != this.listToken || (!callback && search != this.browser.filter.trim())) {
                 return;
             }
             this.pageMoreBusy = false;
@@ -754,15 +778,12 @@ class ModelBrowserWrapper {
             let prior = append ? this.listCache.get(key) : null;
             let files = pageFiles;
             if (prior) {
-                let seen = {};
                 files = prior.files.slice();
-                for (let file of files) {
-                    seen[file.name] = true;
-                }
+                let seen = new Set(files.map(file => file.name));
                 for (let file of pageFiles) {
-                    if (!seen[file.name]) {
+                    if (!seen.has(file.name)) {
                         files.push(file);
-                        seen[file.name] = true;
+                        seen.add(file.name);
                     }
                 }
             }
@@ -771,19 +792,15 @@ class ModelBrowserWrapper {
                 'folders': prior && prior.folders ? prior.folders : (data.folders || []),
                 'files': files,
                 'total': total,
+                'nextOffset': offset + (data.returned ?? pageFiles.length),
+                'hasMore': pageFiles.length > 0 && offset + (data.returned ?? pageFiles.length) < total,
                 'compat': compat,
                 'compatHidden': data.compat_hidden || 0
             };
-            cached.depthLimited = !!data.depth_limited;
             this.listCache.set(key, cached);
-            if (search == '' && this.subType == 'LoRA' && (files.length < total || cached.depthLimited) && this.browser.filter) {
-                this.unfilteredTruncated = true;
-                this.fetchModels(path, depth, sortBy, reverse, this.browser.filter, 0, false, callback, fix, false);
-                return;
-            }
             this.publishListing(path, depth, sortBy, reverse, search, cached, callback, fix);
         }, 0, e => {
-            if (token != this.listToken) {
+            if (token != this.listToken || (!callback && search != this.browser.filter.trim())) {
                 return;
             }
             this.pageMoreBusy = false;
@@ -793,27 +810,20 @@ class ModelBrowserWrapper {
             if (callback) {
                 callback([], []);
             }
+            else if (append) {
+                this.browser.rerender();
+            }
             if (!hadLoaded) {
                 this.browser.everLoaded = false;
             }
         });
     }
 
-    /** Publishes a cache hit, or follows a saved filter with a server search when the folder is still truncated. */
-    applyCached(path, depth, sortBy, reverse, search, cached, callback, fix) {
-        if (search == '' && this.subType == 'LoRA' && (cached.files.length < cached.total || cached.depthLimited) && this.browser.filter) {
-            this.unfilteredTruncated = true;
-            this.fetchModels(path, depth, sortBy, reverse, this.browser.filter, 0, false, callback, fix, false);
-            return;
-        }
-        this.browser.loadRequested = false;
-        this.publishListing(path, depth, sortBy, reverse, search, cached, callback, fix);
-    }
-
     /** Hands the window to the browser and remembers how to load the next page. */
     publishListing(path, depth, sortBy, reverse, search, cached, callback, fix) {
-        if (search == '') {
-            this.unfilteredTruncated = this.subType == 'LoRA' && (cached.files.length < cached.total || cached.depthLimited);
+        if (this.pageSearch != search && this.browser.contentDiv) {
+            this.browser.contentDiv.scrollTop = 0;
+            this.browser.chunksRendered = 0;
         }
         this.pagePath = path;
         this.pageDepth = depth;
@@ -821,34 +831,27 @@ class ModelBrowserWrapper {
         this.pageReverse = reverse;
         this.pageSearch = search || '';
         this.pageShown = cached.files.length;
+        this.pageNextOffset = cached.nextOffset;
         this.pageTotal = cached.total;
         this.pageCompat = cached.compat || '';
         this.pageCompatHidden = cached.compatHidden || 0;
-        this.pageMore = this.subType == 'LoRA' && this.pageShown < this.pageTotal;
-        this.browser.serverFilter = (this.subType == 'LoRA' && this.unfilteredTruncated) ? text => this.onServerFilter(text) : null;
-        // Keep the text test on. A server hit still has to pass it, and rows already loaded can match fields the server does not search.
-        this.browser.skipClientFilter = false;
+        this.pageMore = cached.hasMore;
+        this.browser.skipClientFilter = true;
         this.browser.countText = this.pageMore ? `${this.pageShown} / ${this.pageTotal}` : null;
-        let folders = (cached.folders || []).slice().sort((a, b) => a.localeCompare(b));
-        let rows = cached.files ? cached.files.slice() : [];
-        if (search && this.subType == 'LoRA') {
-            let base = this.listCache.get(this.listCacheKey(path, depth, sortBy, reverse, '', cached.compat || ''));
-            if (base && base.files) {
-                let seen = {};
-                for (let file of rows) {
-                    if (file && file.name) {
-                        seen[file.name] = true;
-                    }
-                }
-                for (let file of base.files) {
-                    if (file && file.name && !seen[file.name]) {
-                        rows.push(file);
-                        seen[file.name] = true;
-                    }
-                }
-            }
+        let base = search ? this.listCache.get(this.listCacheKey(path, depth, sortBy, reverse, '', cached.compat)) : cached;
+        let folders = (base?.folders || (path ? [] : cached.folders)).slice().sort((a, b) => a.localeCompare(b));
+        let files = this.decorateFiles(search ? '' : path, cached.files, search);
+        if (search && base?.files.length > 0) {
+            // Preserve hits from loaded rows whose client metadata (such as linked presets) is not on the server.
+            let names = new Set(files.map(file => file.name));
+            let serverSearch = createTextSearch(search);
+            let legacy = base.files.filter(file => !names.has(file.name) && serverSearch([
+                file.name, file.title, file.trigger_phrase, file.raw, file.author, file.description, file.usage_hint,
+                file.license, file.architecture, file.class, file.merged_from, file.tags, file.lora_default_weight,
+                file.lora_default_confinement, `${file.standard_width}x${file.standard_height}`
+            ]) < 0);
+            files.push(...rankTextSearch(legacy.map(data => ({ name: data.name, data })), search, file => this.browser.describe(file).searchable));
         }
-        let files = this.decorateFiles(path, rows);
         if (callback) {
             callback(folders, files);
         }
@@ -861,11 +864,13 @@ class ModelBrowserWrapper {
         }
     }
 
-    /** Starred and architecture order, display names, and the VAE sentinels. */
-    decorateFiles(path, serverFiles) {
+    /** Builds model cards, preserving server relevance for searches and local priorities for folder browsing. */
+    decorateFiles(path, serverFiles, search = '') {
         let prefix = path == '' ? '' : (path.endsWith('/') ? path : `${path}/`);
         let ordered = (serverFiles || []).slice();
-        ordered.sort((a, b) => this.sortModelLocal(a, b));
+        if (!search) {
+            ordered.sort((a, b) => this.sortModelLocal(a, b));
+        }
         if (this.subType != 'Stable-Diffusion' && this.subType != 'Wildcards') {
             lastAcceptedCompatKey = acceptedCompatKey();
         }
@@ -910,37 +915,45 @@ class ModelBrowserWrapper {
                     standard_height: 0
                 }
             };
-            files = [autoFile, noneFile].concat(files);
+            if (!search) {
+                return [autoFile, noneFile].concat(files);
+            }
+            let rank = createTextSearch(search);
+            for (let sentinel of [autoFile, noneFile]) {
+                if (rank([sentinel.name, sentinel.data.description]) < 0) {
+                    continue;
+                }
+                let sentinelRank = rank(sentinel.name);
+                let insertAt = sentinelRank < 0 ? -1 : files.findIndex(file => {
+                    let fileRank = rank(file.name);
+                    return fileRank < 0 || fileRank > sentinelRank;
+                });
+                files.splice(insertAt < 0 ? files.length : insertAt, 0, sentinel);
+            }
         }
         return files;
     }
 
-    /** Filter box on a truncated LoRA folder. Clearing returns to the cached first pages. */
+    /** Applies the filter or restores the active folder's cached listing when cleared. */
     onServerFilter(text) {
-        let sort = this.readSort();
-        let path = this.browser.folder || '';
-        let depth = this.browser.depth;
-        if (!text) {
-            this.browser.skipClientFilter = false;
-            let key = this.listCacheKey(path, depth, sort.sortBy, sort.reverse, '', this.compatFilterValue());
-            let cached = this.listCache.get(key);
-            if (cached) {
-                this.publishListing(path, depth, sort.sortBy, sort.reverse, '', cached, null, null);
-                return;
-            }
-        }
-        this.fetchModels(path, depth, sort.sortBy, sort.reverse, text, 0, false, null, null, false);
-    }
-
-    /** Requests the next LoRA page and appends it to the cached window. */
-    loadMoreModels() {
-        if (this.pageMoreBusy || !this.pageMore) {
+        if (this.browser.updatePendingSince) {
+            this.browser.lightRefresh();
             return;
         }
-        this.fetchModels(this.pagePath, this.pageDepth, this.pageSortBy, this.pageReverse, this.pageSearch, this.pageShown, false, null, null, true);
+        let sort = this.readSort();
+        let path = this.browser.folder || '';
+        this.fetchModels(path, this.browser.depth, sort.sortBy, sort.reverse, text.trim(), 0, false, null, sort.fix, false);
     }
 
-    /** The rows under a LoRA listing: the window row when it is truncated, then the row naming what the compat filter hid. */
+    /** Requests the next page and appends it to the cached window. */
+    loadMoreModels() {
+        if (this.pageMoreBusy || !this.pageMore || this.pageSearch != this.browser.filter.trim()) {
+            return;
+        }
+        this.fetchModels(this.pagePath, this.pageDepth, this.pageSortBy, this.pageReverse, this.pageSearch, this.pageNextOffset, false, null, null, true);
+    }
+
+    /** Shows pagination and the number of LoRAs excluded by the compatibility filter. */
     appendListMore(container) {
         if (!container) {
             return;
@@ -950,7 +963,7 @@ class ModelBrowserWrapper {
             let label = createSpan(null, 'browser-list-more-label');
             let shown = this.pageShown.toLocaleString();
             let total = this.pageTotal.toLocaleString();
-            label.innerText = `Showing ${shown} of ${total} - search or open a subfolder to see more`;
+            label.innerText = `Showing ${shown} of ${total}${this.pageSearch ? '' : ' - search or open a subfolder to see more'}`;
             row.appendChild(label);
             let button = document.createElement('button');
             button.type = 'button';
@@ -1031,7 +1044,11 @@ class ModelBrowserWrapper {
             }
             starredModels[this.subType].push(name);
         }
-        genericRequest('SetStarredModels', starredModels, data => { });
+        genericRequest('SetStarredModels', starredModels, data => {
+            if (this.browser.filter.trim()) {
+                this.browser.lightRefresh();
+            }
+        });
         this.browser.update();
     }
 

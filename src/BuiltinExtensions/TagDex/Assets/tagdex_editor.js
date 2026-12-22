@@ -6,9 +6,6 @@
  */
 class TagDexCharacterEditorClass {
 
-    /** Most LoRA name suggestions shown under a name field. */
-    static MaxSuggestions = 20;
-
     /** Creates one labelled field. */
     field(label, control) {
         let wrap = document.createElement('label');
@@ -59,14 +56,17 @@ class TagDexCharacterEditorClass {
         return [];
     }
 
-    /** Returns up to `limit` names containing `text`, case-insensitively. `lowered` is index-parallel to `names`. */
-    suggest(names, lowered, text, limit) {
+    /** Ranks Classic suggestions. The Simple editor keeps its original search and limit. */
+    suggest(names, lowered, text, simple) {
         let needle = text.trim().toLowerCase();
-        let out = [];
         if (needle.length == 0) {
-            return out;
+            return [];
         }
-        for (let i = 0; i < names.length && out.length < limit; i++) {
+        if (!simple) {
+            return rankTextSearch(names, needle, name => [name, name.replace(/\.safetensors$/i, '')]);
+        }
+        let out = [];
+        for (let i = 0; i < names.length && out.length < 100; i++) {
             if (lowered[i].includes(needle)) {
                 out.push(names[i]);
             }
@@ -75,7 +75,7 @@ class TagDexCharacterEditorClass {
     }
 
     /** Builds one attached-LoRA row: name (with suggestions), weight, remove, and the LoRA's own tags. */
-    loraRow(lora, names, lowered, limit, onRemove) {
+    loraRow(lora, names, lowered, simple, onRemove) {
         let row = document.createElement('div');
         row.className = 'tagdex-editor-lora';
         let head = document.createElement('div');
@@ -108,7 +108,7 @@ class TagDexCharacterEditorClass {
         tags.autocomplete = 'off';
         tags.setAttribute('aria-label', 'LoRA tags');
         name.addEventListener('input', () => {
-            let matches = this.suggest(names, lowered, name.value, limit);
+            let matches = this.suggest(simple ? names : this.loraNames(false), lowered, name.value, simple);
             suggestions.replaceChildren();
             for (let i = 0; i < matches.length; i++) {
                 let pick = this.action(matches[i].replace(/\.safetensors$/i, ''), () => {
@@ -132,7 +132,7 @@ class TagDexCharacterEditorClass {
      * null to add. `done` is called with `{ action: 'saved' | 'deleted', name }` once the server has accepted. */
     edit(custom, simple, done) {
         let editing = custom != null;
-        let names = this.loraNames(simple);
+        let names = simple ? this.loraNames(true) : [];
         let lowered = names.map(n => n.toLowerCase());
         let form = document.createElement('form');
         form.className = 'tagdex-editor-form';
@@ -159,7 +159,7 @@ class TagDexCharacterEditorClass {
         rows.className = 'tagdex-editor-lora-list';
         let loraRows = [];
         let addRow = lora => {
-            let row = this.loraRow(lora, names, lowered, simple ? 100 : TagDexCharacterEditorClass.MaxSuggestions, () => {
+            let row = this.loraRow(lora, names, lowered, simple, () => {
                 loraRows.splice(loraRows.indexOf(row), 1);
                 row.remove();
             });

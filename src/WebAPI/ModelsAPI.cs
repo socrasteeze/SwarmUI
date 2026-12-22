@@ -3,6 +3,7 @@ using FreneticUtilities.FreneticToolkit;
 using ImageMagick;
 using Microsoft.AspNetCore.Http;
 using SwarmUI.Builtin_TiffDecodeGuardExtension;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Backends;
@@ -641,7 +642,8 @@ public static class ModelsAPI
         [API.APIParameter("If greater than 0, return at most this many files after sorting, and never more than ModelListSanityCap. 0 uses ModelListSanityCap alone.")] int limit = 0,
         [API.APIParameter("How many sorted matches to skip before taking limit. 0 starts at the first match.")] int offset = 0,
         [API.APIParameter("If non-empty, a comma-separated list of compat class IDs. Only models that can load under at least one of them are kept. A model with no compat class is judged by the classed models in its top-level folder, and kept when that is unknown. Applied after search and before total and the cap, so total is the post-filter count and compat_hidden counts the search matches removed. Ignored for Wildcards and Stable-Diffusion.")] string compat = "",
-        [API.APIParameter("Empty keeps the default search of the full name, the title, and the trigger phrase. name_title matches the file name without its folder or weight-file extension, plus the title, and ignores trigger phrases. Any other value keeps the default. Wildcards have no trigger phrase in either mode.")] string search_fields = "")
+        [API.APIParameter("Empty keeps the default search of the full name, the title, and the trigger phrase. name_title matches the file name without its folder or weight-file extension, plus the title, and ignores trigger phrases. Any other value keeps the default. Wildcards have no trigger phrase in either mode.")] string search_fields = "",
+        [API.APIParameter("If true, rank non-empty search results by exact name, prefix, word start, then other matches before offset and limit. The selected sort is used within each rank. Search also includes model display metadata, saved stars and preset links, or wildcard contents unless search_fields is name_title.")] bool rank_search = false)
     {
         if (!Enum.TryParse(sortBy, true, out ModelHistorySortMode sortMode))
         {
@@ -668,6 +670,34 @@ public static class ModelsAPI
         List<string> activeCompat = ModelListWindow.ParseCompatList(compat);
         bool compatFilter = ModelListWindow.CompatFilterApplies(subtype, activeCompat);
         List<ModelListCandidate> deepMatched = [];
+        string[] searchTerms = ModelListWindow.SearchTerms(search);
+        bool searchMetadata = rank_search && searchTerms.Length > 0 && !string.Equals(search_fields, "name_title", StringComparison.OrdinalIgnoreCase);
+        HashSet<string> starred = null;
+        JObject presetLinks = null;
+        if (searchMetadata && subtype != "Wildcards")
+        {
+            if (LoadClassicSearchUserData(session.User, "starred_models")?[subtype] is JArray starredRows)
+            {
+                starred = [.. starredRows.Where(row => row.Type == JTokenType.String).Select(row => row.ToString())];
+            }
+            presetLinks = LoadClassicSearchUserData(session.User, "modelpresetlinks")?[subtype] as JObject;
+        }
+        const string modelSearchLabels = "Title: Resolution: Author: Type: Usage Hint: Trigger Phrase: Description:";
+        string searchLabels = subtype == "LoRA" ? modelSearchLabels + " Default LoRA Weight: Default LoRA Confinement:" : modelSearchLabels;
+        // Like the Classic card, use the full model name for stars and the clean name for linked presets.
+        string addUserSearchText(string name, bool supported, string metadata)
+        {
+            if (!supported)
+            {
+                return metadata;
+            }
+            string starText = starred?.Contains(name) == true ? "starred" : "unstarred";
+            if (presetLinks?[T2IParamTypes.CleanModelName(name)] is JArray links && links.Count > 0)
+            {
+                return $"{metadata}\n{starText}\n{searchLabels}\nLinked Presets: {string.Join(", ", links.Where(link => link.Type == JTokenType.String))}";
+            }
+            return $"{metadata}\n{starText}\n{searchLabels}";
+        }
         // Folders are recorded for matches only, including matches deeper than `depth`, so a search can still be browsed into.
         // An empty search matches everything, which keeps the previous folder list.
         void addFolders(string name)
@@ -684,13 +714,13 @@ public static class ModelsAPI
             }
         }
         // With a compat filter, folders are recorded after it runs so the tree never offers a folder whose models are all hidden.
-        void consider(string name, string title, string trigger, long created, long modified, Func<JObject> materialize, string modelCompat = null, string architecture = null)
+        void consider(string name, string title, string trigger, long created, long modified, Func<JObject> materialize, string modelCompat = null, string architecture = null, Func<string> loadExtraSearchText = null)
         {
             if (!name.StartsWith(path) || name.Length <= path.Length || !session.User.IsAllowedModel(name))
             {
                 return;
             }
-            if (!ModelListWindow.Matches(name, title, trigger, search, search_fields))
+            if (!ModelListWindow.MatchesTerms(name, title, trigger, searchTerms, search_fields, loadExtraSearchText))
             {
                 return;
             }
@@ -722,13 +752,11 @@ public static class ModelsAPI
                 }
             }
         }
-        int sanityCap = Math.Max(0, Program.ServerSettings.Performance.ModelListSanityCap);
+        int sanityCap = Math.Max(searchMetadata ? 1 : 0, Program.ServerSettings.Performance.ModelListSanityCap);
         using ManyReadOneWriteLock.ReadClaim claim = Program.RefreshLock.LockRead();
         if (subtype == "Wildcards")
         {
-            // Wildcards have no trigger phrase. The default search uses the file path and the leaf title.
-            // name_title uses the same stem-plus-title rule as other subtypes, still with no trigger phrase.
-            // limit and offset use the same window as other subtypes.
+            // A Classic search also matches the contents already loaded by GetWildcard.
             foreach (string file in WildcardsHelper.ListFiles)
             {
                 if (!file.StartsWith(path) || file.Length <= path.Length || !session.User.IsAllowedModel(file))
@@ -736,14 +764,17 @@ public static class ModelsAPI
                     continue;
                 }
                 WildcardsHelper.Wildcard card = WildcardsHelper.GetWildcard(file);
-                consider(file, card.Name.AfterLast('/'), "", card.TimeCreated, card.TimeModified, () => card.GetNetObject(dataImages, truncate: true));
+                consider(file, card.Name.AfterLast('/'), "", card.TimeCreated, card.TimeModified, () => card.GetNetObject(dataImages, truncate: true),
+                    loadExtraSearchText: searchMetadata ? () => card.Raw : null);
             }
         }
         else
         {
             foreach (T2IModel possible in handler.Models.Values)
             {
-                consider(possible.Name, possible.Title, possible.Metadata?.TriggerPhrase, possible.Metadata?.TimeCreated ?? 0, possible.Metadata?.TimeModified ?? 0, () => possible.ToNetObject(dataImgs: dataImages), possible.ModelClass?.CompatClass?.ID, possible.ModelClass?.ID);
+                consider(possible.Name, possible.Title, possible.Metadata?.TriggerPhrase, possible.Metadata?.TimeCreated ?? 0, possible.Metadata?.TimeModified ?? 0,
+                    () => possible.ToNetObject(dataImgs: dataImages), possible.ModelClass?.CompatClass?.ID, possible.ModelClass?.ID,
+                    searchMetadata ? () => addUserSearchText(possible.Name, possible.IsSupportedModelType, ClassicModelSearchText(possible)) : null);
             }
         }
         if (allowRemote)
@@ -756,6 +787,12 @@ public static class ModelsAPI
                     remoteTitle = name.AfterLast('/');
                 }
                 string remoteTrigger = possible["trigger_phrase"]?.ToString() ?? "";
+                Func<string> loadRemoteSearchText = null;
+                if (searchMetadata)
+                {
+                    loadRemoteSearchText = subtype == "Wildcards" ? () => possible["raw"]?.ToString() : () => addUserSearchText(name,
+                        possible["is_supported_model_format"]?.Type == JTokenType.Boolean && possible.Value<bool>("is_supported_model_format"), ClassicModelSearchText(possible));
+                }
                 consider(name, remoteTitle, remoteTrigger, T2IModel.ReadNetTimestamp(possible, "time_created"), T2IModel.ReadNetTimestamp(possible, "time_modified"), () =>
                 {
                     JObject toAdd = possible;
@@ -765,7 +802,7 @@ public static class ModelsAPI
                         toAdd["preview_image"] = $"/ViewSpecial/{subtype}/{name}";
                     }
                     return toAdd;
-                }, possible["compat_class"]?.ToString(), possible["architecture"]?.ToString());
+                }, possible["compat_class"]?.ToString(), possible["architecture"]?.ToString(), loadRemoteSearchText);
             }
         }
         int compatHidden = 0;
@@ -786,7 +823,7 @@ public static class ModelsAPI
                 addFolders(candidate.Name);
             }
         }
-        ModelListPage window = ModelListWindow.Page(matched, sortMode, sortReverse, offset, limit, sanityCap);
+        ModelListPage window = ModelListWindow.Page(matched, sortMode, sortReverse, offset, limit, sanityCap, rank_search ? search : null, search_fields);
         List<JObject> files = new();
         foreach (ModelListCandidate row in window.Rows)
         {
@@ -805,6 +842,59 @@ public static class ModelsAPI
             ["truncated"] = window.Truncated,
             ["compat_hidden"] = compatHidden,
             ["depth_limited"] = string.IsNullOrWhiteSpace(search) && deepMatched.Count > 0
+        };
+    }
+
+    /// <summary>Loads the same saved model lookup sent to Classic by GetMyUserData.</summary>
+    private static JObject LoadClassicSearchUserData(User user, string key)
+    {
+        string data = user.GetGenericData(key, "full");
+        if (string.IsNullOrWhiteSpace(data))
+        {
+            return null;
+        }
+        try
+        {
+            return JObject.Parse(data);
+        }
+        catch (JsonException)
+        {
+            Logs.Warning($"Classic model search skipped malformed saved {key} data.");
+            return null;
+        }
+    }
+
+    /// <summary>Classic card text already in the local model's metadata, without resolving its preview or serializing a card.</summary>
+    private static string ClassicModelSearchText(T2IModel model)
+    {
+        T2IModelHandler.ModelMetadataStore metadata = model.Metadata;
+        int width = model.StandardWidth <= 0 ? model.ModelClass?.StandardWidth ?? 0 : model.StandardWidth;
+        int height = model.StandardHeight <= 0 ? model.ModelClass?.StandardHeight ?? 0 : model.StandardHeight;
+        return string.Join('\n', metadata?.Author, model.Description, metadata?.UsageHint, metadata?.License,
+            model.ModelClass?.ID ?? "no-arch", model.ModelClass?.Name, metadata?.MergedFrom,
+            metadata?.Tags is null ? "" : string.Join('\n', metadata.Tags),
+            metadata?.LoraDefaultWeight, ClassicSearchConfinementName(metadata?.LoraDefaultConfinement), $"{width}x{height}");
+    }
+
+    /// <summary>Classic card text already present in a remote model's cached row.</summary>
+    private static string ClassicModelSearchText(JObject model)
+    {
+        return string.Join('\n', model["author"]?.ToString(), model["description"]?.ToString(), model["usage_hint"]?.ToString(), model["license"]?.ToString(),
+            model["architecture"]?.ToString() ?? "no-arch", model["class"]?.ToString(), model["merged_from"]?.ToString(), model["tags"]?.ToString(),
+            model["lora_default_weight"]?.ToString(), ClassicSearchConfinementName(model["lora_default_confinement"]?.ToString()), $"{model["standard_width"]}x{model["standard_height"]}");
+    }
+
+    /// <summary>The Classic card label for a stored LoRA confinement value.</summary>
+    private static string ClassicSearchConfinementName(string value)
+    {
+        return value switch
+        {
+            "0" => "Global",
+            "5" => "Base",
+            "1" => "Refiner",
+            "2" => "Video",
+            "3" => "VideoSwap",
+            _ => value
         };
     }
 

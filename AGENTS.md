@@ -1174,6 +1174,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- **Classic model search (2026-12-21).** `src/wwwroot/js/util.js` supplies the shared matcher and ranker used by `site.js`, the genpage model browsers, prompt completions, parameter pickers, model tools, Grid Generator, and the TagDex model picker. `src/WebAPI/ModelsAPI.cs` and `ModelListWindow.cs` handle global subtype searches from Classic. `rank_search` searches display metadata, star status, linked preset names, and wildcard contents. The API sorts by name relevance before paging and Load more advances by the server's returned count. Grid and prompt LoRA completions use the main selected checkpoint for compatibility priority.
+
 - `src/Text2Image/ModelPreloadParams.cs`, `src/Backends/SwarmSwarmBackend.cs`, `src/Backends/BackendHandler.cs`, `src/WebAPI/ModelsAPI.cs`, `src/BuiltinExtensions/ComfyUIBackend/ComfyUIAPIAbstractBackend.cs` — **spoke pre-load forwards text encoders (2026-12-10).** Hub `LoadModel` posts the shared VAE and text-encoder allowlist as `load_params` on `SelectModel`. The spoke applies only those ids, ignores unknown or invalid values, and passes the input into `LoadModel`. `NoLoadModels` and backends that ignore the input are unchanged. Tests: `SwarmUITests/ModelPreloadParamsTests.cs`.
 
 - `src/Backends/BackendHandler.cs` gives waiting generation requests first use after a scheduled model load. The scheduler waits for active generation claims to drain before a model swap. Request interrupts leave shared loads running.

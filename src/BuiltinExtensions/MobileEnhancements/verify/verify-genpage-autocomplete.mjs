@@ -1,5 +1,5 @@
 /**
- * Behavior checks for Genpage autocomplete deferral and request ownership.
+ * Behavior checks for Genpage autocomplete deferral, request ownership, and model search.
  * Run from the repository root with: node src/BuiltinExtensions/MobileEnhancements/verify/verify-genpage-autocomplete.mjs
  */
 import assert from 'node:assert/strict';
@@ -216,4 +216,124 @@ for (let [name, settings] of settingsChanges) {
     assert.equal(context.getList().all[0].name, name, `changed applied ${name} can publish a replacement index`);
 }
 
-console.log('PASS  Genpage autocomplete boot deferral, focus gate, context invalidation, bounded single-flight parsing, retries, and legacy formatting');
+let modelsSource = readFileSync('src/wwwroot/js/genpage/gentab/models.js', 'utf8');
+let utilSource = readFileSync('src/wwwroot/js/util.js', 'utf8');
+let shownSuggestions = [];
+let matchMode = 'StartsWith';
+let currentModel = { curModel: null, curCompatClass: null, modelSelector: { value: '' } };
+let searchContext = vm.createContext({
+    document: { addEventListener() {} },
+    currentModelHelper: currentModel,
+    getActiveModelCompatClasses: () => [],
+    genpageAutoCompletions: { ensureLoaded() {} },
+    autoCompletionsList: null,
+    autoCompletionsOptimize: false,
+    getUserSetting: name => name == 'autocomplete.matchmode' ? matchMode : 'None',
+    AdvancedPopover: class {
+        constructor(id, buttons) {
+            assert.equal(id, 'prompt_suggest');
+            shownSuggestions = Array.from(buttons, button => button.key);
+        }
+        remove() {}
+    }
+});
+vm.runInContext(`${utilSource}
+    ${extractDeclaration(modelsSource, 'class ModelsHelpers')}
+    ${extractDeclaration(modelsSource, 'function cleanModelName(')}
+    ${extractDeclaration(modelsSource, 'function getAcceptedModelCompatClasses(')}
+    ${extractDeclaration(modelsSource, 'function isModelArchCorrect(')}
+    ${extractDeclaration(promptTools, 'class PromptTabCompleteClass')}
+    globalThis.modelsHelpers = Object.create(ModelsHelpers.prototype);
+    globalThis.searchPrompt = new PromptTabCompleteClass();`, searchContext);
+
+let stableMatches = [
+    'demo/Ultramarine',
+    'demo/Soft-Marine',
+    'demo/Marine Layers',
+    'demo/Marine',
+    'demo/Marinebloom',
+    'demo/Soft_Marine',
+    'studio/samples/styles/paint/Ultramarine Wash'
+];
+let deepModel = 'studio/samples/styles/paint/archive/ink/Ultramarine Beacon';
+let largeMatches = Array.from({ length: 135 }, (_, index) => `demo/Ultramarine ${index}`);
+let names = [...stableMatches, ...largeMatches, deepModel];
+let classify = name => {
+    if (name == 'demo/Ultramarine' || name == 'demo/Marinebloom') {
+        return { id: 'fixture-a/lora', compatClass: { id: 'fixture-a' } };
+    }
+    if (name != 'demo/Soft_Marine') {
+        return { id: 'fixture-b/lora', compatClass: { id: 'fixture-b' } };
+    }
+    return null;
+};
+let modelMap = Object.fromEntries(names.map(cleanName => {
+    let name = `${cleanName}.safetensors`;
+    return [name, { name, cleanName, modelClass: classify(cleanName), cleanDropdown: () => cleanName }];
+}));
+searchContext.modelsHelpers.models = { LoRA: modelMap, Embedding: modelMap };
+searchContext.modelsHelpers.compatClasses = { 'fixture-a': {}, 'fixture-b': {} };
+searchContext.rawGenParamTypesFromServer = [{ id: 'yolomodelinternal', values: names }];
+searchContext.wildcardHelpers = { allWildcards: names };
+
+/** Creates an input box with the caret at the end of the given prompt. */
+function promptBox(value) {
+    return { tagName: 'TEXTAREA', value, selectionStart: value.length, getBoundingClientRect: () => ({ x: 0, y: 0 }), offsetHeight: 24 };
+}
+
+let containedTag = { low: 'ultramarine', alts: [] };
+let aliasTag = { low: 'bluewater', alts: ['marinewater'] };
+let prefixTag = { low: 'marinelayer', alts: [] };
+searchContext.autoCompletionsList = { all: [containedTag, aliasTag, prefixTag] };
+
+let prefixes = [
+    ['lora:', 'lora:'], ['embed:', 'embed:'], ['EMBEDDING:', 'embed:'],
+    ['wildcard:', 'wildcard:'], ['wc:', 'wc:'], ['wildcard[2-4]:', 'wildcard[2-4]:'],
+    ['segment:yolo-', 'segment:yolo-']
+];
+for (let [typed, applied] of prefixes) {
+    let tag = name => `<${applied}${name}>`;
+    searchContext.searchPrompt.onInput(promptBox(`prefix <${typed}mARinE`));
+    assert.deepEqual(shownSuggestions.slice(0, 7), [
+        'demo/Marine', 'demo/Marine Layers', 'demo/Marinebloom', 'demo/Soft-Marine', 'demo/Soft_Marine',
+        'demo/Ultramarine', 'studio/samples/styles/paint/Ultramarine Wash'
+    ].map(tag), `${typed} ranks exact, basename prefix, word start, and mid-word matches in stable order`);
+    searchContext.searchPrompt.onInput(promptBox(`<${typed}wASH\t ltrAMar\nSTYLES`));
+    assert.deepEqual(shownSuggestions, [tag('studio/samples/styles/paint/Ultramarine Wash')], `${typed} matches every term in any order`);
+    searchContext.searchPrompt.onInput(promptBox(`<${typed}lTRAmar`));
+    assert.equal(shownSuggestions.length, largeMatches.length + 3, `${typed} sends all matches to the popover`);
+    assert.equal(shownSuggestions.at(-1), tag(deepModel), `${typed} keeps a late deep mid-word match`);
+    searchContext.searchPrompt.onInput(promptBox(`<${typed}beac lTRAmar`));
+    assert.deepEqual(shownSuggestions, [tag(deepModel)], `${typed} lets a user narrow to the deep match`);
+}
+
+currentModel.curModel = 'demo/Checkpoint.safetensors';
+currentModel.curCompatClass = 'fixture-a';
+currentModel.modelSelector.value = 'demo/Checkpoint';
+searchContext.searchPrompt.onInput(promptBox('<lora:marine'));
+assert.deepEqual(shownSuggestions.slice(0, 7), [
+    '<lora:demo/Marinebloom>', '<lora:demo/Ultramarine>',
+    '<lora:demo/Marine>', '<lora:demo/Marine Layers>', '<lora:demo/Soft-Marine>', '<lora:demo/Soft_Marine>',
+    '<lora:studio/samples/styles/paint/Ultramarine Wash>'
+], 'LoRAs sort compatible first and retain relevance within both groups, including unknown LoRAs in the remaining group');
+assert.equal(shownSuggestions.length, names.length, 'compatible sorting keeps incompatible LoRAs');
+
+currentModel.curCompatClass = null;
+searchContext.searchPrompt.onInput(promptBox('<lora:marine'));
+assert.equal(shownSuggestions[0], '<lora:demo/Marine>', 'unknown checkpoint metadata falls back to relevance');
+currentModel.curCompatClass = 'fixture-a';
+currentModel.modelSelector.value = '';
+searchContext.searchPrompt.onInput(promptBox('<lora:marine'));
+assert.equal(shownSuggestions[0], '<lora:demo/Marine>', 'blank main selector falls back to relevance even with stale checkpoint metadata');
+
+for (let [mode, expected] of [
+    ['Bucketed', [prefixTag, aliasTag, containedTag]],
+    ['Contains', [containedTag, aliasTag, prefixTag]],
+    ['StartsWith', [prefixTag, aliasTag]]
+]) {
+    matchMode = mode;
+    searchContext.searchPrompt.lastWord = null;
+    assert.deepEqual(Array.from(searchContext.searchPrompt.getPossibleList(promptBox('marine'))), expected, `${mode} tag matching is preserved`);
+}
+
+console.log('PASS  Genpage autocomplete boot deferral, focus gate, context invalidation, bounded single-flight parsing, retries, legacy tag matching, and complete model prefix results');

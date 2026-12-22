@@ -1045,6 +1045,60 @@ function regexEscape(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** Compiles a query into a rank function. Negative means at least one term is absent. */
+function createTextSearch(query) {
+    let phrase = String(query ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!phrase) {
+        return () => 0;
+    }
+    let terms = phrase.split(' ');
+    let wordStarts = terms.map(term => new RegExp(`(?:^|[^\\p{L}\\p{N}\\p{M}])${regexEscape(term)}`, 'u'));
+    return fields => {
+        let texts = (Array.isArray(fields) ? fields : [fields]).map(value => String(value ?? '').toLowerCase().replace(/\s+/g, ' '));
+        if (!terms.every(term => texts.some(text => text.includes(term)))) {
+            return -1;
+        }
+        let rank = 3;
+        for (let text of texts) {
+            let basenameStart = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\')) + 1;
+            let basename = text.substring(basenameStart);
+            // Keep bare model names exact even when a surface displays the weight-file extension.
+            let stem = text.replace(/\.(?:safetensors|engine|gguf|ckpt|pth|sft|bin|pt)$/, '');
+            if (text == phrase || basename == phrase || stem == phrase || stem.substring(basenameStart) == phrase) {
+                return 0;
+            }
+            if (text.startsWith(phrase) || basename.startsWith(phrase)) {
+                rank = 1;
+            }
+        }
+        if (rank > 1 && wordStarts.every(start => texts.some(text => start.test(text)))) {
+            return 2;
+        }
+        return rank;
+    };
+}
+
+/** Checks every whitespace-separated search term as a case-insensitive substring, in any order. */
+function textMatchesSearch(haystack, query) {
+    return createTextSearch(query)(haystack) >= 0;
+}
+
+/** Filters and ranks results, with optional priority groups and stable order within each rank. */
+function rankTextSearch(items, query, getText = item => item, getPriority = null) {
+    if (!String(query ?? '').trim() && !getPriority) {
+        return items.slice();
+    }
+    let search = createTextSearch(query);
+    let matches = [];
+    for (let item of items) {
+        let rank = search(getText(item));
+        if (rank >= 0) {
+            matches.push({ item, rank, priority: getPriority ? getPriority(item) : 0 });
+        }
+    }
+    return matches.sort((a, b) => a.priority - b.priority || a.rank - b.rank).map(match => match.item);
+}
+
 /** Gets a hex string from a byte array. */
 function toHexString(byteArray) {
     // Efficient method from https://stackoverflow.com/a/55426656

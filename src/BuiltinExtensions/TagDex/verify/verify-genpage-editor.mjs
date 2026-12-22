@@ -9,7 +9,7 @@
  *    switches to My Characters, clears the search and requeries.
  * 4. Delete asks first, calls the delete route, and requeries.
  *
- * Real tagdex_tab.js, tagdex_editor.js, Characters.html and tagdex.css; the server and the core browser are stubbed.
+ * Real tagdex_tab.js, tagdex_editor.js, util.js, Characters.html and tagdex.css; the server and the core browser are stubbed.
  *
  * Run from the repo root:
  *     node src/BuiltinExtensions/TagDex/verify/verify-genpage-editor.mjs
@@ -33,6 +33,7 @@ try {
     page.on('pageerror', e => check(`no page errors (${e.message})`, false));
     await page.setContent(`<html><head><style>${readFileSync(`${TAGDEX}/Assets/tagdex.css`, 'utf8')}</style></head><body>`
         + `${readFileSync(`${TAGDEX}/Tabs/GenerateBottom/Characters.html`, 'utf8')}</body></html>`);
+    await page.addScriptTag({ path: resolve(TAGDEX, '../../wwwroot/js/util.js') });
     await page.evaluate(() => {
         window.__requests = [];
         window.__confirms = [];

@@ -118,6 +118,7 @@ const browser = await chromium.launch(process.env.SWARM_CHROMIUM ? { executableP
 
 const ajaxPage = await browser.newPage();
 await ajaxPage.setContent('<!doctype html><html><body></body></html>');
+await ajaxPage.addScriptTag({ content: utilSrc });
 
 const ajaxOut = await ajaxPage.evaluate(({ buildSrc, pageSize }) => {
     let lazyMultiselectPageSize = pageSize;
@@ -143,6 +144,19 @@ const ajaxOut = await ajaxPage.evaluate(({ buildSrc, pageSize }) => {
     let hitLower = query(searchSrc, 'bar', 1);
     let hitUpper = query(searchSrc, 'BAR', 1);
     let miss = query(searchSrc, 'zzz-nomatch-zzz', 1);
+    let target = 'lab/attic/inside/stack/archive/Cobaltreed Amber';
+    let deep = Array.from({ length: pageSize * 3 }, (_, index) => `bay/Cobaltreed ${index}`);
+    deep.push(target, 'bay/Rift(Reed)', 'bay/Reed Moon', 'bay/Reed', 'bay/Reed Star');
+    let deepSource = buildLazyMultiselectAjaxSource(deep);
+    let first = query(deepSource, 'ReEd', 1);
+    let allNames = [];
+    for (let page = 1;; page++) {
+        let result = query(deepSource, 'ReEd', page);
+        allNames.push(...result.results.map(row => row.id));
+        if (!result.pagination.more) {
+            break;
+        }
+    }
 
     // ---- Live-list getter: the function form re-resolves per query, so a REPLACED backing list (as
     // updateAllModels() replaces coreModelMap wholesale, not by mutating it in place) is picked up with no
@@ -170,6 +184,9 @@ const ajaxOut = await ajaxPage.evaluate(({ buildSrc, pageSize }) => {
         listLength: list.length,
         hitLower: hitLower.results.map(r => r.id),
         hitUpper: hitUpper.results.map(r => r.id),
+        ranks: first.results.slice(0, 4).map(row => row.id),
+        allFound: allNames.length == deep.length && allNames.includes(target),
+        preciseMatch: query(deepSource, 'AMBER\tLTREE', 1).results[0]?.id == target,
         miss: { count: miss.results.length, more: miss.pagination.more },
         beforeReplace: beforeReplace.results.map(r => r.id),
         afterReplace: afterReplace.results.map(r => r.id),
@@ -184,6 +201,9 @@ check(`page 2 starts at the correct offset (index ${PAGE_SIZE})`, ajaxOut.p2.fir
 check(`the final page returns the remainder and sets more:false`, ajaxOut.p3.count === (ajaxOut.listLength - PAGE_SIZE * 2) && ajaxOut.p3.more === false, JSON.stringify(ajaxOut.p3));
 check('search matches case-insensitively (lowercase term)', JSON.stringify(ajaxOut.hitLower.sort()) === JSON.stringify(['FooBAR', 'Foo Bar Baz'].sort()), JSON.stringify(ajaxOut.hitLower));
 check('search matches case-insensitively (uppercase term)', JSON.stringify(ajaxOut.hitUpper.sort()) === JSON.stringify(['FooBAR', 'Foo Bar Baz'].sort()), JSON.stringify(ajaxOut.hitUpper));
+check('LoRA picker ranks before its first page and keeps prefix ties in library order', ajaxOut.ranks.join('|') == 'bay/Reed|bay/Reed Moon|bay/Reed Star|bay/Rift(Reed)');
+check('all LoRA picker pages are reachable, including a deep midword match among over 100 results', ajaxOut.allFound);
+check('out-of-order terms including a midword fragment bring the deep LoRA into the first page', ajaxOut.preciseMatch);
 check('a term matching nothing returns an empty result set, not a throw', ajaxOut.miss.count === 0 && ajaxOut.miss.more === false, JSON.stringify(ajaxOut.miss));
 check('live getter sees the list before any replace', JSON.stringify(ajaxOut.beforeReplace) === JSON.stringify(['old1', 'old2']), JSON.stringify(ajaxOut.beforeReplace));
 check('after the backing list is REPLACED, the adapter serves the new list', JSON.stringify(ajaxOut.afterReplace) === JSON.stringify(['new1', 'new2', 'new3']), JSON.stringify(ajaxOut.afterReplace));
@@ -198,8 +218,9 @@ const chipPage = await browser.newPage();
 await chipPage.setContent('<!doctype html><html><body><div id="host"></div></body></html>');
 await chipPage.addScriptTag({ content: readFileSync(JQUERY_JS, 'utf8') });
 await chipPage.addScriptTag({ content: readFileSync(SELECT2_JS, 'utf8') });
+await chipPage.addScriptTag({ content: utilSrc });
 
-const chipOut = await chipPage.evaluate(({ makeMulti, buildSrc, pageSizeDecl, threshold }) => {
+const chipOut = await chipPage.evaluate(({ makeMulti, buildSrc, getParamSrc, pageSizeDecl, threshold }) => {
     // Minimal stand-ins for the page helpers makeMultiselectInput leans on (same set verify-mobile-perf.mjs
     // uses for the same function), so the real function runs unmodified.
     function escapeHtml(t) { return `${t}`.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'); }
@@ -211,6 +232,7 @@ const chipOut = await chipPage.evaluate(({ makeMulti, buildSrc, pageSizeDecl, th
     let lazyMultiselectPageSize = pageSizeDecl;
     eval(makeMulti);
     eval(buildSrc);
+    eval(getParamSrc);
 
     let big = Array.from({ length: pageSizeDecl * 6 }, (_, i) => `some/folder/loraName_${i}.safetensors`);
     // Index chosen to sit on page 5 (1-based) of a pageSizeDecl-sized paginator - i.e. never on page 1.
@@ -225,14 +247,23 @@ const chipOut = await chipPage.evaluate(({ makeMulti, buildSrc, pageSizeDecl, th
 
     $(elem).select2({ theme: 'bootstrap-5', width: 'style', closeOnSelect: false, ajax: buildLazyMultiselectAjaxSource(() => big), minimumInputLength: 0 });
     let chips = [...document.querySelectorAll('#chip_sel + span .select2-selection__choice')].map(c => c.getAttribute('title') || c.textContent.trim());
+    let { html, runnable } = getHtmlForParam({type: 'list', subtype: 'LoRA', id: 'loras', name: 'LoRAs', no_popover: true, values: ['Bay/Nightorchid Dust', 'Bay/Stone']}, 'small_');
+    host.insertAdjacentHTML('beforeend', html);
+    runnable();
+    let small = document.getElementById('small_loras');
+    let result;
+    $(small).data('select2').options.get('ajax').transport({data: {q: 'DUst TORChi'}}, data => { result = data; });
 
-    return { outOfPageIndex, defaultVal, optionPresent, preSelected, chips, lazyFlag: !!elem.dataset.lazyOptions };
-}, { makeMulti: extractFunction(siteSrc, 'makeMultiselectInput'), buildSrc: extractFunction(siteSrc, 'buildLazyMultiselectAjaxSource'), pageSizeDecl: PAGE_SIZE, threshold: 10 });
+    return { outOfPageIndex, defaultVal, optionPresent, preSelected, chips, lazyFlag: !!elem.dataset.lazyOptions,
+        smallSearch: !small.dataset.lazyOptions && result.results[0]?.id == 'Bay/Nightorchid Dust' };
+}, { makeMulti: extractFunction(siteSrc, 'makeMultiselectInput'), buildSrc: extractFunction(siteSrc, 'buildLazyMultiselectAjaxSource'),
+    getParamSrc: extractFunction(paramsSrc, 'getHtmlForParam'), pageSizeDecl: PAGE_SIZE, threshold: 10 });
 
 check('the control actually went lazy for this test (check is non-vacuous)', chipOut.lazyFlag, `lazyOptions=${chipOut.lazyFlag}`);
 check(`the pre-selected value (index ${chipOut.outOfPageIndex}, not on page 1) has a real <option>`, chipOut.optionPresent, `value=${chipOut.defaultVal}`);
 check('...and is selected before select2 even initializes', JSON.stringify(chipOut.preSelected) === JSON.stringify([chipOut.defaultVal]), JSON.stringify(chipOut.preSelected));
 check('...and select2 renders it as a chip', chipOut.chips.some(c => c.includes(chipOut.defaultVal)), JSON.stringify(chipOut.chips));
+check('the real LoRA parameter wires the same search for a small eager list', chipOut.smallSearch);
 
 // ====================================================================================================
 // Part 5: loras.js LoraHelper.rebuildParams() - selecting a LoRA when the select has no <option>s must
@@ -359,6 +390,7 @@ const refreshOut = await refreshPage.evaluate(async ({ refreshSrc }) => {
     let gen_param_types = [{ id: 'loras', type: 'list', values: null, value_names: null }];
     let refreshParamsExtra = [];
     let calledback = false;
+    let modelsHelpers = { loadClassesFromServer() {} };
     function genericRequest(url, inData, callback) {
         callback({
             list: [{ id: 'loras', values: ['folder/preselected', 'folder/other1', 'folder/other2', 'folder/other3'], value_names: null }],

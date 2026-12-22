@@ -31,6 +31,7 @@ try {
         return route.fulfill({ contentType: 'text/plain', body: '' });
     });
     await page.goto('http://127.0.0.1/classic');
+    await page.addScriptTag({ path: `${REPO}/src/wwwroot/js/util.js` });
     await page.addScriptTag({ content: `
         function getRequiredElementById(id) {
             let elem = document.getElementById(id);
@@ -81,7 +82,7 @@ try {
             className: '',
             name: file.name,
             display: file.data.name,
-            searchable: `${file.data.name} ${file.data.title || ''} ${file.data.trigger_phrase || ''}`,
+            searchable: `${file.data.name} ${file.data.title || ''} ${file.data.trigger_phrase || ''} ${file.data.clientText || ''}`,
             description: file.data.name,
             buttons: [],
             image: ''
@@ -135,14 +136,14 @@ try {
         sdLoraBrowser.listCache = new Map();
         sdLoraBrowser.browser.lastListCache = null;
         sdLoraBrowser.browser.filter = '';
-        sdLoraBrowser.unfilteredTruncated = false;
         filter.value = '';
         sdLoraBrowser.browser.update(true);
         let small = window.__queue.shift();
         small.ok({
             files: [
                 { name: 'keep.safetensors', title: 'Keep' },
-                { name: 'drop.safetensors', title: 'Drop' }
+                { name: 'drop.safetensors', title: 'Drop' },
+                { name: 'legacy.safetensors', title: 'Legacy', clientText: 'keep this client-only hit' }
             ],
             folders: [],
             total: 2,
@@ -154,6 +155,8 @@ try {
         filter.value = 'keep';
         filter.dispatchEvent(new Event('input'));
         await new Promise(resolve => setTimeout(resolve, 300));
+        let searched = window.__queue.shift();
+        searched.ok({ files: [{ name: 'keep.safetensors', title: 'Keep' }], folders: [], total: 1, returned: 1 });
         let visible = [...document.querySelectorAll('#lora_list [data-name]')].map(row => row.dataset.name);
         sdVAEBrowser.listModelFolderAndFiles('folder', false, () => {}, 1);
         let vae = window.__queue.find(entry => entry.args.subtype == 'VAE');
@@ -176,7 +179,7 @@ try {
             afterStale,
             afterGamma,
             beforeFilter,
-            serverSearches: window.__queue.filter(entry => entry.route == 'ListModels' && entry.args.subtype == 'LoRA' && entry.args.search).length,
+            completeSearch: searched.args,
             visible,
             vaeLimit: vae ? vae.args.limit : 'missing',
             vaeSearch: vae ? vae.args.search : 'missing',
@@ -204,9 +207,9 @@ try {
         && classic.afterGamma.includes('gamma-only.safetensors') && !classic.afterGamma.includes('alpha-only.safetensors')
         && classic.gammaSearch == 'gamma',
         `stale kept page ${classic.afterStale.includes('lora-0000.safetensors') && !classic.afterStale.includes('alpha-only.safetensors')}; gamma ${classic.afterGamma.join(',')}`);
-    check('filter on a complete listing stays client-side',
-        classic.beforeFilter == 0 && classic.serverSearches == 0
-        && classic.visible.includes('keep.safetensors') && !classic.visible.includes('drop.safetensors'),
+    check('filter on a complete listing still searches the library and preserves loaded client metadata hits',
+        classic.beforeFilter == 0 && classic.completeSearch.search == 'keep' && classic.completeSearch.rank_search === true
+        && classic.visible.includes('keep.safetensors') && classic.visible.includes('legacy.safetensors') && !classic.visible.includes('drop.safetensors'),
         `visible ${classic.visible.join(',')}`);
     check('other subtypes do not send the LoRA window',
         classic.vaeLimit == null && (classic.vaeSearch == null || classic.vaeSearch == ''),
@@ -215,6 +218,66 @@ try {
         classic.described && classic.described.modelName == 'missing/lora.safetensors' && classic.described.subtype == 'LoRA',
         JSON.stringify(classic.described));
     check('classic page produced no errors', pageErrors.length == 0, pageErrors.join('\n'));
+
+    let searches = await page.evaluate(async () => {
+        let deepTarget = 'archive/area/section/tier/collection/Nautireef Azure.safetensors';
+        let corpus = Array.from({ length: 511 }, (_, index) => ({ name: `shallow/Semireef-${index}.safetensors` }));
+        corpus.push(
+            { name: deepTarget },
+            { name: 'path/Soft(Reef).safetensors' },
+            { name: 'path/Reef Bloom.safetensors' },
+            { name: 'path/Reef.safetensors' },
+            { name: 'path/Reef Branch.safetensors' }
+        );
+        let reply = request => {
+            let { search, offset, limit } = request.args;
+            let hits = rankTextSearch(corpus, search, file => [file.name, cleanModelName(file.name)]);
+            let files = hits.slice(offset, offset + limit);
+            request.ok({ files, folders: [], total: hits.length, returned: files.length });
+        };
+        let results = [];
+        for (let wrapper of [sdModelBrowser, sdVAEBrowser, sdLoraBrowser, sdEmbedBrowser, sdControlnetBrowser, wildcardsBrowser]) {
+            window.__queue = [];
+            let view = wrapper.browser;
+            view.filter = '';
+            view.describe = file => ({ name: file.name, display: file.name, description: file.name, searchable: file.name, buttons: [], className: '' });
+            view.format = 'List';
+            view.depth = 3;
+            view.navigate('browse/shallow/');
+            let initial = window.__queue.shift();
+            initial.ok({ files: [{ name: 'browse/shallow/stub.safetensors' }], folders: [], total: 1, returned: 1 });
+            let filter = document.getElementById(`${view.id}_filter_input`);
+            let type = async (value) => {
+                filter.value = value;
+                filter.dispatchEvent(new Event('input'));
+                await new Promise(resolve => setTimeout(resolve, 275));
+                let request = window.__queue.shift();
+                reply(request);
+                return request.args;
+            };
+            let firstArgs = await type('Reef');
+            let firstNames = view.lastFiles.map(file => file.name);
+            view.container.querySelector('.browser-list-more-button').click();
+            let next = window.__queue.shift();
+            reply(next);
+            let allNames = view.lastFiles.map(file => file.name);
+            let specificArgs = await type('AZURE\tIREEF');
+            let found = view.lastFiles.some(file => file.name == deepTarget);
+            let multiplePages = firstNames.length == 500 && next.args.offset == 500 && allNames.length == corpus.length && allNames.includes(deepTarget);
+            filter.value = '';
+            filter.dispatchEvent(new Event('input'));
+            let hasRestoredFolder = view.lastFiles.some(file => file.name == 'browse/shallow/stub.safetensors');
+            results.push({ subtype: wrapper.subType, firstArgs, specificArgs, firstRanks: firstNames.slice(0, 4), found, multiplePages, hasRestoredFolder });
+        }
+        return results;
+    });
+    for (let result of searches) {
+        check(`${result.subtype} searches the full library from a nested folder and ranks before its 500-row window`,
+            result.firstArgs.path == '' && result.firstArgs.depth == 3 && result.firstArgs.limit == 500 && result.firstArgs.rank_search === true
+            && result.firstRanks.join('|') == 'path/Reef.safetensors|path/Reef Bloom.safetensors|path/Reef Branch.safetensors|path/Soft(Reef).safetensors');
+        check(`${result.subtype} exposes later pages and surfaces a deep midword target in the first page of a specific query`,
+            result.multiplePages && result.specificArgs.search == 'azure\tireef' && result.found && result.hasRestoredFolder);
+    }
 
     // Compatible-only filter: the Classic LoRA browser asks the server to drop incompatible LoRAs, so paging and counts stay honest.
     let compatUi = await page.evaluate(async () => {
@@ -252,7 +315,6 @@ try {
         sdLoraBrowser.listCache = new Map();
         sdLoraBrowser.browser.lastListCache = null;
         sdLoraBrowser.browser.filter = '';
-        sdLoraBrowser.unfilteredTruncated = false;
         sdLoraBrowser.browser.update(true);
         let first = nextList();
         out.firstCompat = first.args.compat;

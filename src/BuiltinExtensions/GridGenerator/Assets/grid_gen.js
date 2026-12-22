@@ -70,7 +70,7 @@ class GridGenClass {
         }
     }
 
-   addAxis() {
+    addAxis() {
         let id = this.lastAxisId++;
         let wrapper = createDiv(null, 'grid-gen-axis-wrapper');
         let axisTypeSelector = document.createElement('select');
@@ -86,7 +86,7 @@ class GridGenClass {
                 return null;
             }
             if (mode.type == 'model' || mode.subtype in coreModelMap) {
-                return coreModelMap[mode.subtype || 'Stable-Diffusion'].filter(m => m != '(None)');
+                return (coreModelMap[mode.subtype || 'Stable-Diffusion'] ?? mode.values ?? []).filter(m => m != '(None)');
             }
             if (mode.type == 'image' || mode.type == 'image_list') {
                 return this.inputFilesCache.filter(f => !isAudioExt(f));
@@ -108,7 +108,7 @@ class GridGenClass {
             }
             return null;
         }
-        let updateInput = () => {
+        let updateInput = (showSuggestions = true) => {
             let lastSelection = getCurrentCursorPosition(inputBox.id);
             let text = inputBox.innerText;
             let separator = text.includes('||') ? '||' : ',';
@@ -125,7 +125,8 @@ class GridGenClass {
                 else if (mode) {
                     cleanPart = cleanPart.toLowerCase();
                     if (mode.values || mode.type == 'model' || mode.type == 'boolean') {
-                        let matched = getFillable().filter(f => f.toLowerCase().includes(cleanPart));
+                        let searchRank = createTextSearch(cleanPart);
+                        let matched = getFillable().filter(f => searchRank(f) >= 0);
                         if (matched.length == 0) {
                             title += "This value does not appear in the available value set. Are you sure it's correct?";
                             clazz += ' grid-gen-axis-input-value-invalid';
@@ -178,7 +179,7 @@ class GridGenClass {
             }
             inputBox.innerHTML = html;
             if (lastSelection != -1) {
-                let searchable = getFillable();
+                let searchable = showSuggestions ? getFillable() : null;
                 if (searchable) {
                     let searchPre = text.substring(0, lastSelection);
                     let searchPost = text.substring(lastSelection);
@@ -193,24 +194,29 @@ class GridGenClass {
                         areaPost = searchPost.substring(index);
                         searchPost = searchPost.substring(0, index);
                     }
-                    searchPre = searchPre.trim().toLowerCase();
-                    searchPost = searchPost.trim().toLowerCase();
-                    let possible = searchable.filter(e => e.toLowerCase().includes(searchPre) && e.toLowerCase().includes(searchPost));
+                    let query = (searchPre + searchPost).trim();
+                    let skipPrefix = query.startsWith('SKIP:') ? 'SKIP: ' : '';
+                    if (skipPrefix) {
+                        query = query.substring('SKIP:'.length).trim();
+                    }
+                    let priority = mode.subtype == 'LoRA' ? modelsHelpers.getLoraSearchPriority() : null;
+                    let possible = rankTextSearch(searchable, query, undefined, priority);
                     if (this.popover) {
                         hidePopover('grid_search');
                         this.popover.remove();
                         this.popover = null;
                     }
-                    if (possible.length > 0 && possible.filter(e => e.toLowerCase() == searchPre).length == 0) {
+                    if (possible.length > 0) {
                         this.popover = createDiv('popover_grid_search', 'sui-popover sui_popover_model sui_popover_scrollable');
                         let isFirst = true;
                         if (possible.length > 1) {
                             let button = createDiv(null, 'sui_popover_model_button_selected sui_popover_model_button_add_all sui_popover_model_button');
                             isFirst = false;
                             button.innerText = "(Add All)";
-                            let combined = possible.join(', ');
+                            let values = possible.map(value => skipPrefix + value);
+                            let combined = values.join(', ');
                             if (combined.includes('||') || separator == '||') {
-                                combined = possible.join(' || ');
+                                combined = values.join(' || ');
                             }
                             button.addEventListener('click', () => {
                                 hidePopover('grid_search');
@@ -218,7 +224,7 @@ class GridGenClass {
                                 this.popover = null;
                                 inputBox.innerText = areaPre + combined + areaPost;
                                 setSelectionRange(inputBox, areaPre.length + combined.length, areaPre.length + combined.length);
-                                updateInput();
+                                updateInput(false);
                             });
                             this.popover.appendChild(button);
                         }
@@ -230,9 +236,10 @@ class GridGenClass {
                                 hidePopover('grid_search');
                                 this.popover.remove();
                                 this.popover = null;
-                                inputBox.innerText = areaPre + val + areaPost;
-                                setSelectionRange(inputBox, areaPre.length + val.length, areaPre.length + val.length);
-                                updateInput();
+                                let replacement = skipPrefix + val;
+                                inputBox.innerText = areaPre + replacement + areaPost;
+                                setSelectionRange(inputBox, areaPre.length + replacement.length, areaPre.length + replacement.length);
+                                updateInput(false);
                             });
                             this.popover.appendChild(button);
                         }
@@ -286,7 +293,7 @@ class GridGenClass {
             e.stopPropagation();
             return false;
         });
-        inputBox.addEventListener('input', updateInput);
+        inputBox.addEventListener('input', () => updateInput());
         inputBox.contentEditable = true;
         let fillButton = document.createElement('button');
         fillButton.style.visibility = 'hidden';

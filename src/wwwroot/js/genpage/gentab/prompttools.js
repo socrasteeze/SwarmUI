@@ -2,8 +2,7 @@
 /** Handler for tab-completes in prompt boxes. */
 class PromptTabCompleteClass {
     constructor() {
-        this.prefixes = {
-        };
+        this.prefixes = Object.create(null);
         this.registerPrefix('random', 'Select from a set of random words to include', (prefix) => {
             return ['\nSpecify a comma-separated list of words to choose from, like "<random:cat,dog,elephant>".', '\nYou can use "||" instead of "," if you need to include commas in your values.', '\nYou can use eg "1-5" to pick a random number in a range.'];
         });
@@ -59,13 +58,11 @@ class PromptTabCompleteClass {
             return ['\nSet a parameter value directly, for example "<param[CFG Scale]:1>" or "<param[cfgscale]:1>" to set CFG Scale to 1.', '\nYou can combine with sub-syntax, eg "<param[cfgscale]:<random:1,2,3>>" to set CFG Scale to a random value.'];
         });
         this.registerPrefix('embed', 'Use a pretrained CLIP TI Embedding', (prefix) => {
-            let prefixLow = prefix.toLowerCase();
-            return this.getOrderedMatches(Object.values(modelsHelpers.models['Embedding']), prefixLow, m => `<embed:${m.cleanName}>`, m => ({raw: true, name: `<embed:${m.cleanName}>`, clean_html: m.cleanDropdown()}));
+            return this.getModelMatches('Embedding', 'embed', prefix);
         });
         this.registerAltPrefix('embedding', 'embed');
         this.registerPrefix('lora', 'Forcibly apply a pretrained LoRA model (useful eg inside wildcards or other automatic inclusions - normally use the LoRAs UI tab)', (prefix) => {
-            let prefixLow = prefix.toLowerCase();
-            return this.getOrderedMatches(Object.values(modelsHelpers.models['LoRA']), prefixLow, m => `<lora:${m.cleanName}>`, m => ({raw: true, name: `<lora:${m.cleanName}>`, clean_html: m.cleanDropdown()}));
+            return this.getModelMatches('LoRA', 'lora', prefix, modelsHelpers.getLoraSearchPriority());
         });
         this.registerPrefix('region', 'Apply a different prompt to a sub-region within the image', (prefix) => {
             return ['\nx,y,width,height eg "0.25,0.25,0.5,0.5"', '\nor x,y,width,height,strength eg "0,0,1,1,0.5"', '\nwhere strength is how strongly to apply the prompt to the region (vs global prompt). Can do "region:background" for background-only region.'];
@@ -80,12 +77,11 @@ class PromptTabCompleteClass {
             return ['\nInput is a frame count, also follow this tag with a prompt for the section.\nFor example, "<extend:81> the cat runs" to add an 81 frame clip of your cat running.\nSee also the "Video Extend" parameter group.'];
         });
         this.registerPrefix('segment', 'Automatically segment an area by CLIP matcher and inpaint it (optionally with a unique prompt)', (prefix) => {
-            let prefixLow = prefix.toLowerCase();
-            if (prefixLow.startsWith('yolo-')) {
-                let modelList = rawGenParamTypesFromServer.filter(p => p.id == 'yolomodelinternal');
-                if (modelList && modelList.length > 0) {
-                    let yolomodels = modelList[0].values;
-                    return this.getOrderedMatches(yolomodels.map(m => `yolo-${m}`), prefixLow);
+            let query = prefix.trimStart();
+            if (query.toLowerCase().startsWith('yolo-')) {
+                let models = rawGenParamTypesFromServer?.find(p => p.id == 'yolomodelinternal')?.values;
+                if (models) {
+                    return this.getOrderedMatches(models, query.substring('yolo-'.length)).map(name => `yolo-${name}`);
                 }
             }
             return ['\nSpecify before the ">" some text to match against in the image, like "<segment:face>".', '\nCan also do "<segment:text,creativity,threshold>" eg "face,0.6,0.5" where creativity is InitImageCreativity, and threshold is mask matching threshold for CLIP-Seg.', '\nYou can use a negative threshold value like "<segment:face,0.6,-0.5>" to invert the mask.', '\nYou may use the "yolo-" prefix to use a YOLOv8 seg model,', '\nFor more advanced usages and a link to relevant docs, click the "+" button next to the prompt box, then "Auto Segment Refinement".'];
@@ -167,23 +163,17 @@ class PromptTabCompleteClass {
         this.enabledBoxes = new WeakSet();
     }
 
-    getOrderedMatches(set, prefixLow, getName = item => typeof item == 'object' ? item.name : item, getReturnable = item => item) {
-        let prefixed = [];
-        let suffixed = [];
-        for (let item of set) {
-            let nameLow = getName(item).toLowerCase();
-            if (!nameLow.includes(prefixLow)) {
-                continue;
-            }
-            let match = getReturnable(item);
-            if (nameLow.startsWith(prefixLow)) {
-                prefixed.push(match);
-            }
-            else {
-                suffixed.push(match);
-            }
-        }
-        return prefixed.concat(suffixed);
+    /** Ranks names searched inside a prompt tag. */
+    getOrderedMatches(set, query, getName = item => typeof item == 'object' ? item.name : item, getReturnable = item => item, getPriority = null) {
+        return rankTextSearch(set, query, getName, getPriority).map(item => getReturnable(item));
+    }
+
+    /** Ranks model names before adding their prompt syntax and display markup. */
+    getModelMatches(subtype, tag, query, getPriority = null) {
+        let models = Object.values(modelsHelpers.models[subtype] || {});
+        return this.getOrderedMatches(models, query, model => [model.cleanName, model.name],
+            model => ({raw: true, name: `<${tag}:${model.cleanName}>`, clean_html: model.cleanDropdown()}),
+            getPriority && (model => getPriority(model.name)));
     }
 
     enableFor(box) {
@@ -306,10 +296,11 @@ class PromptTabCompleteClass {
         }
         let prefix = content.substring(0, colon);
         let suffix = content.substring(colon + 1);
-        if (!(prefix in this.prefixes)) {
+        let registration = this.prefixes[prefix] || this.prefixes[prefix.toLowerCase()];
+        if (!registration) {
             return [];
         }
-        return this.prefixes[prefix].completer(suffix, prompt).map(p => {
+        return registration.completer(suffix, prompt).map(p => {
             if (typeof p == 'object') {
                 return p;
             }
@@ -319,7 +310,7 @@ class PromptTabCompleteClass {
             if (p.startsWith('\t')) {
                 return p.substring(1);
             }
-            return `<${prefix}:${p}>`;
+            return `<${registration.name}:${p}>`;
         });
     }
 

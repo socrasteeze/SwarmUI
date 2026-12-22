@@ -1,5 +1,6 @@
 using FreneticUtilities.FreneticExtensions;
 using Newtonsoft.Json.Linq;
+using System.Globalization;
 
 namespace SwarmUI.WebAPI;
 
@@ -57,7 +58,7 @@ public class ModelListCompatResult
     public int Hidden;
 }
 
-/// <summary>Search, sort, and paging for <see cref="ModelsAPI.ListModels"/>. Wildcards use the same window; they match on name and title only.</summary>
+/// <summary>Search, sort, and paging for <see cref="ModelsAPI.ListModels"/>.</summary>
 public static class ModelListWindow
 {
     /// <summary>Splits a comma-separated compat class list into trimmed, non-empty, distinct IDs in their given order. Null or blank gives an empty list.</summary>
@@ -225,20 +226,42 @@ public static class ModelListWindow
     /// <summary>True when every whitespace-separated word of <paramref name="search"/> appears in the searched text.
     /// An empty or whitespace search matches everything. Comparison is case-insensitive and is a contains check, not a word-boundary check.
     /// <paramref name="searchFields"/> empty, null, or anything other than <c>name_title</c> searches the full name, the title, and the trigger phrase.
-    /// <c>name_title</c> searches the file name without its folder or weight-file extension, plus the title.</summary>
-    public static bool Matches(string name, string title, string triggerPhrase, string search, string searchFields = null)
+    /// <c>name_title</c> searches the file name without its folder or weight-file extension, plus the title.
+    /// <paramref name="extraText"/> provides additional text for the default search fields, such as wildcard contents.</summary>
+    public static bool Matches(string name, string title, string triggerPhrase, string search, string searchFields = null, string extraText = null)
     {
-        if (string.IsNullOrWhiteSpace(search))
+        return MatchesTerms(name, title, triggerPhrase, SearchTerms(search), searchFields, extraText is null ? null : () => extraText);
+    }
+
+    /// <summary>Splits and lowercases the query once for the full listing.</summary>
+    internal static string[] SearchTerms(string search)
+    {
+        return (search ?? "").ToLowerInvariant().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Matches a row against previously parsed search terms.</summary>
+    internal static bool MatchesTerms(string name, string title, string triggerPhrase, string[] terms, string searchFields, Func<string> loadExtraText)
+    {
+        if (terms.Length == 0)
         {
             return true;
         }
         bool nameTitle = string.Equals(searchFields, "name_title", StringComparison.OrdinalIgnoreCase);
         string haystack = nameTitle ? $"{SearchFileStem(name)}\n{title}" : $"{name}\n{title}\n{triggerPhrase}";
-        haystack = haystack.ToLowerFast();
-        string[] words = search.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-        foreach (string word in words)
+        haystack = haystack.ToLowerInvariant();
+        string extraText = null;
+        foreach (string term in terms)
         {
-            if (!haystack.Contains(word.ToLowerFast()))
+            if (haystack.Contains(term))
+            {
+                continue;
+            }
+            if (nameTitle || loadExtraText is null)
+            {
+                return false;
+            }
+            extraText ??= (loadExtraText() ?? "").ToLowerInvariant();
+            if (!extraText.Contains(term))
             {
                 return false;
             }
@@ -253,12 +276,13 @@ public static class ModelListWindow
         {
             return "";
         }
-        string file = name.Replace('\\', '/');
-        int slash = file.LastIndexOf('/');
-        if (slash >= 0)
-        {
-            file = slash + 1 < file.Length ? file[(slash + 1)..] : "";
-        }
+        string file = name[(Math.Max(name.LastIndexOf('/'), name.LastIndexOf('\\')) + 1)..];
+        return StripSearchExtension(file);
+    }
+
+    /// <summary>Removes a trailing weight-file extension from a file name or full model path.</summary>
+    private static string StripSearchExtension(string file)
+    {
         string lower = file.ToLowerFast();
         foreach (string extension in SearchWeightExtensions)
         {
@@ -270,19 +294,73 @@ public static class ModelListWindow
         return file;
     }
 
+    /// <summary>Relevance for a matched name. Path and basename exact matches lead, then prefixes, word starts, and other matches.</summary>
+    private static int SearchRank(string name, string phrase, string[] terms, bool nameTitle)
+    {
+        string path = nameTitle ? SearchFileStem(name) : name ?? "";
+        path = string.Join(' ', SearchTerms(path));
+        string basename = path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
+        if (path == phrase || basename == phrase || StripSearchExtension(path) == phrase || StripSearchExtension(basename) == phrase)
+        {
+            return 0;
+        }
+        if (path.StartsWith(phrase, StringComparison.Ordinal) || basename.StartsWith(phrase, StringComparison.Ordinal))
+        {
+            return 1;
+        }
+        foreach (string term in terms)
+        {
+            if (!HasSearchWordStart(path, term))
+            {
+                return 3;
+            }
+        }
+        return 2;
+    }
+
+    /// <summary>Tests for a term at the start of the path or after a character other than a letter, number, or combining mark.</summary>
+    private static bool HasSearchWordStart(string path, string term)
+    {
+        for (int index = path.IndexOf(term, StringComparison.Ordinal); index >= 0; index = path.IndexOf(term, index + 1, StringComparison.Ordinal))
+        {
+            if (index == 0)
+            {
+                return true;
+            }
+            int previous = index - 1;
+            if (previous > 0 && char.IsSurrogatePair(path, previous - 1))
+            {
+                previous--;
+            }
+            if (CharUnicodeInfo.GetUnicodeCategory(path, previous) > UnicodeCategory.OtherNumber)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>Sorts <paramref name="matches"/>, skips <paramref name="offset"/>, then keeps at most the effective cap.
     /// A positive <paramref name="limit"/> caps at the smaller of limit and <paramref name="sanityCap"/>.
     /// A limit of 0 uses <paramref name="sanityCap"/> alone. Negative limit and offset are treated as 0.
     /// Name and Title use <see cref="StringComparison.CurrentCulture"/>, matching LINQ OrderBy.
     /// Dates sort newest first. A later reverse flips that whole order.
-    /// Equal primary keys break on ordinal Name so paging stays deterministic.</summary>
-    public static ModelListPage Page(List<ModelListCandidate> matches, ModelsAPI.ModelHistorySortMode sortMode, bool sortReverse, int offset, int limit, int sanityCap)
+    /// Equal primary keys break on ordinal Name so paging stays deterministic.
+    /// A nonblank <paramref name="rankedSearch"/> ranks matches before the offset and cap and preserves the selected order within a rank.</summary>
+    public static ModelListPage Page(List<ModelListCandidate> matches, ModelsAPI.ModelHistorySortMode sortMode, bool sortReverse, int offset, int limit, int sanityCap, string rankedSearch = null, string searchFields = null)
     {
         List<ModelListCandidate> ordered = new(matches);
         ordered.Sort((ModelListCandidate a, ModelListCandidate b) => Compare(a, b, sortMode));
         if (sortReverse)
         {
             ordered.Reverse();
+        }
+        string[] terms = SearchTerms(rankedSearch);
+        if (terms.Length > 0)
+        {
+            string phrase = string.Join(' ', terms);
+            bool nameTitle = string.Equals(searchFields, "name_title", StringComparison.OrdinalIgnoreCase);
+            ordered = [.. ordered.OrderBy(model => SearchRank(model.Name, phrase, terms, nameTitle))];
         }
         if (offset < 0)
         {

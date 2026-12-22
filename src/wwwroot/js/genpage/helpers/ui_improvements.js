@@ -69,50 +69,53 @@ class AdvancedPopover {
         let selected = this.preSelect ? this.preSelect : selectedElem ? selectedElem.innerText : null;
         let scroll = this.optionArea.scrollTop;
         this.optionArea.innerHTML = '';
-        let searchText = this.textInput ? this.textInput.value.toLowerCase() : '';
+        let searchText = this.textInput?.value.trim() || '';
+        if (searchText) {
+            selected = null;
+            scroll = 0;
+        }
         let didSelect = false;
         this.expectedHeight = 0;
         this.optionArea.style.width = '';
-        for (let button of this.buttons) {
-            if ((button.searchable || button.key).toLowerCase().includes(searchText)) {
-                let optionDiv = document.createElement(button.href ? 'a' : 'div');
-                optionDiv.classList.add('sui_popover_model_button');
-                if (button.key_html) {
-                    optionDiv.innerHTML = button.key_html;
-                }
-                else {
-                    optionDiv.innerText = button.key;
-                }
-                if (button.title) {
-                    optionDiv.title = button.title;
-                }
-                if (button.key == selected) {
-                    optionDiv.classList.add('sui_popover_model_button_selected');
-                    didSelect = true;
-                }
-                if (button.href) {
-                    optionDiv.href = button.href;
-                    if (button.is_download) {
-                        optionDiv.download = '';
-                    }
-                }
-                else if (!button.action) {
-                    optionDiv.classList.add('sui_popover_model_button_disabled');
-                }
-                else {
-                    optionDiv.addEventListener('click', () => {
-                        button.action();
-                        this.remove();
-                    });
-                }
-                if (button.className) {
-                    for (let className of button.className.split(' ')) {
-                        optionDiv.classList.add(className);
-                    }
-                }
-                this.optionArea.appendChild(optionDiv);
-                this.expectedHeight += this.blockHeight;
+        let buttons = rankTextSearch(this.buttons, searchText, button => button.searchable || button.key);
+        for (let button of buttons) {
+            let optionDiv = document.createElement(button.href ? 'a' : 'div');
+            optionDiv.classList.add('sui_popover_model_button');
+            if (button.key_html) {
+                optionDiv.innerHTML = button.key_html;
             }
+            else {
+                optionDiv.innerText = button.key;
+            }
+            if (button.title) {
+                optionDiv.title = button.title;
+            }
+            if (button.key == selected) {
+                optionDiv.classList.add('sui_popover_model_button_selected');
+                didSelect = true;
+            }
+            if (button.href) {
+                optionDiv.href = button.href;
+                if (button.is_download) {
+                    optionDiv.download = '';
+                }
+            }
+            else if (!button.action) {
+                optionDiv.classList.add('sui_popover_model_button_disabled');
+            }
+            else {
+                optionDiv.addEventListener('click', () => {
+                    button.action();
+                    this.remove();
+                });
+            }
+            if (button.className) {
+                for (let className of button.className.split(' ')) {
+                    optionDiv.classList.add(className);
+                }
+            }
+            this.optionArea.appendChild(optionDiv);
+            this.expectedHeight += this.blockHeight;
         }
         if (!didSelect && this.canSelect) {
             let selected = this.optionArea.querySelector('.sui_popover_model_button');
@@ -159,7 +162,7 @@ class AdvancedPopover {
             return true;
         }
         let possible = this.possible();
-        if (!possible) {
+        if (possible.length == 0 && (e.key == 'ArrowUp' || e.key == 'ArrowDown')) {
             return true;
         }
         if (e.key == 'Escape') {
@@ -550,13 +553,20 @@ class UIImprovementHandler {
         }
         let popId = `uiimprover_${elem.id}`;
         let rect = elem.getBoundingClientRect();
-        let options = [...elem.options].filter(o => o.style.display != 'none');
+        let options = [...elem.options];
         /* TEMP Firefox v152 bugfix: if elem options duplicate, rebuild the options list */
-        let duplicates = options.filter(o => options.findLastIndex(o2 => o2.value == o.value) != options.indexOf(o));
-        if (duplicates.length > 0) {
-            console.log(`Duplicate value found for ${elem.id}: ${duplicates.map(o => o.value).join(', ')}`);
-            options = [... elem.options];
-            let newOptions = options.filter(o => o.style.display == 'none' || options.findIndex(o2 => o2.value == o.value) == options.indexOf(o));
+        let seen = new Set();
+        let newOptions = [];
+        for (let option of options) {
+            if (option.style.display != 'none') {
+                if (seen.has(option.value)) {
+                    continue;
+                }
+                seen.add(option.value);
+            }
+            newOptions.push(option);
+        }
+        if (newOptions.length < options.length) {
             let val = elem.value;
             elem.innerHTML = '';
             for (let o of newOptions) {
@@ -564,7 +574,7 @@ class UIImprovementHandler {
             }
             elem.value = val;
         }
-        let buttons = [...elem.options].filter(o => o.style.display != 'none').map(o => { return { key_html: o.dataset.cleanname, title: o.title, key: o.innerText, searchable: `${o.dataset.cleanname} ${o.innerText} ${o.value}`, action: () => { o.selected = true; triggerChangeFor(elem); } }; });
+        let buttons = [...elem.options].filter(o => o.style.display != 'none').map(o => { return { key_html: o.dataset.cleanname, title: o.title, key: o.innerText, searchable: [o.value, o.innerText, o.dataset.cleanname], action: () => { o.selected = true; triggerChangeFor(elem); } }; });
         // Never elem.parentElement: a position:fixed popover nested inside a -webkit-overflow-scrolling:touch
         // panel (the sidebar, batch view, or a browser container on iOS Safari - see mobile.css) becomes
         // trapped inside that ancestor's new containing block and renders clipped/covered rather than

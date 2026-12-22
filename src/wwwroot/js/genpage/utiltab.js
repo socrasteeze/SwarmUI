@@ -892,6 +892,16 @@ class ModelMetadataScanner {
         this.maxSimulLoads = 30;
     }
 
+    /** Applies a name search while retaining the scanner's explicit asterisk patterns. */
+    filterModelNames(list, query) {
+        let models = list.filter(model => model.name != '(None)');
+        if (query.includes('*')) {
+            let match = simpleAsteriskedMatcher(query);
+            return models.filter(model => match(model.name));
+        }
+        return rankTextSearch(models, query, model => [model.name, cleanModelName(model.name)]);
+    }
+
     async runForList(list) {
         if (this.button.disabled) {
             return;
@@ -900,8 +910,6 @@ class ModelMetadataScanner {
         let date = this.dateSelector.value;
         let filter = this.filterSelector.value;
         let replace = this.replaceSelector.value;
-        let nameFilter = this.nameFilter.value;
-        let nameMatcher = simpleAsteriskedMatcher(nameFilter);
         let timeNow = new Date().getTime();
         let running = 0;
         let scanned = 0;
@@ -909,13 +917,6 @@ class ModelMetadataScanner {
         let failed = 0;
         let skipped = 0;
         let invalidDescriptions = ['', '(None)', '(Unset)'];
-        let relisted = [];
-        for (let key of list) {
-            if (key.name != '(None)' && nameMatcher(key.name)) {
-                relisted.push(key);
-            }
-        }
-        list = relisted;
         let update = () => {
             this.resultArea.innerText = `${running} scans currently running, already scanned ${scanned} models, ${failed} couldn't be found on civitai, ${skipped} skipped, ${updated} models updated with new metadata. Remaining: ${list.length - scanned - failed - skipped} / ${list.length}`;
         };
@@ -1091,31 +1092,20 @@ class ModelMetadataScanner {
     }
 
     run() {
-        if (!confirm("This may take a long time, and may replace data, and cannot be undone. Your browser must stay open while this runs. Are you sure you want to proceed?")) {
+        let subType = this.subTypeSelector.value;
+        if (subType != 'all' && !coreModelMap[subType]) {
+            this.resultArea.innerText = 'Invalid subtype.';
             return;
         }
-        let subType = this.subTypeSelector.value;
-        if (subType == 'all') {
-            let list = [];
-            for (let type of Object.keys(coreModelMap)) {
-                let names = coreModelMap[type];
-                for (let name of names) {
-                    list.push({ 'name': name, 'type': type });
-                }
-            }
-            this.runForList(list);
+        let types = subType == 'all' ? Object.keys(coreModelMap) : [subType];
+        let list = types.flatMap(type => coreModelMap[type].map(name => ({ name, type })));
+        let matches = this.filterModelNames(list, this.nameFilter.value);
+        if (matches.length == 0) {
+            this.resultArea.innerText = 'No models match the name filter.';
+            return;
         }
-        else {
-            let names = coreModelMap[subType];
-            if (names == null) {
-                this.resultArea.innerText = "Invalid subtype.";
-                return;
-            }
-            let list = [];
-            for (let name of names) {
-                list.push({ 'name': name, 'type': subType });
-            }
-            this.runForList(list);
+        if (confirm(`Scan up to ${matches.length.toLocaleString()} matching models? This may take a long time and replace data. It cannot be undone. Keep your browser open while it runs.`)) {
+            this.runForList(matches);
         }
     }
 }

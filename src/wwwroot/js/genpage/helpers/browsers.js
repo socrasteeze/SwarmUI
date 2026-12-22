@@ -146,24 +146,6 @@ class BrowserTreePart {
 }
 
 /**
- * True when every whitespace-separated word of query is a case-insensitive substring of haystack.
- * An empty or whitespace query matches everything. Word order does not matter, and a word may sit in the middle of a name.
- */
-function textMatchesSearch(haystack, query) {
-    let terms = `${query || ''}`.toLowerCase().split(/\s+/).filter(term => term.length > 0);
-    if (terms.length == 0) {
-        return true;
-    }
-    let text = `${haystack || ''}`.toLowerCase();
-    for (let term of terms) {
-        if (!text.includes(term)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/**
  * Class that handles browsable content sections (eg models list, presets list, etc).
  */
 class GenPageBrowserClass {
@@ -535,11 +517,12 @@ class GenPageBrowserClass {
         else {
             this.chunksRendered++;
         }
+        let search = this.filter && !this.skipClientFilter ? createTextSearch(this.filter) : null;
         for (let i = 0; i < files.length; i++) {
             let file = files[i];
             id++;
             let desc = this.describe(file);
-            if (this.filter && !this.skipClientFilter && !textMatchesSearch(desc.searchable, this.filter)) {
+            if (search && search(desc.searchable) < 0) {
                 continue;
             }
             if (i >= maxBuildNow) {
@@ -903,7 +886,7 @@ class GenPageBrowserClass {
                         clearTimeout(this.serverFilterTimer);
                         this.serverFilterTimer = null;
                     }
-                    if (this.filter.length == 0) {
+                    if (!this.filter.trim()) {
                         this.serverFilter('');
                         return;
                     }

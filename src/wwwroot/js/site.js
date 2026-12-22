@@ -1062,9 +1062,9 @@ function buildLazyMultiselectAjaxSource(valuesSource) {
         delay: 80,
         transport: (params, success) => {
             let values = (typeof valuesSource == 'function' ? valuesSource() : valuesSource) || [];
-            let term = (params.data.q || '').toLowerCase();
+            let term = params.data.q || '';
             let page = params.data.page || 1;
-            let matches = term ? values.filter(v => v.toLowerCase().includes(term)) : values;
+            let matches = rankTextSearch(values, term);
             let start = (page - 1) * lazyMultiselectPageSize;
             let slice = matches.slice(start, start + lazyMultiselectPageSize);
             success({
