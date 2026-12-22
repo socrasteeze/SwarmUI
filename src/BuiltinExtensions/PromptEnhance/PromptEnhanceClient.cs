@@ -1,5 +1,6 @@
 using FreneticUtilities.FreneticExtensions;
 using ImageMagick;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Media;
@@ -1117,33 +1118,50 @@ public static class PromptEnhanceClient
     /// <summary>Instruction-caption keys, in training order. <c>target_canvas</c> is not one of them.</summary>
     private static readonly string[] IdeogramInstructionKeys = ["high_level_instruction", "content_change_instructions", "content_that_stay_the_same", "style_change_instructions", "style_that_stay_the_same"];
 
+    /// <summary>Starts of JSON containers, JSON-encoded containers, and private reasoning blocks in a writer reply.</summary>
+    private static readonly Regex IdeogramJsonStartRegex = new("""<think>|[\[{]|"(?=(?:\s|\\[rnt])*(?:[\[{]|```))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Quoted tokens inside a candidate. Repair paired smart delimiters only when their contents are unambiguous.</summary>
+    private static readonly Regex IdeogramJsonStringRegex = new("""\G(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|“(?:[^“”"\\]|\\[\s\S])*”)""", RegexOptions.CultureInvariant);
+
     /// <summary>Turns a writer reply into the minified Ideogram caption Comfy's magic-prompt node emits.
-    /// Strips fences, takes the first JSON object, drops <c>aspect_ratio</c>, <c>target_canvas</c>, and
-    /// <c>bbox</c>, and reorders keys. Returns null when no object parses. Does not rewrite text inside strings.</summary>
-    /// <param name="reply">Raw writer reply, possibly fenced or preceded by a sentence.</param>
-    /// <param name="edit">True for the edit instruction caption. False for the text-to-image caption.</param>
+    /// Skips prose, fences, and reasoning. Prefers the requested caption shape and falls back to the other shape.
+    /// Returns null if no usable caption is present.</summary>
+    /// <param name="reply">Raw writer reply.</param>
+    /// <param name="edit">True to prefer the edit instruction caption. False to prefer the text-to-image caption.</param>
     public static string CanonicalizeIdeogramJson(string reply, bool edit)
     {
-        string body = ExtractFirstJsonObject(reply);
-        if (body is null)
+        if (string.IsNullOrWhiteSpace(reply))
         {
             return null;
         }
-        JObject parsed;
-        try
+        JObject fallback = null;
+        int next = 0;
+        while (next < reply.Length)
         {
-            parsed = JObject.Parse(body);
+            Match start = IdeogramJsonStartRegex.Match(reply, next);
+            if (!start.Success)
+            {
+                break;
+            }
+            if (reply[start.Index] == '<')
+            {
+                const string closeTag = "</think>";
+                int close = reply.IndexOf(closeTag, start.Index + start.Length, StringComparison.OrdinalIgnoreCase);
+                if (close < 0)
+                {
+                    break;
+                }
+                next = close + closeTag.Length;
+                continue;
+            }
+            JToken parsed = ReadIdeogramJsonCandidate(reply, start.Index, out next);
+            if (parsed is not null && FindIdeogramCaption(parsed, edit, ref fallback) is JObject caption)
+            {
+                return caption.ToString(Formatting.None);
+            }
         }
-        catch (Exception)
-        {
-            return null;
-        }
-        JObject caption = edit ? CanonicalIdeogramEdit(parsed) : CanonicalIdeogramCaption(parsed);
-        if (caption is null)
-        {
-            return null;
-        }
-        return caption.ToString(Newtonsoft.Json.Formatting.None);
+        return fallback?.ToString(Formatting.None);
     }
 
     /// <summary>Puts shielded Swarm tokens in front of a canonical JSON caption, separated by spaces.
@@ -1162,60 +1180,105 @@ public static class PromptEnhanceClient
         return tokens + " " + json;
     }
 
-    /// <summary>Returns the first balanced <c>{...}</c> object in <paramref name="text"/>, after a leading
-    /// markdown fence is stripped. String contents are not scanned for braces. Null when none closes.</summary>
-    public static string ExtractFirstJsonObject(string text)
+    /// <summary>Reads one JSON value at <paramref name="start"/>. A failed candidate advances one character
+    /// so a stray brace or broken object cannot hide a later caption.</summary>
+    private static JToken ReadIdeogramJsonCandidate(string text, int start, out int next)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-        string stripped = StripMarkdownFence(text.Trim());
-        int start = stripped.IndexOf('{');
-        if (start < 0)
-        {
-            return null;
-        }
+        next = start + 1;
+        StringBuilder repaired = null;
+        int copyFrom = start;
         int depth = 0;
-        bool inString = false;
-        bool escape = false;
-        for (int i = start; i < stripped.Length; i++)
+        for (int i = start; i < text.Length; i++)
         {
-            char c = stripped[i];
-            if (inString)
+            char c = text[i];
+            if (c is '"' or '\'' or '“')
             {
-                if (escape)
+                Match quoted = IdeogramJsonStringRegex.Match(text, i);
+                if (!quoted.Success)
                 {
-                    escape = false;
-                    continue;
+                    return null;
                 }
-                if (c == '\\')
+                if (c == '“')
                 {
-                    escape = true;
-                    continue;
+                    repaired ??= new();
+                    repaired.Append(text, copyFrom, i - copyFrom).Append('"').Append(text, i + 1, quoted.Length - 2).Append('"');
+                    copyFrom = i + quoted.Length;
                 }
-                if (c == '"')
-                {
-                    inString = false;
-                }
-                continue;
+                i += quoted.Length - 1;
             }
-            if (c == '"')
-            {
-                inString = true;
-                continue;
-            }
-            if (c == '{')
+            else if (c is '{' or '[')
             {
                 depth++;
+                // Match JsonTextReader's depth limit and bound scanning of nested stray brackets.
+                if (depth > 64)
+                {
+                    return null;
+                }
             }
-            else if (c == '}')
+            else if (c is '}' or ']')
             {
                 depth--;
-                if (depth == 0)
+            }
+            if (depth == 0)
+            {
+                int end = i + 1;
+                string json = repaired is null ? text[start..end] : repaired.Append(text, copyFrom, end - copyFrom).ToString();
+                try
                 {
-                    return stripped[start..(i + 1)];
+                    // Json.NET accepts trailing commas and raw line breaks in strings. Serialization escapes
+                    // those line breaks. Date parsing is disabled so even date-shaped caption text stays text.
+                    using JsonTextReader reader = new(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
+                    JToken parsed = JToken.ReadFrom(reader);
+                    next = end;
+                    return parsed;
                 }
+                catch (JsonReaderException)
+                {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Checks a candidate's shape, then walks wrappers in reply order. An already recognized
+    /// caption is kept whole so an edit can recover instruction lists alongside its inner object.</summary>
+    private static JObject FindIdeogramCaption(JToken token, bool edit, ref JObject fallback)
+    {
+        if (token is JObject obj)
+        {
+            JObject preferred = edit ? CanonicalIdeogramEdit(obj) : CanonicalIdeogramCaption(obj);
+            if (preferred is not null)
+            {
+                return preferred;
+            }
+            JObject other = edit ? CanonicalIdeogramCaption(obj) : CanonicalIdeogramEdit(obj);
+            if (other is not null)
+            {
+                fallback ??= other;
+                return null;
+            }
+        }
+        if (token.Type == JTokenType.String)
+        {
+            string body = StripMarkdownFence(token.Value<string>());
+            if (body.Length > 0 && body[0] is '{' or '[')
+            {
+                JToken decoded = ReadIdeogramJsonCandidate(body, 0, out int end);
+                if (decoded is not null && end == body.Length)
+                {
+                    return FindIdeogramCaption(decoded, edit, ref fallback);
+                }
+            }
+            return null;
+        }
+        IEnumerable<JToken> children = token is JObject wrapper ? wrapper.PropertyValues() : token.Children();
+        foreach (JToken child in children)
+        {
+            JObject caption = FindIdeogramCaption(child, edit, ref fallback);
+            if (caption is not null)
+            {
+                return caption;
             }
         }
         return null;
@@ -1224,15 +1287,11 @@ public static class PromptEnhanceClient
     /// <summary>Rebuilds a text-to-image caption. Null when the object is not that caption.</summary>
     private static JObject CanonicalIdeogramCaption(JObject parsed)
     {
-        if (parsed["instruction_caption"] is not null && parsed["high_level_description"] is null && parsed["compositional_deconstruction"] is null)
-        {
-            return null;
-        }
-        if (parsed["high_level_description"] is null && parsed["compositional_deconstruction"] is null)
-        {
-            return null;
-        }
         JObject deconstruction = parsed["compositional_deconstruction"] as JObject;
+        if (parsed["high_level_description"]?.Type != JTokenType.String && deconstruction is null)
+        {
+            return null;
+        }
         JObject caption = new()
         {
             ["high_level_description"] = JsonString(parsed["high_level_description"]),
@@ -1248,15 +1307,8 @@ public static class PromptEnhanceClient
     /// <summary>Rebuilds an edit instruction caption, using top-level fields when nested fields are missing.</summary>
     private static JObject CanonicalIdeogramEdit(JObject parsed)
     {
-        JObject instruction = parsed["instruction_caption"] as JObject;
-        if (instruction is null && parsed["high_level_instruction"] is not null)
-        {
-            instruction = parsed;
-        }
-        if (instruction is null)
-        {
-            return null;
-        }
+        JObject instruction = parsed["instruction_caption"] as JObject ?? parsed;
+        bool hasInstruction = false;
         JObject rebuilt = new();
         for (int i = 0; i < IdeogramInstructionKeys.Length; i++)
         {
@@ -1264,14 +1316,17 @@ public static class PromptEnhanceClient
             JToken value = instruction[key] ?? parsed[key];
             if (key == "high_level_instruction")
             {
+                hasInstruction |= value?.Type == JTokenType.String;
                 rebuilt[key] = JsonString(value);
             }
             else
             {
-                rebuilt[key] = CanonicalIdeogramInstructions(value);
+                JArray instructions = CanonicalIdeogramInstructions(value);
+                hasInstruction |= instructions is not null;
+                rebuilt[key] = instructions ?? new JArray();
             }
         }
-        return new JObject() { ["instruction_caption"] = rebuilt };
+        return hasInstruction ? new JObject() { ["instruction_caption"] = rebuilt } : null;
     }
 
     /// <summary>Rebuilds caption elements. Drops <c>bbox</c> and any key outside <see cref="IdeogramElementKeys"/>.</summary>
@@ -1313,26 +1368,23 @@ public static class PromptEnhanceClient
         return elements;
     }
 
-    /// <summary>Accepts an array or a JSON-encoded array and rebuilds each item as <c>type</c> then <c>desc</c>.</summary>
+    /// <summary>Rebuilds each item as <c>type</c> then <c>desc</c>. Returns null when there is no array to read.</summary>
     private static JArray CanonicalIdeogramInstructions(JToken source)
     {
-        JArray items = new();
         JArray entries = source as JArray;
         if (source?.Type == JTokenType.String)
         {
-            try
+            string body = source.Value<string>().Trim();
+            if (body.StartsWith('[') && ReadIdeogramJsonCandidate(body, 0, out int end) is JArray decoded && end == body.Length)
             {
-                entries = JArray.Parse(source.Value<string>());
-            }
-            catch (Newtonsoft.Json.JsonReaderException)
-            {
-                return items;
+                entries = decoded;
             }
         }
         if (entries is null)
         {
-            return items;
+            return null;
         }
+        JArray items = new();
         foreach (JToken token in entries)
         {
             if (token.Type == JTokenType.String)

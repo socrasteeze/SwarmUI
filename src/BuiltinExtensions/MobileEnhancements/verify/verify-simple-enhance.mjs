@@ -231,6 +231,24 @@ check('Apply writes prompt + provenance',
     && frames.applied.provenance && frames.applied.provenance.original == 'raw idea',
     JSON.stringify(frames.applied));
 
+let canonical = '{"high_level_description":"A blue observatory.","compositional_deconstruction":{"background":"","elements":[]}}';
+for (let prefix of ['', '<lora:sample-style:0.7> __star__ ']) {
+    let result = prefix + canonical;
+    let applied = await page.evaluate(result => {
+        window.__stubEnhanceSocket();
+        mEnhance.open();
+        let sheet = mEnhance.sheet;
+        let socket = window.__enhanceCalls.at(-1);
+        socket.frame({ result, profile: 'ideogram-4', writer_model: 'fixture-writer', endpoint: 'fixture-endpoint' });
+        let enabled = sheet.applyBtn.getAttribute('aria-disabled') == 'false' && sheet.preview.value == result;
+        sheet.applyBtn.click();
+        return { enabled, prompt: mState.params['prompt'], box: mCreate.promptBox.value };
+    }, result);
+    let label = prefix ? 'tagged Ideogram JSON' : 'bare Ideogram JSON';
+    check(label + ' enables Simple Apply and displays the exact result', applied.enabled, JSON.stringify(applied));
+    check('Simple Apply writes exact ' + label, applied.prompt == result && applied.box == result, JSON.stringify(applied));
+}
+
 // Pill opens a sheet even while disabled (profile override lives inside).
 const opened = await page.evaluate(() => {
     mEnhance.applyStatusToButton({

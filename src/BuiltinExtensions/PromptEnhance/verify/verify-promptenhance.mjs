@@ -314,6 +314,21 @@ function check(name, pass, detail) {
     check('...and clears the disabled class from the Apply button', !host.applyButton.classList.contains('prompt-enhance-disabled'), `classes still has prompt-enhance-disabled=${host.applyButton.classList.contains('prompt-enhance-disabled')}`);
     check('the result frame is retained for apply() to use later', host.lastResult != null && host.lastResult.profile == 'anima', JSON.stringify(host.lastResult));
 
+    let canonical = '{"high_level_description":"A blue observatory.","compositional_deconstruction":{"background":"","elements":[]}}';
+    for (let prefix of ['', '<lora:sample-style:0.7> __star__ ']) {
+        let result = prefix + canonical;
+        let ideogramHost = buildHost(['handleFrame', 'setStatus', 'setApplyEnabled', 'apply', 'applyResult', 'recordProvenance', 'armProvenanceClearOnEdit', 'close'], {
+            previewArea: makeFakeElement(), statusLine: makeFakeElement(), applyButton: makeFakeElement(),
+            applyEnabled: false, lastResult: null, promptBox: makeFakeElement(),
+            panel: { classList: makeFakeClassList(['prompt-enhance-panel-open']) }, socket: null, running: false
+        });
+        ideogramHost.handleFrame({ result, profile: 'ideogram-4', writer_model: 'fixture-writer', endpoint: 'fixture-endpoint' });
+        let label = prefix ? 'tagged Ideogram JSON' : 'bare Ideogram JSON';
+        check(label + ' enables Classic Apply and displays the exact result', ideogramHost.applyEnabled && ideogramHost.previewArea.value == result, ideogramHost.previewArea.value);
+        ideogramHost.apply();
+        check('Classic Apply writes exact ' + label, ideogramHost.promptBox.value == result, ideogramHost.promptBox.value);
+    }
+
     // An empty result string is not a success: it must be treated like passthrough, never enabling Apply.
     let emptyHost = buildHost(['handleFrame', 'setStatus', 'setApplyEnabled', 'showConflict', 'showPassthrough'], {
         previewArea: makeFakeElement(),

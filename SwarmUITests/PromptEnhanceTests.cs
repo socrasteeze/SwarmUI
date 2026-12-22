@@ -1717,6 +1717,78 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("{\"positive_prompt\":\"hello\"}", false), Is.Null);
     }
 
+    /// <summary>A canonical text-to-image caption used in the writer reply cases below.</summary>
+    private const string IdeogramTestCaption = """{"high_level_description":"A toy boat.","compositional_deconstruction":{"background":"","elements":[]}}""";
+
+    /// <summary>Finds the caption through common writer preambles and container shapes.</summary>
+    [TestCase("Here is the caption:\n```json\n$caption\n```\nDone.")]
+    [TestCase("{\"aspect_ratio\":\"1:1\",\"prompt\":\"A toy boat.\"}\n$caption")]
+    [TestCase("{rough draft {\n$caption")]
+    [TestCase("{\"draft\":}\n$caption")]
+    [TestCase("<think>{\"high_level_description\":\"Discard this draft.\"} {</think>\n$caption")]
+    [TestCase("{\"instruction_caption\":{}}\n{\"high_level_description\":null}\n$caption")]
+    [TestCase("{\"output\":{\"caption\":$caption}}")]
+    [TestCase("[{\"aspect_ratio\":\"1:1\"},$caption]")]
+    [TestCase("{\"output\":[$caption]}")]
+    public void IdeogramJson_FindsUsableCaption(string reply)
+    {
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(reply.Replace("$caption", IdeogramTestCaption), false), Is.EqualTo(IdeogramTestCaption));
+    }
+
+    /// <summary>Decodes strings that wrap JSON, including strings within other containers.</summary>
+    [Test]
+    public void IdeogramJson_DecodesStringWrappers()
+    {
+        string encoded = new JValue(IdeogramTestCaption).ToString(Newtonsoft.Json.Formatting.None);
+        string fenced = new JValue("```json\n" + IdeogramTestCaption + "\n```").ToString(Newtonsoft.Json.Formatting.None);
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("Caption: " + encoded, false), Is.EqualTo(IdeogramTestCaption));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("{\"output\":" + encoded + "}", false), Is.EqualTo(IdeogramTestCaption));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(fenced, false), Is.EqualTo(IdeogramTestCaption));
+    }
+
+    /// <summary>Accepts either caption shape and prefers the requested shape if both are present.</summary>
+    [Test]
+    public void IdeogramJson_AcceptsOtherModeAndPrefersRequestedMode()
+    {
+        string rawEdit = """{"instruction_caption":{"high_level_instruction":"Add a sail."},"content_change_instructions":["Add a red sail."]}""";
+        string edit = """{"instruction_caption":{"high_level_instruction":"Add a sail.","content_change_instructions":[{"type":"obj","desc":"Add a red sail."}],"content_that_stay_the_same":[],"style_change_instructions":[],"style_that_stay_the_same":[]}}""";
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(rawEdit, false), Is.EqualTo(edit));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(IdeogramTestCaption, true), Is.EqualTo(IdeogramTestCaption));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("""{"high_level_instruction":"Add a sail.","content_change_instructions":["Add a red sail."]}""", false), Is.EqualTo(edit));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(rawEdit + "\n" + IdeogramTestCaption, false), Is.EqualTo(IdeogramTestCaption));
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson("[" + IdeogramTestCaption + "," + rawEdit + "]", true), Is.EqualTo(edit));
+    }
+
+    /// <summary>Repairs unambiguous syntax and preserves text inside quoted strings.</summary>
+    [TestCase("""{"high_level_description":"A toy boat.",}""", "A toy boat.")]
+    [TestCase("""{“high_level_description”:“A toy boat.”}""", "A toy boat.")]
+    [TestCase("{\"high_level_description\":\"Line one\nLine two\"}", "Line one\nLine two")]
+    [TestCase("""{“high_level_description”:"A sign reading “PORT” with a {star} and \"SEA\"."}""", "A sign reading “PORT” with a {star} and \"SEA\".")]
+    [TestCase("""{"high_level_description":"<think>A toy boat.</think>"}""", "<think>A toy boat.</think>")]
+    [TestCase("""{"high_level_description":"2026-12-22T00:00:00Z"}""", "2026-12-22T00:00:00Z")]
+    public void IdeogramJson_RepairsSyntaxWithoutChangingCaptionText(string reply, string description)
+    {
+        string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(reply, false);
+        Assert.That(canonical, Is.Not.Null);
+        string expected = new JValue(description).ToString(Newtonsoft.Json.Formatting.None);
+        Assert.That(canonical, Does.StartWith("{\"high_level_description\":" + expected + ","));
+    }
+
+    /// <summary>Fails open for an internal brief, reasoning alone, or a malformed or unrelated reply.</summary>
+    [TestCase("{\"aspect_ratio\":\"1:1\",\"prompt\":\"A toy boat.\"}")]
+    [TestCase("<think>$caption</think>")]
+    [TestCase("<think>$caption")]
+    [TestCase("""{"high_level_description":"A toy boat." """)]
+    [TestCase("""{"output":"Here is an example: {\"high_level_description\":\"Ignore this.\"}"}""")]
+    [TestCase("""{"instruction_caption":{"unrelated":"A toy boat."}}""")]
+    [TestCase("""{"instruction_caption":{"content_change_instructions":"Add a sail."}}""")]
+    [TestCase("""{“high_level_description”:“A sign reading “PORT”.”}""")]
+    public void IdeogramJson_RejectsUnusableReply(string reply)
+    {
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(reply.Replace("$caption", IdeogramTestCaption), false), Is.Null);
+        Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(reply.Replace("$caption", IdeogramTestCaption), true), Is.Null);
+    }
+
     /// <summary>Edit captions preserve instruction types, drop extraneous fields, and restore the exact key order.</summary>
     [Test]
     public void IdeogramEditJson_CanonicalizesModernInstructionTypes()
@@ -1782,8 +1854,6 @@ public class PromptEnhanceTests : SwarmUITest
 
         (string promptPart, string notes) = PromptEnhanceClient.ExtractNotes(reply);
         Assert.That(notes, Is.EqualTo("NOTES: The request references image 2, but no specific changes were requested for it."));
-        // The raw reply has one extra closing brace after the full JSON object.
-        Assert.That(PromptEnhanceClient.ExtractFirstJsonObject(promptPart), Is.EqualTo(promptPart[..^1]));
         string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(promptPart, true);
         Assert.That(canonical, Is.EqualTo(expected));
         Assert.That(PromptEnhanceClient.CanonicalizeIdeogramJson(canonical, true), Is.EqualTo(canonical));
