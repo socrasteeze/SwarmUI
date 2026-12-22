@@ -83,6 +83,11 @@ class Element {
         this.listeners.set(name, handler);
     }
 
+    /** Stores attributes used by the status row. */
+    setAttribute(name, value) {
+        this[name] = value;
+    }
+
     /** Runs the registered handler. */
     emit(name, event) {
         this.listeners.get(name)(event);
@@ -100,14 +105,22 @@ class Element {
 }
 
 /** Creates a Classic Grid and dispatches contenteditable input against invented option lists. */
-function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
+function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras } = {}) {
     let cursor = -1;
     let elements = new Map();
+    let requests = [];
+    let document = {
+        activeElement: null,
+        createElement: () => new Element(),
+        addEventListener() {},
+        getElementById: id => elements.get(id)
+    };
     let modelNames = axisId == 'model' ? values : [checkpoint, otherCheckpoint];
     let coreModelMap = { LoRA: axisId == 'loras' ? values : loras, 'Stable-Diffusion': modelNames, VAE: values };
     let axes = [
         { name: 'LoRAs', id: 'loras', type: 'list', subtype: 'LoRA', values: [] },
         { name: 'Model', id: 'model', type: 'model', subtype: 'Stable-Diffusion' },
+        { name: 'Refiner', id: 'refinermodel', type: 'model', subtype: 'Stable-Diffusion' },
         { name: 'VAE', id: 'vae', type: 'model', subtype: 'VAE' },
         { name: 'Labels', id: 'labels', type: 'dropdown', values }
     ];
@@ -120,7 +133,8 @@ function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
         queueMicrotask,
         coreModelMap,
         isParamAdvanced: () => false,
-        document: { createElement: () => new Element(), addEventListener() {} },
+        isParamEnabled: () => true,
+        document,
         Option: class {}
     });
     for (let sharedScript of sharedScripts) {
@@ -142,17 +156,25 @@ function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
             return elements.get(id);
         },
         makeImageInput: () => '',
-        showPopover: () => {},
-        hidePopover: () => {}
+        showPopover: () => { grid.popover.dataset.visible = 'true'; },
+        hidePopover: () => {},
+        genericRequest: (route, data, callback) => {
+            assert.equal(route, 'ListModels');
+            assert.equal(data.subtype, 'LoRA');
+            assert.equal(data.path, '');
+            requests.push({ ...data });
+            listLoras(data, callback);
+        }
     });
     stubBrowser.runInContext(context);
     let { modelsHelpers, currentModelHelper } = modelsScript.runInContext(context);
     modelsHelpers.loadClassesFromServer({
         'Stable-Diffusion': modelNames.map(name => [`${name}.safetensors`, name == otherCheckpoint ? 'ink' : 'chalk']),
-        LoRA: coreModelMap.LoRA.map(name => [`${name}.safetensors`, compatByName[name]])
-    }, [{ id: 'chalk' }, { id: 'ink' }], [
+        LoRA: coreModelMap.LoRA.map(name => [name.endsWith('.safetensors') ? name : `${name}.safetensors`, compatByName[name]])
+    }, ['chalk', 'ink', 'minimax-h3', 'minimax-h3-image'].map(id => ({ id })), [
         { id: 'chalk', compat_class: 'chalk' }, { id: 'ink', compat_class: 'ink' },
-        { id: 'chalk/lora', compat_class: 'chalk' }, { id: 'ink/lora', compat_class: 'ink' }
+        { id: 'chalk/lora', compat_class: 'chalk' }, { id: 'ink/lora', compat_class: 'ink' },
+        { id: 'minimax-h3/lora', compat_class: 'minimax-h3' }
     ]);
     let grid = script.runInContext(context);
     grid.mainDiv = new Element();
@@ -169,6 +191,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
 
     /** Dispatches typing at the given caret position and verifies that the handler restores it. */
     function typeInput(input, text, position) {
+        document.activeElement = input;
         input.innerText = text;
         cursor = position;
         input.emit('input');
@@ -179,8 +202,17 @@ function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
 
     return {
         input,
+        requests,
         type(text, at = text.length) {
             typeInput(input, text, at);
+        },
+        focus() {
+            document.activeElement = input;
+            cursor = -1;
+            input.emit('focus');
+        },
+        fill() {
+            grid.axisDiv.children[0].children[2].click();
         },
         setGridModel(name) {
             let modelInput = selectAxis(1, 'model');
@@ -195,11 +227,19 @@ function setup({ axisId = 'loras', values = loras, compatByName = {} } = {}) {
             currentModelHelper.modelSelector.value = '';
             currentModelHelper.modelSelector.emit('change');
         },
+        setRefiner(name) {
+            elements.set('input_refinermodel', { value: name });
+        },
         press(key) {
-            input.emit('keydown', { key, preventDefault() {}, stopPropagation() {} });
+            let handled = false;
+            input.emit('keydown', { key, preventDefault() { handled = true; }, stopPropagation() {} });
+            return handled;
         },
         rows() {
             return grid.mainDiv.getElementsByClassName('sui_popover_model_button').map(row => row.innerText);
+        },
+        hint() {
+            return grid.popover?.children.find(row => row.role == 'status')?.innerText;
         }
     };
 }
@@ -297,40 +337,167 @@ for (let axisId of ['loras', 'model', 'vae', 'labels']) {
     });
 }
 
-test('ranks LoRA compatibility before relevance using the main checkpoint', () => {
+/** Returns a fixture page in ListModels format. */
+function listing(names, total = names.length, depthLimited = false) {
+    return { files: names.map(name => ({ name })), returned: names.length, total, depth_limited: depthLimited, scan_succeeded: true };
+}
+
+test('filters before ranking and Add All using the main checkpoint and accepted classes', async () => {
     let exact = 'nested/folder/Marine';
     let prefix = 'nested/folder/Marine Wash';
     let wordStart = 'sets/z/Soft-Marine';
     let midword = 'mix/Ultramarine';
-    let unknown = 'sets/a/Soft_Marine';
-    let axis = setup({ values: [midword, unknown, exact, wordStart, prefix], compatByName: {
-        [exact]: 'ink/lora', [prefix]: 'chalk/lora', [wordStart]: 'ink/lora', [midword]: 'chalk/lora'
-    } });
-    let relevance = ['(Add All)', exact, prefix, unknown, wordStart, midword];
-    axis.type('marine');
-    assert.deepEqual(axis.rows(), relevance, 'without a checkpoint, relevance sets the order');
-
+    let axis = setup({
+        values: [midword, exact, wordStart, prefix],
+        compatByName: { [exact]: 'ink/lora', [prefix]: 'chalk/lora', [wordStart]: 'ink/lora', [midword]: 'chalk/lora' },
+        listLoras: ({ compat }, reply) => {
+            let byClass = { chalk: [midword, prefix], ink: [exact, wordStart] };
+            reply(listing(compat.split(',').flatMap(id => byClass[id])));
+        }
+    });
     axis.setGridModel(otherCheckpoint);
     axis.setMainModel(checkpoint, 'chalk');
-    axis.type('marine');
-    assert.deepEqual(axis.rows(), ['(Add All)', prefix, midword, exact, unknown, wordStart]);
+    await axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', prefix, midword]);
+    assert.equal(axis.press('Tab'), true);
+    assert.equal(axis.input.innerText, [prefix, midword].join(', '));
 
     axis.setMainModel(otherCheckpoint, 'ink');
-    axis.type('marine');
-    assert.deepEqual(axis.rows(), ['(Add All)', exact, wordStart, prefix, unknown, midword]);
+    await axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', exact, wordStart]);
 
-    axis.clearMainSelection();
-    axis.type('marine');
-    assert.deepEqual(axis.rows(), relevance, 'a cleared selector ignores the previous checkpoint metadata');
-
-    axis.setMainModel(checkpoint, null);
-    axis.type('marine');
-    assert.deepEqual(axis.rows(), relevance, 'unknown checkpoint metadata falls back to relevance');
+    await Promise.resolve(); // Let the Classic per-task active class cache clear before changing inputs.
+    axis.setRefiner(checkpoint);
+    await axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', exact, prefix, wordStart, midword]);
+    assert.deepEqual(axis.requests.map(request => request.compat), ['chalk', 'ink', 'chalk,ink']);
 });
 
-test('keeps relevance order when LoRA compatibility metadata is missing', () => {
-    let axis = setup();
+test('uses relevance order with a cleared or unclassed main checkpoint', async () => {
+    let exact = 'nested/folder/Marine';
+    let prefix = 'nested/folder/Marine Wash';
+    let axis = setup({
+        values: [prefix, exact],
+        listLoras: ({ compat }, reply) => {
+            assert.equal(compat, 'chalk');
+            reply(listing([prefix]));
+        }
+    });
     axis.setMainModel(checkpoint, 'chalk');
-    axis.type('marine wash');
-    assert.deepEqual(axis.rows(), ['(Add All)', 'nested/folder/Marine Wash', 'mix/Ultramarine Wash']);
+    await axis.type('marine');
+    assert.deepEqual(axis.rows(), [prefix]);
+
+    axis.setRefiner(checkpoint);
+    axis.clearMainSelection();
+    axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', exact, prefix], 'a cleared selector ignores the previous checkpoint metadata');
+
+    axis.setMainModel(otherCheckpoint, null);
+    axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', exact, prefix], 'unknown checkpoint metadata falls back to relevance');
+    assert.equal(axis.requests.length, 1, 'neither fallback requests filtering');
+});
+
+test('uses browser folder evidence for unclassed LoRAs, including in the empty lookup', async () => {
+    let blocked = 'ink-set/archive/Marine Sketch';
+    let mixed = 'mixed-set/archive/Marine Sketch';
+    let checkpointEvidence = 'checkpoint-set/archive/Marine Sketch';
+    let noEvidence = 'unmarked/archive/Marine Sketch';
+    let topLevel = 'Marine Sketch';
+    let evidence = ['ink-set/Stone', 'mixed-set/Slate', 'mixed-set/Clay'];
+    let axis = setup({
+        values: [blocked, mixed, checkpointEvidence, noEvidence, topLevel, ...evidence],
+        compatByName: { [evidence[0]]: 'ink/lora', [evidence[1]]: 'ink/lora', [evidence[2]]: 'chalk/lora' },
+        listLoras: ({ compat, search }, reply) => {
+            assert.equal(compat, 'chalk');
+            assert.equal(search, '', 'retrieve the browser inclusion set independently of the axis query');
+            // ListModels keeps mixed and checkpoint-backed folders with accepted evidence.
+            // The blocked folder only has ink. The unmarked folder and root have no evidence.
+            reply(listing([checkpointEvidence, mixed, noEvidence, topLevel, evidence[2]]));
+        }
+    });
+    axis.setMainModel(checkpoint, 'chalk');
+    await axis.focus();
+    assert.deepEqual(axis.rows(), ['(Add All)', mixed, checkpointEvidence, noEvidence, topLevel, evidence[2]]);
+    await axis.type('marine sketch');
+    assert.deepEqual(axis.rows(), ['(Add All)', mixed, checkpointEvidence, noEvidence, topLevel]);
+    await axis.type('');
+    assert.deepEqual(axis.rows(), ['(Add All)', mixed, checkpointEvidence, noEvidence, topLevel, evidence[2]]);
+    assert.equal(axis.requests.length, 1, 'reuse the filtered catalog as the query changes');
+    axis.fill();
+    assert.deepEqual(axis.input.innerText.split(', '), [blocked, mixed, checkpointEvidence, noEvidence, topLevel, ...evidence]);
+});
+
+test('shows a non-selectable hint for zero compatible matches and validates against all values', async () => {
+    let valid = 'fiction/Blue Wash';
+    let incompatible = 'fiction/Red Wash';
+    let axis = setup({ values: [valid, incompatible], listLoras: (_, reply) => reply(listing([valid])) });
+    axis.setMainModel(checkpoint, 'chalk');
+    await axis.type(incompatible);
+    assert.deepEqual(axis.rows(), []);
+    assert.equal(axis.hint(), 'No compatible LoRAs');
+    assert.ok(!axis.input.innerHTML.includes('grid-gen-axis-input-value-invalid'));
+    for (let key of ['ArrowDown', 'ArrowUp', 'Enter', 'Tab']) {
+        assert.equal(axis.press(key), false, `the hint does not handle ${key}`);
+    }
+    assert.equal(axis.input.innerText, incompatible);
+    await axis.type('blue');
+    assert.deepEqual(axis.rows(), [valid]);
+    assert.equal(axis.hint(), undefined);
+});
+
+test('reads every compatibility page and includes deeply nested rows', async () => {
+    let root = 'Marine Root.safetensors';
+    let shallow = 'fiction/Marine Shallow.safetensors';
+    let deep = 'fiction/' + 'tray/'.repeat(20) + 'Marine Deep.safetensors';
+    let remote = 'fiction/Marine Remote.safetensors';
+    let fillers = Array.from({ length: 5000 }, (_, index) => `fiction/Clay ${String(index).padStart(4, '0')}.safetensors`);
+    let axis = setup({
+        values: [shallow, deep, root, ...fillers],
+        listLoras: ({ offset, search }, reply) => {
+            let matches = search == '/' ? [...fillers, remote, shallow, deep] : [...fillers, remote, shallow, root];
+            reply(listing(matches.slice(offset, offset + 5000), matches.length, !search));
+        }
+    });
+    axis.setMainModel(checkpoint, 'chalk');
+    await axis.type('marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', shallow, deep, root], 'includes only the root, shallow and deep inventory rows');
+    assert.deepEqual(axis.requests.map(request => [request.search, request.offset]), [['', 0], ['', 5000], ['/', 0], ['/', 5000]]);
+});
+
+test('follows ListModels compatibility for MiniMax H3 Image', async () => {
+    let excluded = 'fiction/Pigment Motion.safetensors';
+    let accepted = 'archive/Pigment Still.safetensors';
+    let axis = setup({
+        values: [excluded, accepted],
+        compatByName: { [excluded]: 'minimax-h3/lora' },
+        listLoras: ({ compat }, reply) => {
+            assert.equal(compat, 'minimax-h3-image');
+            reply(listing([accepted]));
+        }
+    });
+    axis.setMainModel(checkpoint, 'minimax-h3-image');
+    await axis.type('pigment');
+    assert.deepEqual(axis.rows(), [accepted]);
+});
+
+test('discards a pending response after the main checkpoint changes', async () => {
+    let blue = 'fiction/Blue Wash';
+    let red = 'fiction/Red Wash';
+    let pending = new Map();
+    let axis = setup({
+        values: [blue, red],
+        listLoras: ({ compat }, reply) => pending.set(compat, reply)
+    });
+    axis.setMainModel(checkpoint, 'chalk');
+    axis.type('wash');
+    axis.setMainModel(otherCheckpoint, 'ink');
+    axis.type('wash');
+    assert.deepEqual(axis.rows(), [], 'no unfiltered rows while compatibility is pending');
+    pending.get('ink')(listing([red]));
+    await Promise.resolve();
+    assert.deepEqual(axis.rows(), [red]);
+    pending.get('chalk')(listing([blue]));
+    await Promise.resolve();
+    assert.deepEqual(axis.rows(), [red], 'the older response cannot replace the current suggestions');
 });
