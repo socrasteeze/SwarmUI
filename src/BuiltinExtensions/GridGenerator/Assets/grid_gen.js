@@ -83,6 +83,22 @@ class GridGenClass {
         }
     }
 
+    /** Keep search rank within each group and match starred model paths with or without weight extensions. */
+    starredFirst(names, subtype) {
+        let starred = typeof starredModels == 'undefined' ? null : starredModels?.[subtype];
+        if (!starred?.length || names.length < 2) {
+            return names;
+        }
+        let starKey = name => name.replace(/\.(safetensors|ckpt|sft|gguf|engine|pt|bin)$/i, '').replaceAll('\\', '/').toLowerCase();
+        let keys = new Set(starred.map(starKey));
+        let favorites = [];
+        let others = [];
+        for (let name of names) {
+            (keys.has(starKey(name)) ? favorites : others).push(name);
+        }
+        return favorites.concat(others);
+    }
+
     /** Use the main checkpoint to enable filtering, and the Classic browser's accepted classes to filter. */
     getLoraSearchCompat() {
         let { modelSelector, curModel, curCompatClass } = currentModelHelper;
@@ -327,9 +343,14 @@ class GridGenClass {
                     }
                     this.closeSearchPopover();
                     let isLora = mode.subtype == 'LoRA';
+                    let modelSubtype = isLora || mode.type == 'model' || mode.subtype in coreModelMap
+                        ? mode.subtype || 'Stable-Diffusion' : null;
                     let render = (possible, hint = '', previews = null) => {
                         if (!possible.length && !hint) {
                             return;
+                        }
+                        if (modelSubtype) {
+                            possible = this.starredFirst(possible, modelSubtype);
                         }
                         this.popover = createDiv('popover_grid_search', 'sui-popover sui_popover_model sui_popover_scrollable');
                         if (hint) {
