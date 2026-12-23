@@ -149,6 +149,10 @@ public class GridGeneratorExtension : Extension
             // Base count is fixed before the loop. Dictionary order is not axis order, and a confinement
             // list the UI omitted (every base LoRA global) must be padded before the axis value is appended.
             bool normalizeLoras = call.Grid.LocalData is SwarmUIGridData { PinnedGridLoras: not null };
+            if (normalizeLoras && call.Values.Any(value => value.Axis.LoraGroup is not null))
+            {
+                AlignLoraControls(call.Values, data.CommaStackable);
+            }
             ApplyCommaStackable(param, data.CommaStackable, normalizeLoras);
             if (normalizeLoras)
             {
@@ -537,6 +541,58 @@ public class GridGeneratorExtension : Extension
             RerollSeed = separate && seedStillRandom,
             RerollVariation = separate && variationStillRandom
         };
+    }
+
+    /// <summary>Expand each picker's controls in the same order as FlattenParams collected the LoRAs.
+    /// A stack can change width between cells, and sorting can separate a picker from either control.</summary>
+    static void AlignLoraControls(List<AxisValue> values, Dictionary<T2IParamType, List<string>> stackable)
+    {
+        List<AxisValue> pickers = values.Where(v => v.Axis.Mode.ID == T2IParamTypes.Loras.Type.ID).ToList();
+        HashSet<string> pickerGroups = [];
+        foreach (AxisValue picker in pickers)
+        {
+            if (picker.Axis.LoraGroup is not ("loras" or "loras2") || !pickerGroups.Add(picker.Axis.LoraGroup))
+            {
+                throw new SwarmReadableErrorException("Expected one LoRA axis per picker for a grouped grid.");
+            }
+        }
+        foreach (T2IParamType control in new[] { T2IParamTypes.LoraWeights.Type, T2IParamTypes.LoraSectionConfinement.Type })
+        {
+            if (!stackable.TryGetValue(control, out List<string> entries))
+            {
+                continue;
+            }
+            Dictionary<string, string> byGroup = [];
+            foreach (AxisValue value in values.Where(v => v.Axis.Mode.ID == control.ID))
+            {
+                string scalar = value.Params[control.ID];
+                if (value.Axis.LoraGroup is null || CountStackedEntries(scalar) != 1)
+                {
+                    throw new SwarmReadableErrorException("Expected one value per LoRA control and picker.");
+                }
+                string[] groups = value.Axis.LoraGroup == "both" ? ["loras", "loras2"] : [value.Axis.LoraGroup];
+                foreach (string group in groups)
+                {
+                    if (!byGroup.TryAdd(group, scalar))
+                    {
+                        throw new SwarmReadableErrorException("Expected one value per LoRA control and picker.");
+                    }
+                }
+            }
+            entries.Clear();
+            string fallback = control.ID == T2IParamTypes.LoraWeights.Type.ID ? "1" : "0";
+            foreach (AxisValue value in pickers)
+            {
+                string group = value.Axis.LoraGroup;
+                string scalar = byGroup.Remove(group, out string selected) ? selected : fallback;
+                int width = CountStackedEntries(value.Params[T2IParamTypes.Loras.Type.ID]);
+                entries.AddRange(Enumerable.Repeat(scalar, width));
+            }
+            if (byGroup.Count > 0)
+            {
+                throw new SwarmReadableErrorException("A grid LoRA control has no matching picker.");
+            }
+        }
     }
 
     /// <summary>Appends comma-stackable grid axis values onto <paramref name="param"/>.

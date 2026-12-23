@@ -2199,6 +2199,18 @@ details[open] > summary > .m-caret,
     grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
     gap: var(--m-sm);
 }
+.m-grid-strength {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (min-width: 600px) {
+    .m-grid-strength {
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+}
+.m-grid-sections {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .m-grid-options {
     max-height: 30vh;
     overflow-y: auto;
@@ -2254,7 +2266,8 @@ details[open] > summary > .m-caret,
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.m-grid-quick-button {
+.m-grid-quick-button,
+.m-grid-sections > .m-grid-option {
     width: 100%;
     text-align: center;
     padding-left: var(--m-sm);
@@ -2277,7 +2290,7 @@ details[open] > summary > .m-caret,
 .m-grid-add-button {
     flex: 0 0 auto;
 }
-/* Same sticky+shadow contract as .m-preset-sheet > .m-edit-actions: pin the count, Random Seed chip,
+/* Same sticky+shadow contract as .m-preset-sheet > .m-edit-actions: pin the count, backend, Random Seed,
    and Run Grid to the sheet's visible bottom and paint the sheet's safe-area padding so it does not
    show through as a gap. */
 .m-grid-footer {
@@ -2295,12 +2308,17 @@ details[open] > summary > .m-caret,
     text-align: center;
     margin-bottom: var(--m-gap);
 }
+.m-grid-settings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
+}
+.m-grid-backend {
+    width: 100%;
+}
 .m-grid-seed-chip {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: fit-content;
-    margin: 0 auto var(--m-gap);
+    white-space: nowrap;
 }
 .m-grid-run {
     border-radius: var(--m-radius);

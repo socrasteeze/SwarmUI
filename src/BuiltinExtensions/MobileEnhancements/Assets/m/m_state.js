@@ -330,6 +330,11 @@ class MState {
         });
     }
 
+    /** Finds a usable worker for a stored hub or spoke identity in the current snapshot. */
+    findBackendTarget(target) {
+        return this.backendTargets.find(row => row.usable && MState.sameGenTarget(row, target));
+    }
+
     /** Resolves `genTarget` against the latest snapshot to a live backend id, or null for "don't pin".
      * Returns {id, row, fellBack} - fellBack is true when the chosen target is not currently usable and the
      * caller should say so rather than silently running somewhere else. */
@@ -338,8 +343,7 @@ class MState {
         if (target.kind == 'auto') {
             return { 'id': null, 'row': null, 'fellBack': false };
         }
-        let match = this.backendTargets.find(row => row.usable && row.kind == target.kind
-            && (target.kind != 'remote' || row.parent == `${target.parent}`));
+        let match = this.findBackendTarget(target);
         if (match) {
             return { 'id': match.id, 'row': match, 'fellBack': false };
         }
@@ -722,8 +726,8 @@ class MState {
     }
 
     /** Resets one generation back to blank: prompt, negative, model, LoRAs, images, frames, resolution
-     * picks, active presets, prompt images, and Simple grid config (axes, Grid mode, rows, which sections
-     * were left open, and the merged grid image, which returns to on). The filename prefix stays. It labels the session, not one generation. Session data
+     * picks, active presets, prompt images, and Simple grid config (axes, mode, backend, random seed,
+     * and open sections). The filename prefix stays. It labels the session. Session data
      * and unrelated client prefs (haptics, image sort, resolved-prompt collapse, LoRA sort) stay too.
      * The More tab's Reset mobile client state is the full wipe: it clears storage and reloads. */
     resetParams() {

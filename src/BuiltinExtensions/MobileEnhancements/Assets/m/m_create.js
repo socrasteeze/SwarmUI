@@ -982,17 +982,15 @@ class MCreate {
         if (!this.genTargetButton) {
             return;
         }
-        let name = MCreate.genTargetName(mState.genTarget, mState.backendTargets);
         let grid = typeof mGrid != 'undefined' && mGrid.isOn();
+        let target = grid ? mGrid.backend : MState.normalizeGenTarget(mState.genTarget);
+        let name = MCreate.genTargetName(target, mState.backendTargets);
         this.genTargetLabel.textContent = grid ? `Grid ${name}` : name;
         this.genTargetButton.title = `Generating on ${name}`;
         // The count is on the button because a tap now starts every image in the grid.
         this.genButton.textContent = !grid ? 'Generate'
             : mGrid.isReady() ? `Run Grid (${mGrid.totalImages()})` : 'Set Up Grid';
-        let target = MState.normalizeGenTarget(mState.genTarget);
-        let down = target.kind != 'auto' && mState.backendTargets.length > 0
-            && !mState.backendTargets.some(row => row.usable && row.kind == target.kind
-                && (target.kind != 'remote' || row.parent == `${target.parent}`));
+        let down = target.kind != 'auto' && mState.backendTargets.length > 0 && !mState.findBackendTarget(target);
         this.genTargetButton.classList.toggle('m-gen-target-down', down);
     }
 

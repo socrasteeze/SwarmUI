@@ -497,7 +497,7 @@ class MGenSocket {
         return MState.toList(vals).length;
     }
 
-    /** Runs a grid generation over its own socket. axes = [{mode, vals}] (vals comma-joined string).
+    /** Runs a grid generation over its own socket. Each axis carries mode, vals, and an optional loraGroup.
      * opts.rows: preferred contact-sheet row count (0/omitted = Auto). Auto places the axis with the most
      * values first so the sheet is horizontal or square, never vertical (fork owner's rule). A positive
      * rows value prefers that many values on Y when two+ axes are set, and is forwarded as gridRows so a
@@ -507,8 +507,7 @@ class MGenSocket {
         let rows = opts && opts.rows ? parseInt(opts.rows, 10) || 0 : 0;
         let sorted;
         if (rows > 0 && axes.length >= 2) {
-            let pool = axes.map(a => ({ 'mode': a.mode, 'vals': a.vals,
-                'count': MGenSocket.cellCount(a.vals) }));
+            let pool = axes.map(a => ({ ...a, count: MGenSocket.cellCount(a.vals) }));
             let yIdx = pool.findIndex(a => a.count == rows);
             if (yIdx < 0) {
                 let best = { 'i': 0, 'd': Infinity };
@@ -522,18 +521,14 @@ class MGenSocket {
             }
             let yAxis = pool.splice(yIdx, 1)[0];
             pool.sort((a, b) => b.count - a.count);
-            sorted = [{ 'mode': pool[0].mode, 'vals': pool[0].vals },
-                { 'mode': yAxis.mode, 'vals': yAxis.vals }];
-            for (let i = 1; i < pool.length; i++) {
-                sorted.push({ 'mode': pool[i].mode, 'vals': pool[i].vals });
-            }
+            sorted = [pool[0], yAxis, ...pool.slice(1)];
         }
         else {
             sorted = [...axes].sort((a, b) => MGenSocket.cellCount(b.vals) - MGenSocket.cellCount(a.vals));
         }
         let input = {
             'baseParams': baseParams,
-            'gridAxes': sorted.map(a => ({ 'mode': a.mode, 'vals': a.vals })),
+            'gridAxes': sorted.map(({ mode, vals, loraGroup }) => loraGroup ? { mode, vals, loraGroup } : { mode, vals }),
             'outputFolderName': 'm-grid',
             'outputType': opts.outputType == 'Just Images' ? 'Just Images' : 'Grid Image',
             'doOverwrite': false,

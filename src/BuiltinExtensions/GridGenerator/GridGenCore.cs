@@ -155,6 +155,9 @@ public partial class GridGenCore
     {
         public string RawID, ID;
 
+        /// <summary>Simple picker that owns this LoRA or control axis. Controls can also apply to both pickers. Absent on ordinary grids.</summary>
+        public string LoraGroup;
+
         public List<AxisValue> Values = [];
 
         public string Title, Description = "";
@@ -782,6 +785,11 @@ public partial class GridGenCore
                         c++;
                     }
                     Axis newAxis = new() { Index = axisIndex++ };
+                    if (LocalData is GridGeneratorExtension.SwarmUIGridData { PinnedGridLoras: not null }
+                        && axis["loraGroup"] is JValue { Value: "loras" or "loras2" or "both" } group)
+                    {
+                        newAxis.LoraGroup = group.ToString();
+                    }
                     newAxis.BuildFromListStr(id, grid, axis["vals"].ToString());
                     grid.Axes.Add(newAxis);
                 }

@@ -26,11 +26,8 @@ class MGrid {
      * three separate single-LoRA cells. */
     static Axes = [
         { key: 'preset', mode: 'gridgenpresets', label: 'Preset', kind: 'preset', separator: '||' },
-        { key: 'loras', mode: 'loras', label: 'LoRAs', kind: 'lora', separator: '||' },
-        { key: 'loras2', mode: 'loras', label: 'LoRAs 2', kind: 'lora', separator: '||' },
-        { key: 'loraweights', mode: 'loraweights', label: 'LoRA Strength', kind: 'number', separator: ',', needsLora: true,
-            quick: ['0.25', '0.5', '0.75', '1', '1.25', '1.5'] },
-        { key: 'loraconfinement', mode: 'lorasectionconfinement', label: 'LoRA Section', kind: 'choice', separator: ',', needsLora: true },
+        ...MGrid.loraGroup(''),
+        ...MGrid.loraGroup('2'),
         { key: 'promptreplace', mode: 'gridgenpromptreplace', label: 'Prompt Replace', kind: 'text', separator: '||' },
         { key: 'aspectratio', mode: 'aspectratio', label: 'Aspect Ratio', kind: 'choice', separator: ',', skip: 'Custom' },
         { key: 'steps', mode: 'steps', label: 'Steps', kind: 'number', separator: ',',
@@ -40,6 +37,20 @@ class MGrid {
         { key: 'sampler', mode: 'sampler', label: 'Sampler', kind: 'choice', separator: ',' },
         { key: 'scheduler', mode: 'scheduler', label: 'Scheduler', kind: 'choice', separator: ',' }
     ];
+
+    /** Each picker owns its Strength and Section. Only the storage keys and labels differ. */
+    static loraGroup(suffix) {
+        let key = 'loras' + suffix;
+        let weight = 'loraweights' + suffix;
+        let section = 'loraconfinement' + suffix;
+        let label = suffix ? 'LoRA ' + suffix : 'LoRA';
+        return [
+            { key, mode: 'loras', label: suffix ? 'LoRAs ' + suffix : 'LoRAs', kind: 'lora', separator: '||', weight, section },
+            { key: weight, mode: 'loraweights', label: label + ' Strength', kind: 'number', separator: ',', needsLora: key,
+                quick: ['0.25', '0.4', '0.5', '0.7', '0.8', '1', '1.25', '1.5'] },
+            { key: section, mode: 'lorasectionconfinement', label: label + ' Section', kind: 'choice', separator: ',', needsLora: key }
+        ];
+    }
 
     /** Axis values. Absent means no axes. */
     static SelectedKey = 'm_client_grid_selected';
@@ -57,13 +68,18 @@ class MGrid {
     /** Old merged-image choice. Reset still deletes it. Runs always save each cell and never read it. */
     static CompositeKey = 'm_client_grid_composite';
 
+    /** Grid target identity. Absent means Auto. Worker IDs change when a spoke restarts. */
+    static BackendKey = 'm_client_grid_backend';
+
     /** Per-cell seed. Absent means off, which is the default. '1' means on. */
     static RandomSeedKey = 'm_client_grid_random_seed';
 
     /** Values selected per axis key, saved so a second run that changes one axis does not mean rebuilding
      * all of them, and so Grid mode's Generate button has something to run after a reload. */
     constructor() {
-        this.selected = MGrid.loadSelected();
+        this.sharedControls = new Set();
+        this.selected = MGrid.loadSelected(this.sharedControls);
+        this.backend = MGrid.loadBackend();
         /** Grid mode: the Create tab's Generate button runs the saved axes instead of one batch. */
         this.active = MGrid.loadActive();
         /** Axis key -> true when that section was left open. Missing means collapsed. */
@@ -77,7 +93,7 @@ class MGrid {
 
     /** Drops every persisted Simple grid setting. An absent key is the default. */
     static clearStorage() {
-        for (let key of [MGrid.SelectedKey, MGrid.ModeKey, MGrid.RowsKey, MGrid.OpenKey, MGrid.CompositeKey, MGrid.RandomSeedKey]) {
+        for (let key of [MGrid.SelectedKey, MGrid.ModeKey, MGrid.RowsKey, MGrid.OpenKey, MGrid.CompositeKey, MGrid.RandomSeedKey, MGrid.BackendKey]) {
             try {
                 localStorage.removeItem(key);
             }
@@ -88,7 +104,7 @@ class MGrid {
     }
 
     /** Saved axis values, keeping only known axes and text values. Empty on a missing or damaged entry. */
-    static loadSelected() {
+    static loadSelected(sharedControls = new Set()) {
         try {
             let data = JSON.parse(localStorage.getItem(MGrid.SelectedKey) || '{}');
             let selected = {};
@@ -102,6 +118,22 @@ class MGrid {
                     selected[axis.key] = values;
                 }
             }
+            // Before simple-9 both pickers used the same controls. Keep a varying list as one
+            // sweep until either copy is edited, or reloading an old grid would square its count.
+            if (selected.loras2?.length) {
+                for (let key of ['loraweights', 'loraconfinement']) {
+                    if (!selected[key] || Object.hasOwn(data, key + '2')) {
+                        continue;
+                    }
+                    selected[key + '2'] = [...selected[key]];
+                    if (!selected.loras?.length) {
+                        delete selected[key];
+                    }
+                    else if (selected[key].length > 1) {
+                        sharedControls.add(key);
+                    }
+                }
+            }
             return selected;
         }
         catch (e) {
@@ -112,7 +144,13 @@ class MGrid {
     /** Stores the axis values. */
     saveSelected() {
         try {
-            localStorage.setItem(MGrid.SelectedKey, JSON.stringify(this.selected));
+            // Keep empty control keys so a new orphaned selection cannot look like a legacy grid on reload.
+            let saved = this.selected.loras2?.length ? { loraweights2: [], loraconfinement2: [], ...this.selected } : this.selected;
+            // Preserve the legacy representation of untouched shared sweeps across unrelated edits.
+            for (let key of this.sharedControls) {
+                delete saved[key + '2'];
+            }
+            localStorage.setItem(MGrid.SelectedKey, JSON.stringify(saved));
         }
         catch (e) {
             /* private mode / quota */
@@ -152,11 +190,21 @@ class MGrid {
         return this.active && MGrid.permitted();
     }
 
-    /** True when LoRA Strength or Section has values but no LoRA axis. The server appends them after the
-     * base LoRAs, so without an axis LoRA to line up with they are ignored and every cell comes out the same. */
+    /** Each control requires a selection in its own picker. */
     needsLoraAxis() {
-        return this.loraAxes().length == 0
-            && MGrid.Axes.some(axis => axis.needsLora && this.valuesFor(axis.key).length > 0);
+        return !!this.loraAxisWarning();
+    }
+
+    /** Name the required picker even when neither picker has a selection yet. */
+    loraAxisWarning() {
+        let missing = MGrid.Axes.find(axis => axis.needsLora && this.cellCount(axis) > 0 && !this.valuesFor(axis.needsLora).length);
+        if (!missing) {
+            return '';
+        }
+        if (missing.needsLora == 'loras2') {
+            return 'Pick from LoRAs 2.';
+        }
+        return this.valuesFor('loras2').length ? 'Pick from LoRAs.' : 'Pick a LoRA first.';
     }
 
     /** LoRA axes with at least one selected cell. */
@@ -192,19 +240,20 @@ class MGrid {
         return this.cellsFor(axis)[0];
     }
 
-    /** True when Strength or Section has two or more cells. Those axes append after the LoRA axis,
-     * so a one-cell LoRA still has to be sent or the weight lines up with nothing. It multiplies by one. */
-    loraDependentsVary() {
-        return this.cellCount(MGrid.axis('loraweights')) >= 2 || this.cellCount(MGrid.axis('loraconfinement')) >= 2;
-    }
-
-    /** Whether this axis is sent as a grid axis. One cell is a fixed base param, except the LoRA case above. */
+    /** Keep a single LoRA on the grid when one of its controls varies. For two pickers, send even
+     * fixed controls with their varying picker so the server can use the actual width of each stack. */
     isGridAxis(axis) {
-        let count = this.cellCount(axis);
-        if (count >= 2) {
-            return true;
+        if (axis.needsLora == 'loras2' && this.sharedControls.has(axis.key.slice(0, -1))) {
+            return false;
         }
-        return axis.kind == 'lora' && count == 1 && this.loraDependentsVary();
+        let count = this.cellCount(axis);
+        if (count != 1) {
+            return count > 1;
+        }
+        if (axis.kind == 'lora') {
+            return this.valuesFor(axis.weight).length > 1 || this.valuesFor(axis.section).length > 1;
+        }
+        return !!axis.needsLora && this.loraAxes().length > 1 && this.isGridAxis(MGrid.axis(axis.needsLora));
     }
 
     /** How many axes the payload will actually send. */
@@ -239,9 +288,15 @@ class MGrid {
     }
 
     /** The axes to send, or null after warning why they cannot be sent.
-     * A one-cell axis is not included. applyFixed writes it onto the base instead. */
+     * Group tags survive socket sorting. A single picker keeps the original untagged format. */
     buildAxes() {
+        let warning = this.loraAxisWarning();
+        if (warning) {
+            mUI.warn(warning);
+            return null;
+        }
         let axes = [];
+        let dual = this.loraAxes().length > 1;
         for (let axis of MGrid.Axes) {
             if (!this.isGridAxis(axis)) {
                 continue;
@@ -258,16 +313,15 @@ class MGrid {
                 axes.push({ 'mode': axis.mode, 'vals': values.map(v => `${values[0]}=${v}`).join(axis.separator) });
             }
             else {
-                let width = axis.needsLora && this.loraAxes().length > 1 ? this.loraCellWidth() : 1;
-                if (width > 1) {
-                    // Each Strength or Section cell supplies the same value to every LoRA in the cell.
-                    values = values.map(value => Array(width).fill(value).join(','));
-                }
-                let vals = values.join(width > 1 ? '||' : axis.separator);
+                let vals = values.join(axis.separator);
                 if (axis.kind == 'lora' && values.length == 1 && vals.includes(',')) {
                     vals += '||'; // Keep a single comma stack as one cell.
                 }
-                axes.push({ 'mode': axis.mode, 'vals': vals });
+                let sent = { mode: axis.mode, vals };
+                if (dual && (axis.kind == 'lora' || axis.needsLora)) {
+                    sent.loraGroup = this.sharedControls.has(axis.key) ? 'both' : axis.needsLora || axis.key;
+                }
+                axes.push(sent);
             }
         }
         if (axes.length == 0) {
@@ -277,7 +331,63 @@ class MGrid {
         return axes;
     }
 
-    /** Starts the grid on the backend the Generate button names. onStarted runs once it has been sent. */
+    /** Loads only a stable hub or spoke identity. Missing and damaged settings mean Auto. */
+    static loadBackend() {
+        try {
+            let target = JSON.parse(localStorage.getItem(MGrid.BackendKey));
+            if (target?.kind == 'local' || (target?.kind == 'remote' && target.parent != null)) {
+                return MState.normalizeGenTarget(target);
+            }
+        }
+        catch (e) {
+            /* private mode or malformed setting */
+        }
+        return { kind: 'auto' };
+    }
+
+    /** Lists the hub and each usable spoke once, even if it has several workers. */
+    backendPicker() {
+        let select = mUI.el('select', 'm-choice-select m-grid-backend');
+        select.setAttribute('aria-label', 'Grid backend');
+        let render = () => {
+            let targets = [{ kind: 'auto' }];
+            for (let row of mState.backendTargets) {
+                if (row.usable && !targets.some(target => MState.sameGenTarget(target, row))) {
+                    targets.push(MState.normalizeGenTarget(row));
+                }
+            }
+            select.replaceChildren();
+            for (let target of targets) {
+                let option = mUI.el('option', '', MCreate.genTargetName(target, mState.backendTargets));
+                option.value = JSON.stringify(target);
+                option.selected = MState.sameGenTarget(target, this.backend);
+                select.appendChild(option);
+            }
+        };
+        select.addEventListener('change', () => {
+            this.backend = JSON.parse(select.value);
+            try {
+                if (this.backend.kind == 'auto') {
+                    localStorage.removeItem(MGrid.BackendKey);
+                }
+                else {
+                    localStorage.setItem(MGrid.BackendKey, select.value);
+                }
+            }
+            catch (e) {
+                /* private mode / quota */
+            }
+            mCreate.renderGenTarget();
+        });
+        render();
+        mState.refreshBackendTargets(() => {
+            render();
+            mCreate.renderGenTarget();
+        });
+        return select;
+    }
+
+    /** Starts the grid on its own target. onStarted runs once it has been sent. */
     run(onStarted) {
         if (mCreate.actionLock) {
             return;
@@ -299,10 +409,6 @@ class MGrid {
                 return;
             }
             mCreate.renderGenTarget();
-            let target = mState.resolveGenTarget();
-            if (target.fellBack) {
-                mUI.warn(`${MCreate.genTargetName(mState.genTarget, mState.backendTargets)} is not available - running here instead.`);
-            }
             let start = (base) => {
                 if (mCreate.actionLock != action) {
                     return;
@@ -314,12 +420,17 @@ class MGrid {
                     return;
                 }
                 // A control image has already pinned the backend that holds its model.
+                let warning = '';
                 if (!base.controlnetimageinput) {
-                    if (target.id == null) {
-                        delete base['exactbackendid'];
-                    }
-                    else {
-                        base['exactbackendid'] = target.id;
+                    delete base.exactbackendid;
+                    if (this.backend.kind != 'auto') {
+                        let worker = mState.findBackendTarget(this.backend);
+                        if (worker) {
+                            base.exactbackendid = worker.id;
+                        }
+                        else {
+                            warning = `${MCreate.genTargetName(this.backend, mState.backendTargets)} unavailable. Using Auto.`;
+                        }
                     }
                 }
                 // Re-read so a run from the Generate button matches the stored choice, not a stale copy.
@@ -331,8 +442,13 @@ class MGrid {
                     'randomSeedPerGen': this.randomSeedPerGen,
                     'pinnedGridLoras': this.pinnedGridLoras()
                 }, action.finish, () => mCreate.actionLock == action);
-                let sheet = outputType == 'Just Images' ? ' No combined grid image.' : '';
-                mUI.note(`Grid started: ${this.totalImages()} images.${sheet}`);
+                if (warning) {
+                    mUI.warn(warning);
+                }
+                else {
+                    let sheet = outputType == 'Just Images' ? ' No combined grid image.' : '';
+                    mUI.note(`Grid started: ${this.totalImages()} images.${sheet}`);
+                }
                 onStarted();
             };
             if (typeof mControlNet != 'undefined' && mControlNet.isAnima(mState.mergedParams())) {
@@ -416,11 +532,13 @@ class MGrid {
         }
     }
 
-    /** Clears axes, Grid mode, remembered section state, random seed, and the old rows and
+    /** Clears axes, Grid mode, backend, remembered section state, random seed, and the old rows and
      * merged-image keys, then repaints an open grid sheet and the Generate button.
      * Other client prefs are left alone. Does not turn a merged grid image back on. */
     reset() {
         this.selected = {};
+        this.sharedControls.clear();
+        this.backend = { kind: 'auto' };
         this.active = false;
         this.openSections = {};
         this.randomSeedPerGen = false;
@@ -492,7 +610,7 @@ class MGrid {
     }
 
     /** How many images the current selection would produce: the product of the multi-value axes only.
-     * A one-cell axis is pinned on the base and does not multiply. No multi-value axis is one image when
+     * A one-cell axis contributes a factor of one. No multi-value axis is one image when
      * something is pinned, and zero when nothing is set. */
     totalImages() {
         let total = 1;
@@ -500,7 +618,7 @@ class MGrid {
         let fixed = false;
         for (let axis of MGrid.Axes) {
             let count = this.cellCount(axis);
-            if (count >= 2) {
+            if (count >= 2 && this.isGridAxis(axis)) {
                 total *= count;
                 multi++;
             }
@@ -547,6 +665,12 @@ class MGrid {
             let body = mUI.el('div', 'm-grid-card-body');
             card.appendChild(body);
             this.buildAxisBody(axis, body, () => {
+                if (axis.needsLora) {
+                    this.sharedControls.delete(axis.key.replace(/2$/, ''));
+                }
+                if (axis.kind == 'lora' && !this.valuesFor(axis.key).length) {
+                    this.sharedControls.clear();
+                }
                 this.saveSelected();
                 renderSummaries();
                 mCreate.renderGenTarget();
@@ -559,6 +683,9 @@ class MGrid {
         let footer = mUI.el('div', 'm-grid-footer');
         let count = mUI.el('div', 'm-grid-count');
         footer.appendChild(count);
+        let settings = mUI.el('div', 'm-grid-settings');
+        settings.appendChild(this.backendPicker());
+        footer.appendChild(settings);
         let seedChip = mUI.el('button', 'm-grid-seed-chip', 'Random Seed');
         seedChip.type = 'button';
         let paintSeed = () => {
@@ -570,7 +697,7 @@ class MGrid {
             MGrid.saveRandomSeed(this.randomSeedPerGen);
             paintSeed();
         });
-        footer.appendChild(seedChip);
+        settings.appendChild(seedChip);
         let runButton = mUI.el('button', 'm-generate-button m-grid-run', 'Run Grid');
         footer.appendChild(runButton);
         content.appendChild(footer);
@@ -582,9 +709,9 @@ class MGrid {
                 summaries[axis.key].classList.toggle('m-grid-card-on', values.length > 0);
             }
             let total = this.totalImages();
-            let needsLora = this.needsLoraAxis();
+            let warning = this.loraAxisWarning();
             let combined = total >= 2 && this.outputType() == 'Just Images' ? ', no combined grid image' : '';
-            count.textContent = needsLora ? 'Pick a LoRA first.'
+            count.textContent = warning ? warning
                 : total == 0 ? 'No axes selected.'
                 : `${total} image${total == 1 ? '' : 's'}${combined}`;
             paintSeed();
@@ -682,24 +809,23 @@ class MGrid {
         return base;
     }
 
-    /** Writes one-cell axes onto the base. Strength and Section land on the LoRA list: on the one LoRA
-     * when that axis is not sent, or as the trailing entries the server lines up with each LoRA cell. */
+    /** Pin whole cells with their own controls. Only the single-picker path uses trailing base slots. */
     applyFixed(base) {
         let loraAxes = this.loraAxes();
         for (let axis of loraAxes) {
+            let weight = this.oneCell(axis.weight);
+            let section = this.oneCell(axis.section);
             if (!this.isGridAxis(axis)) {
-                this.pinLora(base, this.cellsFor(axis)[0]);
+                this.pinLora(base, this.cellsFor(axis)[0], weight, section);
             }
-        }
-        let extra = this.loraCellWidth();
-        if (extra > 0) {
-            let weight = this.oneCell('loraweights');
-            let section = this.oneCell('loraconfinement');
-            if (weight != null) {
-                this.appendLoraList(base, 'loraweights', weight, '1', extra);
-            }
-            if (section != null) {
-                this.appendLoraList(base, 'lorasectionconfinement', section, '0', extra);
+            else if (loraAxes.length == 1) {
+                let width = Math.max(...this.cellsFor(axis).map(cell => MState.toList(cell).length));
+                if (weight != null) {
+                    this.appendLoraList(base, 'loraweights', weight, '1', width);
+                }
+                if (section != null) {
+                    this.appendLoraList(base, 'lorasectionconfinement', section, '0', width);
+                }
             }
         }
         for (let axis of MGrid.Axes) {
@@ -722,17 +848,6 @@ class MGrid {
         }
     }
 
-    /** Maximum number of LoRAs appended by the sent axes. Pinned LoRAs are already on the base. */
-    loraCellWidth() {
-        let width = 0;
-        for (let axis of this.loraAxes()) {
-            if (this.isGridAxis(axis)) {
-                width += Math.max(...this.cellsFor(axis).map(cell => MState.toList(cell).length));
-            }
-        }
-        return width;
-    }
-
     /** Enables two-axis stacking on the server and identifies the pinned suffix of the base LoRA list. */
     pinnedGridLoras() {
         let axes = this.loraAxes();
@@ -744,9 +859,7 @@ class MGrid {
     }
 
     /** Appends the one LoRA cell onto the base, with its one strength and section when those are set. */
-    pinLora(base, cell) {
-        let weight = this.oneCell('loraweights');
-        let section = this.oneCell('loraconfinement');
+    pinLora(base, cell, weight, section) {
         let names = MState.toList(base['loras']);
         let weights = MState.toList(base['loraweights']);
         while (weights.length < names.length) {
@@ -827,6 +940,7 @@ class MGrid {
         let renderOptions = null;
         if (axis.kind == 'number' || axis.kind == 'text') {
             let quickRow = mUI.el('div', 'm-grid-quick');
+            quickRow.classList.toggle('m-grid-strength', axis.mode == 'loraweights');
             renderOptions = () => {
                 quickRow.innerHTML = '';
                 for (let value of axis.quick || []) {
@@ -889,10 +1003,11 @@ class MGrid {
         }
         else if (axis.kind == 'choice') {
             let list = mUI.el('div', 'm-grid-options');
+            list.classList.toggle('m-grid-sections', axis.mode == 'lorasectionconfinement');
             renderOptions = () => {
                 list.innerHTML = '';
                 // The section param is free text on the server, so its choices are the Create tab's own list.
-                let meta = axis.key == 'loraconfinement'
+                let meta = axis.mode == 'lorasectionconfinement'
                     ? { values: MCreate.LoraSections.map(s => s[0]), value_names: MCreate.LoraSections.map(s => s[1]) }
                     : mState.paramMeta[axis.mode];
                 let options = meta && meta.values ? meta.values : [];
@@ -1150,7 +1265,7 @@ class MGrid {
 
     /** How one axis value reads on a chip or summary. */
     static valueLabel(axis, value) {
-        if (axis.key == 'loraconfinement') {
+        if (axis.mode == 'lorasectionconfinement') {
             return MCreate.loraSectionLabel(value);
         }
         // Preset values are the full title, folder included. Shortening them made krea/Realism and

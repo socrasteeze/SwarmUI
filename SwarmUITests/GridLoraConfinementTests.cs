@@ -6,6 +6,7 @@ using NUnit.Framework;
 using SwarmUI.Builtin_GridGeneratorExtension;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
+using SwarmUI.Utils;
 using SwarmUI.WebAPI;
 
 namespace SwarmUITests;
@@ -38,8 +39,279 @@ public class GridLoraConfinementTests : SwarmUITest
     {
         string[] first = ["first/a", "first/b", "first/c", "first/d", "first/e", "first/f"];
         string[] second = ["second/a,second/detail", "second/b", "second/c"];
+        bool pinned = mode == "pinned";
+        T2IParamInput input = pinned ? Base("session/lora", "second/c") : Base("session/lora");
+        input.Set(T2IParamTypes.LoraWeights, pinned ? ["0.8", "1"] : ["0.8"]);
+        input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
+        input.Set(T2IParamTypes.LoraSectionConfinement, ["1"]);
+        JArray axes = [new JObject { ["mode"] = "loras", ["vals"] = string.Join("||", first) }];
+        if (!pinned)
+        {
+            axes.Add(new JObject { ["mode"] = "loras", ["vals"] = string.Join("||", second) });
+        }
+        if (mode == "fixed")
+        {
+            input.Set(T2IParamTypes.LoraWeights, ["0.8", "0.5", "0.5", "0.5"]);
+            input.Set(T2IParamTypes.LoraSectionConfinement, ["1", "5", "5", "5"]);
+        }
+        if (mode == "varying")
+        {
+            axes.Add(new JObject { ["mode"] = "loraweights", ["vals"] = "0.5,0.5,0.5||0.7,0.7,0.7" });
+            axes.Add(new JObject { ["mode"] = "lorasectionconfinement", ["vals"] = "5,5,5||0,0,0" });
+        }
+        GridGenCore.Grid grid = RunDryGrid(input, axes, pinned ? 1 : 0, first.Concat(second), out List<T2IParamInput> applied);
+        Assert.That(applied, Has.Count.EqualTo(expectedCells));
+        if (!pinned)
+        {
+            Assert.That(grid.Axes[1].ID, Is.EqualTo("loras_1"));
+            Assert.That(grid.Axes[1].Mode.ID, Is.EqualTo("loras"));
+        }
+        HashSet<string> combinations = [];
+        foreach (T2IParamInput cell in applied)
+        {
+            List<string> names = cell.Get(T2IParamTypes.Loras);
+            List<string> weights = cell.Get(T2IParamTypes.LoraWeights);
+            List<string> tencWeights = cell.Get(T2IParamTypes.LoraTencWeights);
+            List<string> sections = cell.Get(T2IParamTypes.LoraSectionConfinement);
+            Assert.That(names[0], Is.EqualTo("session/lora"));
+            Assert.That(weights[0], Is.EqualTo("0.8"));
+            Assert.That(tencWeights[0], Is.EqualTo("0.7"));
+            Assert.That(sections[0], Is.EqualTo("1"));
+            Assert.That(weights, Has.Count.EqualTo(names.Count));
+            Assert.That(tencWeights, Has.Count.EqualTo(names.Count));
+            Assert.That(sections, Has.Count.EqualTo(names.Count));
+            Assert.That(names.Skip(1).Count(name => name.StartsWith("first/")), Is.EqualTo(1));
+            Assert.That(names.Skip(1).Count(name => name.StartsWith("second/") && name != "second/detail"), Is.EqualTo(1));
+            Assert.That(names.Contains("second/detail"), Is.EqualTo(names.Contains("second/a")));
+            for (int i = 1; i < names.Count; i++)
+            {
+                Assert.That(tencWeights[i], Is.EqualTo(weights[i]));
+                if (mode == "varying")
+                {
+                    Assert.That(weights[i], Is.EqualTo(weights[1]).And.AnyOf("0.5", "0.7"));
+                    Assert.That(sections[i], Is.EqualTo(sections[1]).And.AnyOf("5", "0"));
+                }
+                else
+                {
+                    string expectedWeight = mode == "fixed" ? "0.5" : "1";
+                    Assert.That(weights[i], Is.EqualTo(expectedWeight));
+                    Assert.That(sections[i], Is.EqualTo(mode == "fixed" ? "5" : "0"));
+                }
+            }
+            combinations.Add(string.Join(",", names) + ":" + weights[1] + ":" + sections[1]);
+        }
+        Assert.That(combinations, Has.Count.EqualTo(expectedCells));
+    }
+
+    /// <summary>Dry-run tagged LoRA axes with independent controls, including a single comma-stack cell.</summary>
+    [TestCase("varying", 32)]
+    [TestCase("fixed", 4)]
+    [TestCase("defaults", 4)]
+    public static void TestTaggedSimpleGridLoraStack(string mode, int expectedCells)
+    {
+        string[] first = mode == "varying" ? ["first/a,first/detail"] : ["first/a,first/detail", "first/b,first/detail"];
+        string[] second = ["second/a,second/detail,second/accent", "second/b"];
+        T2IParamInput input = Base("session/lora", "session/extra");
+        input.Set(T2IParamTypes.LoraWeights, ["0.8", "0.3"]);
+        input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
+        input.Set(T2IParamTypes.LoraSectionConfinement, ["1"]);
+        // The control axes deliberately precede or follow different LoRA axes.
+        JArray axes = [];
+        if (mode == "varying")
+        {
+            axes.Add(GroupAxis("lorasectionconfinement", "loras2", "0,7"));
+            axes.Add(GroupAxis("loraweights", "loras", "0.25,0.75"));
+        }
+        if (mode == "fixed")
+        {
+            axes.Add(GroupAxis("loraweights", "loras", "0.25"));
+        }
+        axes.Add(GroupAxis("loras", "loras", first.Length == 1 ? first[0] + "||" : string.Join("||", first)));
+        if (mode == "varying")
+        {
+            axes.Add(GroupAxis("lorasectionconfinement", "loras", "5,1"));
+        }
+        axes.Add(GroupAxis("loras", "loras2", string.Join("||", second)));
+        if (mode == "varying")
+        {
+            axes.Add(GroupAxis("loraweights", "loras2", "0.4,0.9"));
+        }
+        if (mode == "fixed")
+        {
+            axes.Add(GroupAxis("lorasectionconfinement", "loras2", "7"));
+        }
+        RunDryGrid(input, axes, 0, first.Concat(second), out List<T2IParamInput> applied);
+        Assert.That(applied, Has.Count.EqualTo(expectedCells));
+        HashSet<string> combinations = [];
+        foreach (T2IParamInput cell in applied)
+        {
+            List<string> names = cell.Get(T2IParamTypes.Loras);
+            List<string> weights = cell.Get(T2IParamTypes.LoraWeights);
+            List<string> tencWeights = cell.Get(T2IParamTypes.LoraTencWeights);
+            List<string> sections = cell.Get(T2IParamTypes.LoraSectionConfinement);
+            Assert.That(names.Take(2), Is.EqualTo(new[] { "session/lora", "session/extra" }));
+            int firstIndex = names.FindIndex(name => name.StartsWith("first/"));
+            int secondIndex = names.FindIndex(name => name.StartsWith("second/"));
+            int secondWidth = names.Count(name => name.StartsWith("second/"));
+            Assert.That(firstIndex, Is.GreaterThanOrEqualTo(2));
+            Assert.That(secondIndex, Is.GreaterThanOrEqualTo(2));
+            Assert.That(names, Has.Count.EqualTo(4 + secondWidth));
+            Assert.That(first, Does.Contain(string.Join(",", names.Skip(firstIndex).Take(2))));
+            Assert.That(second, Does.Contain(string.Join(",", names.Skip(secondIndex).Take(secondWidth))));
+            Assert.That(weights, Has.Count.EqualTo(names.Count));
+            Assert.That(tencWeights, Has.Count.EqualTo(names.Count));
+            Assert.That(sections, Has.Count.EqualTo(names.Count));
+            Assert.That(weights.Take(2), Is.EqualTo(new[] { "0.8", "0.3" }));
+            Assert.That(tencWeights.Take(2), Is.EqualTo(new[] { "0.7", "0.3" }));
+            Assert.That(sections.Take(2), Is.EqualTo(new[] { "1", "0" }));
+            Assert.That(tencWeights.Skip(2), Is.EqualTo(weights.Skip(2)));
+            Assert.That(weights[firstIndex + 1], Is.EqualTo(weights[firstIndex]));
+            Assert.That(sections[firstIndex + 1], Is.EqualTo(sections[firstIndex]));
+            Assert.That(weights.Skip(secondIndex).Take(secondWidth), Is.All.EqualTo(weights[secondIndex]));
+            Assert.That(sections.Skip(secondIndex).Take(secondWidth), Is.All.EqualTo(sections[secondIndex]));
+            if (mode == "varying")
+            {
+                Assert.That(weights[firstIndex], Is.AnyOf("0.25", "0.75"));
+                Assert.That(weights[secondIndex], Is.AnyOf("0.4", "0.9"));
+                Assert.That(sections[firstIndex], Is.AnyOf("5", "1"));
+                Assert.That(sections[secondIndex], Is.AnyOf("0", "7"));
+            }
+            else
+            {
+                Assert.That(weights[firstIndex], Is.EqualTo(mode == "fixed" ? "0.25" : "1"));
+                Assert.That(weights[secondIndex], Is.EqualTo("1"));
+                Assert.That(sections[firstIndex], Is.EqualTo("0"));
+                Assert.That(sections[secondIndex], Is.EqualTo(mode == "fixed" ? "7" : "0"));
+            }
+            combinations.Add($"{names[firstIndex]}:{weights[firstIndex]}:{sections[firstIndex]}|{names[secondIndex]}:{weights[secondIndex]}:{sections[secondIndex]}");
+        }
+        Assert.That(combinations, Has.Count.EqualTo(expectedCells));
+    }
+
+    /// <summary>One pinned group keeps its own controls while the remaining one-cell stack varies.</summary>
+    [TestCase("loras")]
+    [TestCase("loras2")]
+    public static void TestPinnedTaggedSimpleGridLoraStack(string activeGroup)
+    {
+        T2IParamInput input = Base("session/lora", "pinned/a", "pinned/detail");
+        input.Set(T2IParamTypes.LoraWeights, ["0.8", "0.6", "0.6"]);
+        input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
+        input.Set(T2IParamTypes.LoraSectionConfinement, ["1", "5", "5"]);
+        JArray axes = [
+            GroupAxis("loraweights", activeGroup, "0.2,0.4"),
+            GroupAxis("loras", activeGroup, "active/a,active/detail||"),
+            GroupAxis("lorasectionconfinement", activeGroup, "7")
+        ];
+        RunDryGrid(input, axes, 2, ["active/a", "active/detail"], out List<T2IParamInput> applied);
+        Assert.That(applied, Has.Count.EqualTo(2));
+        HashSet<string> combinations = [];
+        foreach (T2IParamInput cell in applied)
+        {
+            Assert.That(Joined(cell, T2IParamTypes.Loras), Is.EqualTo("session/lora,pinned/a,pinned/detail,active/a,active/detail"));
+            List<string> weights = cell.Get(T2IParamTypes.LoraWeights);
+            Assert.That(weights[3], Is.AnyOf("0.2", "0.4"));
+            Assert.That(Joined(cell, T2IParamTypes.LoraWeights), Is.EqualTo($"0.8,0.6,0.6,{weights[3]},{weights[3]}"));
+            Assert.That(Joined(cell, T2IParamTypes.LoraTencWeights), Is.EqualTo($"0.7,0.6,0.6,{weights[3]},{weights[3]}"));
+            Assert.That(Joined(cell, T2IParamTypes.LoraSectionConfinement), Is.EqualTo("1,5,5,7,7"));
+            combinations.Add(weights[3]);
+        }
+        Assert.That(combinations, Is.EquivalentTo(new[] { "0.2", "0.4" }));
+    }
+
+    /// <summary>Legacy controls can vary across both pickers as one axis, with the other control independent.</summary>
+    [TestCase("weights")]
+    [TestCase("sections")]
+    [TestCase("both")]
+    public static void TestSharedTaggedSimpleGridLoraControls(string sharedControl)
+    {
+        string[] first = ["first/a,first/detail", "first/b"];
+        string[] second = ["second/a", "second/b,second/detail,second/accent"];
+        T2IParamInput input = Base("session/lora");
+        input.Set(T2IParamTypes.LoraWeights, ["0.8"]);
+        input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
+        input.Set(T2IParamTypes.LoraSectionConfinement, ["1"]);
+        JArray axes = [
+            GroupAxis("loraweights", sharedControl == "sections" ? "loras2" : "both", "0.25,0.75"),
+            GroupAxis("loras", "loras", string.Join("||", first)),
+            GroupAxis("lorasectionconfinement", sharedControl == "weights" ? "loras2" : "both", "0,7"),
+            GroupAxis("loras", "loras2", string.Join("||", second))
+        ];
+        RunDryGrid(input, axes, 0, first.Concat(second), out List<T2IParamInput> applied);
+        Assert.That(applied, Has.Count.EqualTo(16));
+        HashSet<string> combinations = [];
+        foreach (T2IParamInput cell in applied)
+        {
+            List<string> names = cell.Get(T2IParamTypes.Loras);
+            List<string> weights = cell.Get(T2IParamTypes.LoraWeights);
+            List<string> sections = cell.Get(T2IParamTypes.LoraSectionConfinement);
+            int secondIndex = names.FindIndex(name => name.StartsWith("second/"));
+            string weight = weights[secondIndex];
+            string section = sections[secondIndex];
+            Assert.That(weight, Is.AnyOf("0.25", "0.75"));
+            Assert.That(section, Is.AnyOf("0", "7"));
+            Assert.That(names[0], Is.EqualTo("session/lora"));
+            Assert.That(weights[0], Is.EqualTo("0.8"));
+            Assert.That(sections[0], Is.EqualTo("1"));
+            Assert.That(weights, Has.Count.EqualTo(names.Count));
+            Assert.That(sections, Has.Count.EqualTo(names.Count));
+            Assert.That(cell.Get(T2IParamTypes.LoraTencWeights), Is.EqualTo(new[] { "0.7" }.Concat(weights.Skip(1))));
+            for (int i = 1; i < names.Count; i++)
+            {
+                bool isFirst = names[i].StartsWith("first/");
+                Assert.That(weights[i], Is.EqualTo(isFirst && sharedControl == "sections" ? "1" : weight));
+                Assert.That(sections[i], Is.EqualTo(isFirst && sharedControl == "weights" ? "0" : section));
+            }
+            combinations.Add($"{string.Join(",", names)}:{weight}:{section}");
+        }
+        Assert.That(combinations, Has.Count.EqualTo(16));
+    }
+
+    /// <summary>A shared control cannot overlap another control of the same type or target a missing picker.</summary>
+    [TestCase("loras", true)]
+    [TestCase("loras2", true)]
+    [TestCase("both", true)]
+    [TestCase(null, false)]
+    public static void TestSharedLoraGroupRejectsDuplicateOrOrphan(string extraGroup, bool hasSecond)
+    {
+        JArray axes = [
+            GroupAxis("loras", "loras", "first/a"),
+            GroupAxis("loraweights", "both", "0.25,0.75")
+        ];
+        if (hasSecond)
+        {
+            axes.Add(GroupAxis("loras", "loras2", "second/a"));
+        }
+        if (extraGroup is not null)
+        {
+            axes.Add(GroupAxis("loraweights", extraGroup, "0.5"));
+        }
+        Assert.Throws<SwarmReadableErrorException>(() => RunDryGrid(Base("session/lora"), axes, 0, ["first/a", "second/a"], out _));
+    }
+
+    /// <summary>Only the two-picker path interprets group tags and rejects an orphaned control.</summary>
+    [Test]
+    public static void TestLoraGroupRequiresTwoAxisFlag()
+    {
+        JArray axes = [
+            GroupAxis("loras", "loras", "first/a"),
+            GroupAxis("loraweights", "loras2", "0.4,0.7")
+        ];
+        RunDryGrid(Base("session/lora"), axes, null, ["first/a"], out List<T2IParamInput> ordinary);
+        Assert.That(ordinary.Select(cell => Joined(cell, T2IParamTypes.LoraWeights)), Is.EquivalentTo(new[] { "1,0.4", "1,0.7" }));
+        Assert.Throws<SwarmReadableErrorException>(() => RunDryGrid(Base("session/lora"), axes, 0, ["first/a"], out _));
+    }
+
+    /// <summary>Builds a LoRA axis or a control axis with an explicit LoRA group.</summary>
+    static JObject GroupAxis(string mode, string group, string values)
+    {
+        return new() { ["mode"] = mode, ["vals"] = values, ["loraGroup"] = group };
+    }
+
+    /// <summary>Runs grid cells with synthetic LoRAs and captures the parameter inputs during dry run.</summary>
+    static GridGenCore.Grid RunDryGrid(T2IParamInput input, JArray axes, int? pinnedCount, IEnumerable<string> loraCells, out List<T2IParamInput> applied)
+    {
         T2IModelHandler handler = new() { ModelType = "LoRA" };
-        foreach (string name in first.Concat(second.SelectMany(cell => cell.Split(','))))
+        foreach (string name in loraCells.SelectMany(cell => cell.Split(',')))
         {
             handler.Models[name] = new(handler, null, null, name)
             {
@@ -52,78 +324,18 @@ public class GridLoraConfinementTests : SwarmUITest
         Action<GridGenCore.GridRunner> preprocess = GridGenCore.PostPreprocessCallback;
         Action<GridGenCore.SingleGridCall, T2IParamInput, bool> apply = GridGenCore.GridCallApplyHook;
         GridGenCore.PostPreprocessCallback = null;
-        List<T2IParamInput> applied = [];
-        GridGenCore.GridCallApplyHook = (cell, input, dry) =>
+        List<T2IParamInput> captured = [];
+        applied = captured;
+        GridGenCore.GridCallApplyHook = (cell, param, dry) =>
         {
-            apply(cell, input, dry);
-            applied.Add(input);
+            apply(cell, param, dry);
+            captured.Add(param);
         };
         try
         {
-            bool pinned = mode == "pinned";
-            T2IParamInput input = pinned ? Base("session/lora", "second/c") : Base("session/lora");
-            input.Set(T2IParamTypes.LoraWeights, pinned ? ["0.8", "1"] : ["0.8"]);
-            input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
-            input.Set(T2IParamTypes.LoraSectionConfinement, ["1"]);
-            JArray axes = [new JObject { ["mode"] = "loras", ["vals"] = string.Join("||", first) }];
-            if (!pinned)
-            {
-                axes.Add(new JObject { ["mode"] = "loras", ["vals"] = string.Join("||", second) });
-            }
-            if (mode == "fixed")
-            {
-                input.Set(T2IParamTypes.LoraWeights, ["0.8", "0.5", "0.5", "0.5"]);
-                input.Set(T2IParamTypes.LoraSectionConfinement, ["1", "5", "5", "5"]);
-            }
-            if (mode == "varying")
-            {
-                axes.Add(new JObject { ["mode"] = "loraweights", ["vals"] = "0.5,0.5,0.5||0.7,0.7,0.7" });
-                axes.Add(new JObject { ["mode"] = "lorasectionconfinement", ["vals"] = "5,5,5||0,0,0" });
-            }
-            GridGeneratorExtension.SwarmUIGridData data = new() { PinnedGridLoras = pinned ? 1 : 0, DryRun = true };
-            GridGenCore.Grid grid = GridGenCore.Run(input, axes, data, null, "", "", "", true, false, false, false,
+            GridGeneratorExtension.SwarmUIGridData data = new() { PinnedGridLoras = pinnedCount, DryRun = true };
+            return GridGenCore.Run(input, axes, data, null, "", "", "", true, false, false, false,
                 true, true, "Just Images", "png", null);
-            Assert.That(applied, Has.Count.EqualTo(expectedCells));
-            if (!pinned)
-            {
-                Assert.That(grid.Axes[1].ID, Is.EqualTo("loras_1"));
-                Assert.That(grid.Axes[1].Mode.ID, Is.EqualTo("loras"));
-            }
-            HashSet<string> combinations = [];
-            foreach (T2IParamInput cell in applied)
-            {
-                List<string> names = cell.Get(T2IParamTypes.Loras);
-                List<string> weights = cell.Get(T2IParamTypes.LoraWeights);
-                List<string> tencWeights = cell.Get(T2IParamTypes.LoraTencWeights);
-                List<string> sections = cell.Get(T2IParamTypes.LoraSectionConfinement);
-                Assert.That(names[0], Is.EqualTo("session/lora"));
-                Assert.That(weights[0], Is.EqualTo("0.8"));
-                Assert.That(tencWeights[0], Is.EqualTo("0.7"));
-                Assert.That(sections[0], Is.EqualTo("1"));
-                Assert.That(weights, Has.Count.EqualTo(names.Count));
-                Assert.That(tencWeights, Has.Count.EqualTo(names.Count));
-                Assert.That(sections, Has.Count.EqualTo(names.Count));
-                Assert.That(names.Skip(1).Count(name => name.StartsWith("first/")), Is.EqualTo(1));
-                Assert.That(names.Skip(1).Count(name => name.StartsWith("second/") && name != "second/detail"), Is.EqualTo(1));
-                Assert.That(names.Contains("second/detail"), Is.EqualTo(names.Contains("second/a")));
-                for (int i = 1; i < names.Count; i++)
-                {
-                    Assert.That(tencWeights[i], Is.EqualTo(weights[i]));
-                    if (mode == "varying")
-                    {
-                        Assert.That(weights[i], Is.EqualTo(weights[1]).And.AnyOf("0.5", "0.7"));
-                        Assert.That(sections[i], Is.EqualTo(sections[1]).And.AnyOf("5", "0"));
-                    }
-                    else
-                    {
-                        string expectedWeight = mode == "fixed" ? "0.5" : "1";
-                        Assert.That(weights[i], Is.EqualTo(expectedWeight));
-                        Assert.That(sections[i], Is.EqualTo(mode == "fixed" ? "5" : "0"));
-                    }
-                }
-                combinations.Add(string.Join(",", names) + ":" + weights[1] + ":" + sections[1]);
-            }
-            Assert.That(combinations, Has.Count.EqualTo(expectedCells));
         }
         finally
         {

@@ -170,7 +170,7 @@ await page.waitForFunction(() => document.querySelectorAll('.m-grid-card').lengt
 const axisNames = await page.evaluate(() =>
     [...__sheet().querySelectorAll('.m-grid-card-name')].map(e => e.textContent));
 check('the requested axes are offered, and only those',
-    axisNames.join(',') == 'Preset,LoRAs,LoRAs 2,LoRA Strength,LoRA Section,Prompt Replace,Aspect Ratio,Steps,CFG Scale,Sampler,Scheduler', axisNames.join(','));
+    axisNames.join(',') == 'Preset,LoRAs,LoRA Strength,LoRA Section,LoRAs 2,LoRA 2 Strength,LoRA 2 Section,Prompt Replace,Aspect Ratio,Steps,CFG Scale,Sampler,Scheduler', axisNames.join(','));
 const startState = await page.evaluate(() => ({
     count: __sheet().querySelector('.m-grid-count').textContent,
     disabled: __sheet().querySelector('.m-grid-run').disabled,
@@ -309,7 +309,7 @@ check('multi-value axes are sent, and a one-value axis is a fixed param',
     && !('cfgscale' in byMode) && `${payload.base.cfgscale}` == '4.5',
     JSON.stringify({ axes: payload.axes.map(a => a.mode), cfg: payload.base.cfgscale }));
 check('the LoRA axis is joined with || so a stacked value stays one cell',
-    byMode.loras == 'ill/style_a||ill/style_b', byMode.loras);
+    byMode.loras == 'ill/style_a||ill/style_b' && payload.axes.every(axis => !('loraGroup' in axis)), byMode.loras);
 check('every other axis is joined with a comma',
     byMode.steps == '20,30' && byMode.sampler == 'euler,er_sde',
     JSON.stringify(byMode));
@@ -804,8 +804,50 @@ check('LoRA Strength with no LoRA axis cannot run, and says why',
     state.disabled && state.count == 'Pick a LoRA first.', JSON.stringify(state));
 state = await gridState({ loraconfinement: ['5', '1'] });
 check('LoRA Section with no LoRA axis cannot run either', state.disabled, JSON.stringify(state));
-check('LoRA Section offers the Create tab sections', (await cardOf('LoRA Section')).join(',') == 'Full,Base,Refine',
-    (await cardOf('LoRA Section')).join(','));
+state = await gridState({ loraweights2: ['0.4', '0.8'] });
+check('a second-axis control names LoRAs 2 even when both pickers are empty',
+    state.disabled && state.count == 'Pick from LoRAs 2.', JSON.stringify(state));
+for (const label of ['LoRA Section', 'LoRA 2 Section']) {
+    const sections = await page.evaluate(label => {
+        let card = __gridCard(label);
+        card.open = true;
+        let buttons = [...card.querySelectorAll('.m-grid-option')];
+        let boxes = buttons.map(button => button.getBoundingClientRect());
+        let row = buttons[0].parentElement.getBoundingClientRect();
+        return {
+            labels: buttons.map(button => button.textContent),
+            sameRow: boxes.every(box => box.width > 0 && box.height > 0 && Math.abs(box.top - boxes[0].top) < 1),
+            equalSize: boxes.every(box => Math.abs(box.width - boxes[0].width) < 1 && Math.abs(box.height - boxes[0].height) < 1),
+            fillsRow: Math.abs(boxes[0].left - row.left) < 1 && Math.abs(boxes.at(-1).right - row.right) < 1
+        };
+    }, label);
+    check(`${label} offers the Create tab sections in one full-width row of equal buttons`,
+        sections.labels.join() == 'Full,Base,Refine' && sections.sameRow && sections.equalSize && sections.fillsRow, JSON.stringify(sections));
+}
+for (const [key, other] of [['loraweights', 'loras2'], ['loraconfinement', 'loras2'],
+    ['loraweights2', 'loras'], ['loraconfinement2', 'loras']]) {
+    state = await gridState({ [other]: ['axis/a', 'axis/b'], [key]: ['1'] });
+    check(`${key} cannot run without its own LoRA axis even when the other axis varies`,
+        state.disabled && state.count == (other == 'loras' ? 'Pick from LoRAs 2.' : 'Pick from LoRAs.'), JSON.stringify(state));
+}
+
+await gridState({ loras: ['first/a'], loras2: ['second/a'] });
+const pickedControls = await page.evaluate(() => {
+    let strength = __gridCard('LoRA 2 Strength');
+    [...strength.querySelectorAll('.m-grid-quick-button')].find(button => button.textContent == '0.5').click();
+    strength.querySelector('.m-grid-custom-input').value = '0.6,0.9';
+    strength.querySelector('.m-grid-add-button').click();
+    __gridCard('LoRA 2 Section').querySelectorAll('.m-grid-option')[2].click();
+    return {
+        firstStrength: mGrid.valuesFor('loraweights'), firstSection: mGrid.valuesFor('loraconfinement'),
+        secondStrength: mGrid.valuesFor('loraweights2'), secondSection: mGrid.valuesFor('loraconfinement2'),
+        summary: __gridCard('LoRA 2 Section').querySelector('.m-grid-card-summary').textContent
+    };
+});
+check('second Strength and Section picks stay independent and show the section name',
+    pickedControls.firstStrength.length == 0 && pickedControls.firstSection.length == 0
+    && pickedControls.secondStrength.join() == '0.5,0.6,0.9' && pickedControls.secondSection.join() == '1'
+    && pickedControls.summary == '1: Refine', JSON.stringify(pickedControls));
 
 state = await gridState({ loras: ['ill/style_a'], loraweights: ['0.5', '1'], loraconfinement: ['5', '1'] });
 check('with a LoRA picked, the two LoRA axes multiply', !state.disabled && state.count == '4 images, no combined grid image', JSON.stringify(state));
@@ -854,9 +896,14 @@ check('both pickers search independently and show compact lazy previews on rows 
 
 const firstAxis = ['first/a', 'first/b', 'first/c', 'first/d', 'first/e', 'first/f'];
 const secondAxis = ['second/a', 'second/b', 'second/c'];
-state = await gridState({ loras: firstAxis, loras2: secondAxis, loraweights: ['0.5'], loraconfinement: ['5'] });
+state = await gridState({ loras: firstAxis, loras2: secondAxis, loraweights: ['0.5'], loraconfinement: ['5'],
+    loraweights2: ['1.25'], loraconfinement2: ['1'] });
 check('six LoRAs crossed with three LoRAs count as 18 images',
     !state.disabled && state.count == '18 images, no combined grid image', JSON.stringify(state));
+state = await gridState({ loras: firstAxis, loras2: secondAxis, loraweights: ['0.5', '1'], loraconfinement: ['5', '1'],
+    loraweights2: ['0.25', '0.75'], loraconfinement2: ['0', '1'] });
+check('the sheet multiplies six by three LoRAs and all four independent two-value controls',
+    !state.disabled && state.count == '288 images, no combined grid image', JSON.stringify(state));
 const dualPayload = await page.evaluate(() => {
     let build = mState.buildGenInput;
     let openSocket = mGen.openGenerationSocket;
@@ -879,14 +926,20 @@ const dualPayload = await page.evaluate(() => {
         mGen.openGenerationSocket = openSocket;
     }
 });
-check('the socket payload includes two loras axes and keeps only the unrelated base LoRA',
+/** Compare axes in payload order, including their group, or null for the legacy path. */
+const axisTuples = axes => axes.map(axis => [axis.mode, axis.vals, axis.loraGroup ?? null]);
+const sameAxes = (axes, expected) => JSON.stringify(axisTuples(axes)) == JSON.stringify(expected);
+check('the socket payload groups each LoRA axis with its own controls and keeps only the unrelated base LoRA',
     dualPayload.route == 'GridGenRun' && dualPayload.pinnedGridLoras == 0
-    && dualPayload.gridAxes.length == 2 && dualPayload.gridAxes.every(axis => axis.mode == 'loras')
-    && dualPayload.gridAxes[0].vals == firstAxis.join('||') && dualPayload.gridAxes[1].vals == secondAxis.join('||')
+    && sameAxes(dualPayload.gridAxes, [
+        ['loras', firstAxis.join('||'), 'loras'], ['loras', secondAxis.join('||'), 'loras2'],
+        ['loraweights', '0.5,1', 'loras'], ['lorasectionconfinement', '5,1', 'loras'],
+        ['loraweights', '0.25,0.75', 'loras2'], ['lorasectionconfinement', '0,1', 'loras2']
+    ])
     && dualPayload.baseParams.loras.join() == 'base/keep'
-    && dualPayload.baseParams.loraweights.join() == '0.8,0.5,0.5'
+    && dualPayload.baseParams.loraweights.join() == '0.8'
     && dualPayload.baseParams.loratencweights.join() == '0.7'
-    && dualPayload.baseParams.lorasectionconfinement.join() == '1,5,5', JSON.stringify(dualPayload));
+    && dualPayload.baseParams.lorasectionconfinement.join() == '1', JSON.stringify(dualPayload));
 
 const loraVariants = await page.evaluate(({ firstAxis, secondAxis }) => {
     let build = mState.buildGenInput;
@@ -897,50 +950,161 @@ const loraVariants = await page.evaluate(({ firstAxis, secondAxis }) => {
     };
     try {
         return {
-            pinned: snapshot({ loras: firstAxis, loras2: [secondAxis[0]], loraweights: ['0.5'], loraconfinement: ['5'] }),
+            pinnedSecond: snapshot({ loras: firstAxis, loras2: [secondAxis[0]], loraweights: ['0.5', '0.7'],
+                loraconfinement: ['5'], loraweights2: ['1.25'], loraconfinement2: ['1'] }),
+            pinnedFirst: snapshot({ loras: ['first/a,first/b'], loras2: secondAxis, loraweights: ['0.5'],
+                loraconfinement: ['5'], loraweights2: ['1.25'], loraconfinement2: ['0', '1'] }),
             defaults: snapshot({ loras: firstAxis, loras2: [secondAxis[0]] }),
-            secondOnly: snapshot({ loras2: secondAxis, loraweights: ['0.5'] }),
-            varying: snapshot({ loras: firstAxis, loras2: [secondAxis[0]], loraweights: ['0.5', '0.7'], loraconfinement: ['5', '1'] }),
-            onlyOne: snapshot({ loras2: [secondAxis[0]], loraconfinement: ['5', '1'] })
+            secondOnly: snapshot({ loras2: secondAxis, loraweights2: ['0.5'], loraconfinement2: ['5'] }),
+            varying: snapshot({ loras: firstAxis, loras2: [secondAxis[0]], loraweights: ['0.5', '0.7'],
+                loraconfinement: ['5', '1'], loraweights2: ['1.25', '1.5'], loraconfinement2: ['0', '1'] }),
+            onlyOne: snapshot({ loras2: ['second/a,second/b'], loraconfinement2: ['5', '1'] }),
+            stacks: snapshot({ loras: ['first/a,first/b', 'first/c'], loras2: ['second/a', 'second/b,second/c'],
+                loraweights: ['0.5', '0.75'], loraconfinement2: ['1'] })
         };
     }
     finally {
         mState.buildGenInput = build;
     }
 }, { firstAxis, secondAxis });
-check('a one-choice second axis is pinned and shares fixed Strength and Section with the varying axis',
-    loraVariants.pinned.pinned == 1 && loraVariants.pinned.total == 6 && loraVariants.pinned.axes.length == 1
-    && loraVariants.pinned.base.loras.join() == 'base/keep,second/a'
-    && loraVariants.pinned.base.loraweights.join() == '0.8,0.5,0.5'
-    && loraVariants.pinned.base.lorasectionconfinement.join() == '0,5,5', JSON.stringify(loraVariants.pinned));
-check('a pinned LoRA defaults to Strength 1 when two axes are selected',
-    loraVariants.defaults.base.loraweights.join() == '0.8,1', JSON.stringify(loraVariants.defaults));
+check('a fixed second LoRA pins with its own controls while first Strength varies',
+    loraVariants.pinnedSecond.pinned == 1 && loraVariants.pinnedSecond.total == 12
+    && sameAxes(loraVariants.pinnedSecond.axes, [
+        ['loras', firstAxis.join('||'), 'loras'], ['loraweights', '0.5,0.7', 'loras'], ['lorasectionconfinement', '5', 'loras']
+    ])
+    && loraVariants.pinnedSecond.base.loras.join() == 'base/keep,second/a'
+    && loraVariants.pinnedSecond.base.loraweights.join() == '0.8,1.25'
+    && loraVariants.pinnedSecond.base.lorasectionconfinement.join() == '0,1', JSON.stringify(loraVariants.pinnedSecond));
+check('a fixed first LoRA stack pins every member with its own controls while second Section varies',
+    loraVariants.pinnedFirst.pinned == 2 && loraVariants.pinnedFirst.total == 6
+    && sameAxes(loraVariants.pinnedFirst.axes, [
+        ['loras', secondAxis.join('||'), 'loras2'], ['loraweights', '1.25', 'loras2'], ['lorasectionconfinement', '0,1', 'loras2']
+    ])
+    && loraVariants.pinnedFirst.base.loras.join() == 'base/keep,first/a,first/b'
+    && loraVariants.pinnedFirst.base.loraweights.join() == '0.8,0.5,0.5'
+    && loraVariants.pinnedFirst.base.lorasectionconfinement.join() == '0,5,5', JSON.stringify(loraVariants.pinnedFirst));
+check('omitted controls use defaults and send no control axes',
+    loraVariants.defaults.pinned == 1 && loraVariants.defaults.base.loraweights.join() == '0.8,1'
+    && (loraVariants.defaults.base.lorasectionconfinement ?? []).every(c => c == '0')
+    && sameAxes(loraVariants.defaults.axes, [['loras', firstAxis.join('||'), 'loras']]), JSON.stringify(loraVariants.defaults));
 check('the second axis works on its own, including one LoRA with a varying Section',
     loraVariants.secondOnly.ready && loraVariants.secondOnly.total == 3 && loraVariants.secondOnly.pinned == null
-    && loraVariants.secondOnly.axes[0].vals == secondAxis.join('||')
-    && loraVariants.onlyOne.ready && loraVariants.onlyOne.axes[0].vals == 'second/a'
-    && loraVariants.onlyOne.axes[1].vals == '5,1', JSON.stringify(loraVariants.secondOnly));
-check('varying Strength and Section keep a one-choice LoRA axis in the payload and cover both LoRAs',
-    loraVariants.varying.pinned == 0 && loraVariants.varying.total == 24
-    && loraVariants.varying.axes.map(axis => axis.mode).join() == 'loras,loras,loraweights,lorasectionconfinement'
-    && loraVariants.varying.axes[1].vals == 'second/a'
-    && loraVariants.varying.axes[2].vals == '0.5,0.5||0.7,0.7'
-    && loraVariants.varying.axes[3].vals == '5,5||1,1', JSON.stringify(loraVariants.varying));
+    && sameAxes(loraVariants.secondOnly.axes, [['loras', secondAxis.join('||'), null]])
+    && loraVariants.secondOnly.base.loraweights.join() == '0.8,0.5'
+    && loraVariants.secondOnly.base.lorasectionconfinement.join() == '0,5'
+    && loraVariants.onlyOne.ready && loraVariants.onlyOne.total == 2 && loraVariants.onlyOne.pinned == null
+    && sameAxes(loraVariants.onlyOne.axes, [['loras', 'second/a,second/b||', null],
+        ['lorasectionconfinement', '5,1', null]]), JSON.stringify({ fixed: loraVariants.secondOnly, varying: loraVariants.onlyOne }));
+check('both Strength and Section vary independently and keep a one-choice LoRA axis with its own varying controls',
+    loraVariants.varying.pinned == 0 && loraVariants.varying.total == 96
+    && sameAxes(loraVariants.varying.axes, [
+        ['loras', firstAxis.join('||'), 'loras'], ['loraweights', '0.5,0.7', 'loras'], ['lorasectionconfinement', '5,1', 'loras'],
+        ['loras', 'second/a', 'loras2'], ['loraweights', '1.25,1.5', 'loras2'], ['lorasectionconfinement', '0,1', 'loras2']
+    ]), JSON.stringify(loraVariants.varying));
+check('mixed stack lengths stay in their cells and the control axes carry one scalar per value',
+    loraVariants.stacks.pinned == 0 && loraVariants.stacks.total == 8
+    && loraVariants.stacks.base.loraweights.join() == '0.8'
+    && sameAxes(loraVariants.stacks.axes, [
+        ['loras', 'first/a,first/b||first/c', 'loras'], ['loraweights', '0.5,0.75', 'loras'],
+        ['loras', 'second/a||second/b,second/c', 'loras2'], ['lorasectionconfinement', '1', 'loras2']
+    ]), JSON.stringify(loraVariants.stacks));
 
 const savedLoraAxes = await page.evaluate(() => {
     localStorage.setItem(MGrid.SelectedKey, JSON.stringify({ loras: ['first/a'] }));
     let legacy = new MGrid();
-    mGrid.selected = { loras: ['first/a'], loras2: ['second/b'] };
+    localStorage.setItem(MGrid.SelectedKey, JSON.stringify({ loras2: ['second/b'], loraweights: ['0.5'], loraconfinement: ['1'] }));
+    let legacySecond = new MGrid();
+    localStorage.setItem(MGrid.SelectedKey, JSON.stringify({ loras: ['first/a'], loras2: ['second/b'], loraweights: ['0.5'], loraconfinement: ['1'] }));
+    let legacyBoth = new MGrid();
+    let independent = legacyBoth.selected.loraweights !== legacyBoth.selected.loraweights2
+        && legacyBoth.selected.loraconfinement !== legacyBoth.selected.loraconfinement2;
+    localStorage.setItem(MGrid.SelectedKey, JSON.stringify({ loras: ['first/a'], loras2: ['second/b'], loraweights: ['0.5'],
+        loraconfinement: ['1'], loraweights2: [], loraconfinement2: [] }));
+    let explicitEmpty = new MGrid();
+    mGrid.selected = { loras2: ['second/b'], loraweights: ['0.5', '1'] };
+    mGrid.saveSelected();
+    let orphanBlocked = new MGrid().needsLoraAxis();
+    mGrid.selected = { loras: ['first/a'], loras2: ['second/b'], loraweights: ['0.5'], loraconfinement: ['5'],
+        loraweights2: ['1.25'], loraconfinement2: ['1'] };
     mGrid.saveSelected();
     mGrid.setSectionOpen('loras2', true);
+    mGrid.setSectionOpen('loraweights2', true);
+    mGrid.setSectionOpen('loraconfinement2', true);
     let reloaded = new MGrid();
-    mGrid.setSectionOpen('loras2', false);
-    return { legacy: legacy.selected, reloaded: reloaded.selected, secondOpen: reloaded.isSectionOpen('loras2') };
+    let secondOpen = ['loras2', 'loraweights2', 'loraconfinement2'].every(key => reloaded.isSectionOpen(key));
+    for (let key of ['loras2', 'loraweights2', 'loraconfinement2']) {
+        mGrid.setSectionOpen(key, false);
+    }
+    return { legacy: legacy.selected, legacySecond: legacySecond.selected, legacyBoth: legacyBoth.selected,
+        independent, explicitEmpty: explicitEmpty.selected,
+        reloaded: reloaded.selected, secondOpen, orphanBlocked };
 });
-check('saved selections and section memory load both axes and accept old selections',
+check('new orphaned first controls stay blocked after reload', savedLoraAxes.orphanBlocked);
+check('saved selections and section memory load both axes and their independent controls',
     savedLoraAxes.legacy.loras.join() == 'first/a' && savedLoraAxes.legacy.loras2 == null
     && savedLoraAxes.reloaded.loras.join() == 'first/a' && savedLoraAxes.reloaded.loras2.join() == 'second/b'
+    && savedLoraAxes.reloaded.loraweights.join() == '0.5' && savedLoraAxes.reloaded.loraconfinement.join() == '5'
+    && savedLoraAxes.reloaded.loraweights2.join() == '1.25' && savedLoraAxes.reloaded.loraconfinement2.join() == '1'
     && savedLoraAxes.secondOpen, JSON.stringify(savedLoraAxes));
+check('legacy second-only controls move to the second axis, and legacy dual controls copy to both axes independently',
+    savedLoraAxes.legacySecond.loras2.join() == 'second/b'
+    && (savedLoraAxes.legacySecond.loraweights ?? []).length == 0 && (savedLoraAxes.legacySecond.loraconfinement ?? []).length == 0
+    && savedLoraAxes.legacySecond.loraweights2?.join() == '0.5' && savedLoraAxes.legacySecond.loraconfinement2?.join() == '1'
+    && savedLoraAxes.legacyBoth.loraweights.join() == '0.5' && savedLoraAxes.legacyBoth.loraconfinement.join() == '1'
+    && savedLoraAxes.legacyBoth.loraweights2?.join() == '0.5' && savedLoraAxes.legacyBoth.loraconfinement2?.join() == '1'
+    && savedLoraAxes.independent,
+    JSON.stringify(savedLoraAxes));
+check('explicitly empty second-axis controls remain empty on reload',
+    Array.isArray(savedLoraAxes.explicitEmpty.loraweights2) && savedLoraAxes.explicitEmpty.loraweights2.length == 0
+    && Array.isArray(savedLoraAxes.explicitEmpty.loraconfinement2) && savedLoraAxes.explicitEmpty.loraconfinement2.length == 0,
+    JSON.stringify(savedLoraAxes.explicitEmpty));
+
+const legacyShared = await page.evaluate(() => {
+    localStorage.setItem(MGrid.SelectedKey, JSON.stringify({
+        loras: ['first/a', 'first/b'], loras2: ['second/a', 'second/b', 'second/c'],
+        loraweights: ['0.5', '1'], loraconfinement: ['5', '1']
+    }));
+    let legacy = new MGrid();
+    let snapshot = grid => ({ total: grid.totalImages(), axes: grid.buildAxes(), selected: grid.selected });
+    let initial = snapshot(legacy);
+    legacy.saveSelected();
+    let restored = new MGrid();
+    let persisted = snapshot(restored);
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    restored.open();
+    __gridCard('LoRA 2 Strength').open = true;
+    [...__gridCard('LoRA 2 Strength').querySelectorAll('.m-grid-quick-button')]
+        .find(button => button.textContent == '0.25').click();
+    let strengthEdited = snapshot(restored);
+    __gridCard('LoRA Section').open = true;
+    [...__gridCard('LoRA Section').querySelectorAll('.m-grid-option')]
+        .find(button => button.textContent == 'Full').click();
+    let bothEdited = snapshot(new MGrid());
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    return { initial, persisted, strengthEdited, bothEdited };
+});
+const sharedControls = snapshot => axisTuples(snapshot.axes.filter(axis => axis.mode == 'loraweights' || axis.mode == 'lorasectionconfinement')).sort();
+const sameControls = (snapshot, expected) => JSON.stringify(sharedControls(snapshot)) == JSON.stringify(expected.sort());
+for (const snapshot of [legacyShared.initial, legacyShared.persisted]) {
+    check('legacy dual multi-value controls count once and retain shared group tags',
+        snapshot.total == 24 && sameControls(snapshot, [
+            ['loraweights', '0.5,1', 'both'], ['lorasectionconfinement', '5,1', 'both']
+        ]), JSON.stringify(snapshot));
+}
+check('editing one migrated Strength separates that pair while Section stays shared',
+    legacyShared.strengthEdited.total == 72 && sameControls(legacyShared.strengthEdited, [
+        ['loraweights', '0.5,1', 'loras'], ['loraweights', '0.5,1,0.25', 'loras2'],
+        ['lorasectionconfinement', '5,1', 'both']
+    ]), JSON.stringify(legacyShared.strengthEdited));
+check('editing migrated Section separates that pair too, and the edited axes survive reload',
+    legacyShared.bothEdited.total == 216 && sameControls(legacyShared.bothEdited, [
+        ['loraweights', '0.5,1', 'loras'], ['loraweights', '0.5,1,0.25', 'loras2'],
+        ['lorasectionconfinement', '5,1,0', 'loras'], ['lorasectionconfinement', '5,1', 'loras2']
+    ]), JSON.stringify(legacyShared.bothEdited));
 
 await gridState({ aspectratio: ['1:1', '16:9'] });
 check('the Aspect Ratio axis lists the server values without Custom',
@@ -1183,7 +1347,7 @@ check('the Generate on sheet offers Single and Grid, starting on Single',
 check('choosing Grid is saved and leaves the sheet open to pick a backend',
     sheetModes.active && sheetModes.stored == 'grid' && sheetModes.selectedAfter == 'Grid' && sheetModes.stillOpen, JSON.stringify(sheetModes));
 let mode = await modeState();
-check('Grid mode renames both halves of the button, with the image count', mode.button == 'Run Grid (2)' && mode.target == 'Grid Hub', JSON.stringify(mode));
+check('Grid mode renames both halves of the button, with the image count', mode.button == 'Run Grid (2)' && mode.target == 'Grid Auto', JSON.stringify(mode));
 
 await modeSetup({ steps: ['20', '30'] });
 await page.evaluate(() => mCreate.doGenerate());
@@ -1200,7 +1364,7 @@ check('with nothing saved the button says so, and a tap opens the sheet', mode.b
 await modeSetup({ promptreplace: ['ARTISTS || @a || @b'] });
 await page.evaluate(() => mGrid.setActive(true));
 mode = await modeState();
-check('Grid mode treats a Prompt Replace list as ready', mode.button == 'Run Grid (3)' && mode.target == 'Grid Hub', JSON.stringify(mode));
+check('Grid mode treats a Prompt Replace list as ready', mode.button == 'Run Grid (3)' && mode.target == 'Grid Auto', JSON.stringify(mode));
 await page.evaluate(() => mCreate.doGenerate());
 await page.waitForFunction(() => window.__grid);
 mode = await modeState();
@@ -1225,30 +1389,175 @@ await page.evaluate(() => mCreate.doGenerate());
 mode = await modeState();
 check('an empty prompt is refused with a reason', !mode.grid && mode.toast.includes('Type a prompt'), JSON.stringify(mode));
 
-// The grid must run where the button says. Each cell carries the pin, so a slow reply must not double-start.
+// The grid target belongs to the grid, resolves current IDs, and never carries a stale pin for Auto.
 await modeSetup({ steps: ['20', '30'] });
-const pinned = await page.evaluate(async () => {
+const gridBackends = await page.evaluate(async () => {
     let real = window.genericRequest;
+    let build = mState.buildGenInput;
+    let runGrid = mGen.runGrid;
+    let generate = mGen.generate;
     let calls = 0;
+    let runs = 0;
+    let delay = 0;
+    let controlImage = false;
+    let inventory = (hub, worker, available = true) => ({
+        hub: { id: hub, type: 'comfyui', status: 'running', title: 'Hub GPU', can_load_models: true },
+        proxy: { id: 9, type: 'swarmswarmbackend', status: 'running', title: 'Spoke', can_load_models: false },
+        child: { id: worker, parent: 9, type: 'comfyui', status: available ? 'running' : 'disabled', can_load_models: true },
+        sibling: { id: -98, parent: 9, type: 'comfyui', status: available ? 'running' : 'disabled', can_load_models: true },
+        peer: { id: 10, type: 'swarmswarmbackend', title: 'Peer', can_load_models: false },
+        peerChild: { id: -101, parent: 10, type: 'comfyui', status: 'running', can_load_models: true },
+        offline: { id: 11, type: 'swarmswarmbackend', title: 'Offline', can_load_models: false },
+        offlineChild: { id: -111, parent: 11, type: 'comfyui', status: 'disabled', can_load_models: true },
+        proxyOnly: { id: 12, type: 'swarmswarmbackend', title: 'Unused', can_load_models: false }
+    });
+    let fixtures = inventory(7, -91);
     window.genericRequest = (route, args, callback, depth, onError) => {
         if (route != 'ListBackends') {
             return real(route, args, callback, depth, onError);
         }
         calls++;
-        setTimeout(() => callback({ a: { id: 7, type: 'comfyui', status: 'running', title: 'Hub GPU', can_load_models: true },
-            b: { id: 9, type: 'swarmswarmbackend', status: 'running', title: 'Spoke', can_load_models: true } }), 20);
+        if (delay) {
+            setTimeout(() => callback(fixtures), delay);
+        }
+        else {
+            callback(fixtures);
+        }
     };
-    let runs = 0;
-    let runGrid = mGen.runGrid;
     mGen.runGrid = (base, axes, opts, onSettled) => { runs++; runGrid(base, axes, opts, onSettled); };
-    mCreate.doGenerate();
-    mCreate.doGenerate();
-    await new Promise(resolve => setTimeout(resolve, 150));
-    window.genericRequest = real;
-    mGen.runGrid = runGrid;
-    return { calls, runs, pin: window.__grid && window.__grid.base.exactbackendid };
+    mState.buildGenInput = () => controlImage
+        ? { prompt: 'a cat', exactbackendid: '-555', controlnetimageinput: 'data:image/png;base64,fixture' }
+        : { prompt: 'a cat', exactbackendid: '404' };
+    let closeSheets = () => {
+        for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+            elem.remove();
+        }
+    };
+    let label = () => mCreate.genTargetLabel.textContent;
+    let select = () => mGrid.sheetContent.querySelector('select.m-grid-backend');
+    let choose = name => {
+        let control = select();
+        control.value = [...control.options].find(option => option.textContent == name).value;
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    let run = async (doubleTap = false) => {
+        let before = { calls, runs };
+        window.__grid = null;
+        delay = 20;
+        mCreate.doGenerate();
+        if (doubleTap) {
+            mCreate.doGenerate();
+        }
+        await new Promise(resolve => setTimeout(resolve, 150));
+        delay = 0;
+        let base = window.__grid?.base;
+        return { calls: calls - before.calls, runs: runs - before.runs,
+            sent: !!base, pinned: !!base && Object.hasOwn(base, 'exactbackendid'), pin: base?.exactbackendid,
+            toast: document.querySelector('.m-toast')?.textContent, warning: document.querySelector('.m-toast')?.classList.contains('m-toast-warn') };
+    };
+    try {
+        mState.backendTargets = [{ kind: 'remote', parent: '99', label: 'Stale', id: '-99', usable: true }];
+        let beforeOpen = calls;
+        mGrid.open();
+        let control = select();
+        let seed = mGrid.sheetContent.querySelector('.m-grid-seed-chip');
+        let backendBox = control.getBoundingClientRect();
+        let seedBox = seed.getBoundingClientRect();
+        let opened = {
+            calls: calls - beforeOpen, options: [...control.options].map(option => option.textContent),
+            selected: control.selectedOptions[0].textContent, backend: mGrid.backend, label: label(),
+            row: backendBox.width > 0 && backendBox.right <= seedBox.left + 1
+                && Math.abs(backendBox.top - seedBox.top) < 1 && Math.abs(backendBox.height - seedBox.height) < 1,
+            adjacent: control.nextElementSibling == seed,
+            key: MGrid.BackendKey
+        };
+        let auto = await run();
+        let socket = mGen.openGenerationSocket;
+        try {
+            mGen.openGenerationSocket = (route, data) => {
+                auto.wire = { route, pinned: Object.hasOwn(data.baseParams, 'exactbackendid') };
+            };
+            window.__realRunGrid(window.__grid.base, window.__grid.axes, window.__grid.opts);
+        }
+        finally {
+            mGen.openGenerationSocket = socket;
+        }
+        choose('Hub');
+        let hubSelected = { backend: mGrid.backend, label: label() };
+        fixtures = inventory(17, -91);
+        let hub = await run(true);
+        choose('Spoke');
+        let remoteSelected = {
+            backend: mGrid.backend, label: label(), stored: JSON.parse(localStorage.getItem(MGrid.BackendKey)),
+            restored: new MGrid().backend
+        };
+        closeSheets();
+        mGrid.open();
+        remoteSelected.reopened = select().selectedOptions[0].textContent;
+        mCreate.openGenTargetSheet();
+        [...__sheet().querySelectorAll('.m-model-result')].find(row => row.querySelector('.m-model-name')?.textContent == 'Peer').click();
+        let singleSelected = { target: mState.genTarget, grid: mGrid.backend, label: label() };
+        fixtures = inventory(17, -93);
+        let remote = await run();
+        fixtures = inventory(17, -93, false);
+        let unavailable = await run();
+        let preference = { backend: mGrid.backend, stored: JSON.parse(localStorage.getItem(MGrid.BackendKey)) };
+        closeSheets();
+        mGrid.open();
+        choose('Hub');
+        controlImage = true;
+        let controlPinned = await run();
+        controlImage = false;
+        mGrid.setActive(false);
+        let singleLabel = label();
+        let singleInput;
+        mGen.generate = (input, onSettled) => { singleInput = input; onSettled(); };
+        mCreate.doGenerate();
+        return { opened, auto, hubSelected, hub, remoteSelected, singleSelected, remote, unavailable, preference,
+            controlPinned, singleLabel, singlePin: singleInput?.exactbackendid };
+    }
+    finally {
+        window.genericRequest = real;
+        mState.buildGenInput = build;
+        mGen.runGrid = runGrid;
+        mGen.generate = generate;
+        mState.genTarget = { kind: 'local' };
+        closeSheets();
+        mGrid.reset();
+        mGrid.setActive(true);
+    }
 });
-check('a double tap starts one grid, pinned to the chosen backend', pinned.calls == 1 && pinned.runs == 1 && `${pinned.pin}` == '7', JSON.stringify(pinned));
+const isBackend = (actual, kind, parent) => actual?.kind == kind
+    && (kind != 'remote' ? Object.keys(actual).length == 1 : typeof actual.parent == 'string' && actual.parent == parent
+        && Object.keys(actual).length == 2);
+check('opening refreshes unique usable backend choices, with Auto left of Random Seed on the same row',
+    gridBackends.opened.calls == 1 && gridBackends.opened.options.join() == 'Auto,Hub,Spoke,Peer'
+    && gridBackends.opened.selected == 'Auto' && gridBackends.opened.label == 'Grid Auto'
+    && isBackend(gridBackends.opened.backend, 'auto') && gridBackends.opened.row && gridBackends.opened.adjacent
+    && gridBackends.opened.key == 'm_client_grid_backend', JSON.stringify(gridBackends.opened));
+check('Auto refreshes the backend list at send and omits exactbackendid even on stale input',
+    gridBackends.auto.calls == 1 && gridBackends.auto.runs == 1 && gridBackends.auto.sent && !gridBackends.auto.pinned
+    && gridBackends.auto.wire.route == 'GridGenRun' && !gridBackends.auto.wire.pinned,
+    JSON.stringify(gridBackends.auto));
+check('a double tap runs one Hub grid using the refreshed local ID',
+    isBackend(gridBackends.hubSelected.backend, 'local') && gridBackends.hubSelected.label == 'Grid Hub'
+    && gridBackends.hub.calls == 1 && gridBackends.hub.runs == 1 && `${gridBackends.hub.pin}` == '17', JSON.stringify(gridBackends.hub));
+check('the selected remote persists its parent ID and resolves the new worker ID at send',
+    isBackend(gridBackends.remoteSelected.backend, 'remote', '9') && gridBackends.remoteSelected.label == 'Grid Spoke'
+    && isBackend(gridBackends.remoteSelected.stored, 'remote', '9') && isBackend(gridBackends.remoteSelected.restored, 'remote', '9')
+    && gridBackends.remoteSelected.reopened == 'Spoke'
+    && gridBackends.remote.calls == 1 && gridBackends.remote.runs == 1 && `${gridBackends.remote.pin}` == '-93',
+    JSON.stringify({ selected: gridBackends.remoteSelected, remote: gridBackends.remote }));
+check('Generate on still selects the single-generation backend independently, including while in Grid mode',
+    isBackend(gridBackends.singleSelected.target, 'remote', '10') && isBackend(gridBackends.singleSelected.grid, 'remote', '9')
+    && gridBackends.singleSelected.label == 'Grid Spoke' && gridBackends.singleLabel == 'Peer' && `${gridBackends.singlePin}` == '-101',
+    JSON.stringify(gridBackends.singleSelected));
+check('an unavailable grid backend falls back to Auto with a warning and keeps its saved preference',
+    gridBackends.unavailable.sent && !gridBackends.unavailable.pinned && gridBackends.unavailable.warning
+    && gridBackends.unavailable.toast.includes('Auto') && isBackend(gridBackends.preference.backend, 'remote', '9')
+    && isBackend(gridBackends.preference.stored, 'remote', '9'), JSON.stringify(gridBackends.unavailable));
+check('a prepared control image keeps its own backend pin',
+    gridBackends.controlPinned.sent && `${gridBackends.controlPinned.pin}` == '-555', JSON.stringify(gridBackends.controlPinned));
 
 // Saved values come back after a reload, and a damaged entry cannot break the page.
 const saved = await page.evaluate(() => {
@@ -1321,7 +1630,7 @@ const sectionStart = await page.evaluate(() => {
     };
 });
 check('grid sections start collapsed, with a chevron on every header',
-    sectionStart.count == 11 && sectionStart.chevrons == 11 && sectionStart.allClosed
+    sectionStart.count == axisNames.length && sectionStart.chevrons == axisNames.length && sectionStart.allClosed
     && (sectionStart.markerHidden == 'none' || sectionStart.markerHidden == '""' || sectionStart.markerHidden == ''),
     JSON.stringify(sectionStart));
 check('a section header toggles only that section, and the chevron changes',
@@ -1348,16 +1657,21 @@ const gridReset = await page.evaluate(() => {
     localStorage.setItem('models_LoRA_sort_by', 'Name');
     mState.params.prompt = 'a cat';
     mState.params.filenameprefix = 'keep-prefix';
-    mGrid.selected = { steps: ['20', '30'], promptreplace: ['cat', 'dog'], loras2: ['ill/style_a', 'ill/style_b'] };
+    mGrid.selected = { steps: ['20', '30'], promptreplace: ['cat', 'dog'], loras2: ['ill/style_a', 'ill/style_b'],
+        loraweights2: ['0.5'], loraconfinement2: ['1'] };
     mGrid.saveSelected();
     localStorage.setItem('m_client_grid_rows', '3');
     localStorage.setItem('m_client_grid_composite', '1');
     localStorage.setItem('m_client_grid_random_seed', '1');
+    mGrid.backend = { kind: 'local' };
+    localStorage.setItem(MGrid.BackendKey, JSON.stringify(mGrid.backend));
     mGrid.setActive(true);
     mGrid.openSections = { steps: true, cfgscale: true };
     mGrid.setSectionOpen('steps', true);
     mGrid.setSectionOpen('cfgscale', true);
     mGrid.setSectionOpen('loras2', true);
+    mGrid.setSectionOpen('loraweights2', true);
+    mGrid.setSectionOpen('loraconfinement2', true);
     mCreate.renderGenTarget();
     let before = { button: mCreate.genButton.textContent, target: mCreate.genTargetLabel.textContent };
     mCreate.openGenTargetSheet();
@@ -1381,6 +1695,9 @@ const gridReset = await page.evaluate(() => {
         storedComposite: localStorage.getItem('m_client_grid_composite'),
         storedSeed: localStorage.getItem('m_client_grid_random_seed'),
         storedOpen: localStorage.getItem('m_client_grid_open'),
+        backend: mGrid.backend,
+        storedBackend: localStorage.getItem(MGrid.BackendKey),
+        selectedBackend: sheet.querySelector('select.m-grid-backend').selectedOptions[0].textContent,
         haptics: localStorage.getItem('m_client_haptics'),
         sort: localStorage.getItem('m_client_img_sort'),
         resolved: localStorage.getItem('m_client_resolved_collapsed'),
@@ -1398,12 +1715,13 @@ const gridReset = await page.evaluate(() => {
         modeAfter: modeButtons.filter(button => button.classList.contains('m-selected')).map(button => button.textContent).join(',')
     };
 });
-check('resetParams clears grid axes, mode, rows, seed, and open sections from memory and storage',
+check('resetParams clears grid axes, mode, rows, seed, backend and open sections from memory and storage',
     Object.keys(gridReset.selected).length == 0 && gridReset.active == false
     && Object.keys(gridReset.open).length == 0
     && gridReset.storedSelected == null && gridReset.storedMode == null
     && gridReset.storedRows == null && gridReset.storedComposite == null
-    && gridReset.storedSeed == null && gridReset.storedOpen == null, JSON.stringify(gridReset));
+    && gridReset.storedSeed == null && gridReset.storedOpen == null
+    && isBackend(gridReset.backend, 'auto') && gridReset.storedBackend == null && gridReset.selectedBackend == 'Auto', JSON.stringify(gridReset));
 check('resetParams leaves the filename prefix and non-grid client prefs',
     gridReset.prefix == 'keep-prefix' && gridReset.prompt == ''
     && gridReset.haptics == 'off' && gridReset.sort == 'Name A-Z'
@@ -1631,16 +1949,18 @@ const quickWidths = await page.evaluate(() => {
     }
     mGrid.selected = {};
     mGrid.open();
-    let card = [...__sheet().querySelectorAll('.m-grid-card')]
-        .find(item => item.querySelector('.m-grid-card-name').textContent == 'LoRA Strength');
-    card.open = true;
-    let widths = [...card.querySelectorAll('.m-grid-quick-button')].map(button => button.getBoundingClientRect().width);
-    let min = Math.min(...widths);
-    let max = Math.max(...widths);
-    return { widths, span: max - min, count: widths.length };
+    return ['LoRA Strength', 'LoRA 2 Strength'].map(label => {
+        let card = __gridCard(label);
+        card.open = true;
+        let buttons = [...card.querySelectorAll('.m-grid-quick-button')];
+        let widths = buttons.map(button => button.getBoundingClientRect().width);
+        let span = Math.max(...widths) - Math.min(...widths);
+        return { widths, span, values: buttons.map(button => button.textContent) };
+    });
 });
-check('LoRA Strength quick-pick buttons are the same width',
-    quickWidths.count == 6 && quickWidths.span <= 1 && quickWidths.widths.every(width => width > 20),
+check('both LoRA Strength cards offer the same quick-pick values with equal button widths',
+    quickWidths.every(row => row.values.join() == '0.25,0.4,0.5,0.7,0.8,1,1.25,1.5'
+        && row.span <= 1 && row.widths.every(width => width > 20)),
     JSON.stringify(quickWidths));
 
 // ---- A mouse hold opens the grid sheet. A short click still generates, once. ----

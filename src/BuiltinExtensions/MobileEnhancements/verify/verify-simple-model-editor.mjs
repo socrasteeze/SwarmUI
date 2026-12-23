@@ -5,10 +5,12 @@ import { strict as assert } from 'node:assert';
 
 let asset = name => readFileSync(new URL(`../Assets/m/${name}`, import.meta.url), 'utf8');
 let index = asset('index.html');
-let versions = [...index.matchAll(/\/Assets\/m\/m_[^"]+\.js\?vary=\[VARY\]-(simple-\d+)/g)];
-assert.ok(versions.length && versions.every(match => match[1] == 'simple-8'));
-assert.ok(index.includes('m.css?vary=[VARY]-simple-8'));
-console.log('PASS  Simple assets use simple-8');
+let assets = [...index.matchAll(/\/Assets\/m\/([^"]+)/g)].map(match => match[1]);
+assert.ok(assets.some(asset => asset.startsWith('m.css?')) && assets.some(asset => asset.includes('.js?')));
+for (let asset of assets) {
+    assert.ok(asset.endsWith('?vary=[VARY]-simple-9'), asset);
+}
+console.log('PASS  Simple assets use simple-9');
 
 let browser = await chromium.launch(process.env.SWARM_CHROMIUM ? { executablePath: process.env.SWARM_CHROMIUM } : {});
 try {
