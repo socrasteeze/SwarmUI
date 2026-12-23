@@ -131,6 +131,12 @@ public class T2IParamSet
         return false;
     }
 
+    /// <summary>Splits a comma-separated or validated list parameter value into ordered entries.</summary>
+    internal static string[] SplitListValue(string value)
+    {
+        return value.Split(value.Contains("\n|||\n") ? "\n|||\n" : ",", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
     /// <summary>Sets the value of an input parameter to a given plaintext input. Will run the 'Clean' call if needed.</summary>
     public void Set(T2IParamType param, string val)
     {
@@ -217,7 +223,7 @@ public class T2IParamSet
             T2IParamDataType.IMAGE => imageFor(val),
             T2IParamDataType.IMAGE_LIST => val.Split(val.Contains("\n|||\n") ? "\n|||\n" : "|").Select(v => imageFor(v) as Image).ToList(),
             T2IParamDataType.MODEL => getModel(val),
-            T2IParamDataType.LIST => val.Split(val.Contains("\n|||\n") ? "\n|||\n" : ",", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+            T2IParamDataType.LIST => SplitListValue(val).ToList(),
             T2IParamDataType.AUDIO => audioFor(val),
             T2IParamDataType.AUDIO_LIST => val.Split(val.Contains("\n|||\n") ? "\n|||\n" : "|").Select(audioFor).ToList(),
             T2IParamDataType.VIDEO => videoFor(val),

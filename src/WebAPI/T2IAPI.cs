@@ -242,6 +242,7 @@ public static class T2IAPI
                 Logs.Warning($"T2I image request from user {session.User.UserID} had request parameter '{key}', but that parameter is unrecognized, skipping...");
             }
         }
+        user_input.CaptureLoaderLoras();
         if (rawInput.TryGetValue("presets", out JToken presets) && presets.Any())
         {
             List<string> outputRoots = [];

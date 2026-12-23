@@ -547,6 +547,7 @@ public class GridGeneratorExtension : Extension
     /// <param name="normalizeLoras">Read validated multi-LoRA cells as separate model names.</param>
     public static void ApplyCommaStackable(T2IParamInput param, Dictionary<T2IParamType, List<string>> stackable, bool normalizeLoras = false)
     {
+        param.CaptureLoaderLoras();
         int baseLoraCount = 0;
         if (param.TryGetRaw(T2IParamTypes.Loras.Type, out object loraRaw))
         {
@@ -690,8 +691,7 @@ public class GridGeneratorExtension : Extension
         {
             return [];
         }
-        string separator = text.Contains("\n|||\n") ? "\n|||\n" : ",";
-        return [.. text.Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        return [.. T2IParamSet.SplitListValue(text)];
     }
 
     public class GridCallData

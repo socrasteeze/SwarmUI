@@ -134,6 +134,23 @@ public class T2IParamInput
     /// <summary>Indices in the LoRA parameter lists that are dynamically applied by prompt conditioning hooks.</summary>
     public List<int> DynamicLoraIndices = [];
 
+    /// <summary>The submitted LoRA names in loader order. The read-only snapshot is shared by input clones.</summary>
+    private IReadOnlyList<string> LoaderLoraSnapshot;
+
+    /// <summary>The loader LoRAs used by the trigger prompt tag.</summary>
+    internal IReadOnlyList<string> LoaderLoras => LoaderLoraSnapshot ?? [];
+
+    /// <summary>Records the loader LoRAs once, before presets, grid axes, or prompt tags change the active list.</summary>
+    internal void CaptureLoaderLoras()
+    {
+        LoaderLoraSnapshot ??= InternalSet.GetRaw(T2IParamTypes.Loras.Type) switch
+        {
+            List<string> names => [.. names],
+            string names => [.. T2IParamSet.SplitListValue(names)],
+            _ => []
+        };
+    }
+
     /// <summary>A set of feature flags required for this input.</summary>
     public HashSet<string> RequiredFlags = [];
 

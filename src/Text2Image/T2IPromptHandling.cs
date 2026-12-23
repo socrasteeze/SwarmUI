@@ -634,12 +634,6 @@ public class T2IPromptHandling
                 tencWeights.Add((double.IsNaN(tencStrength) ? strength : tencStrength).ToString());
                 context.Input.Set(T2IParamTypes.LoraTencWeights, tencWeights);
             }
-            string trigger = loraModel?.Metadata?.TriggerPhrase;
-            if (!string.IsNullOrWhiteSpace(trigger))
-            {
-                context.TriggerPhraseExtra += $"{trigger}, ";
-                Logs.Verbose($"TriggerPhraseExtra is now {context.TriggerPhraseExtra}");
-            }
             if (confinements is null)
             {
                 confinements = [];
@@ -769,23 +763,17 @@ public class T2IPromptHandling
         PromptTagBasicProcessors["trigger"] = (data, context) =>
         {
             List<string> phrases = [];
-            void add(string str)
-            {
-                if (!string.IsNullOrWhiteSpace(str))
-                {
-                    phrases.Add(str);
-                }
-            }
-            add(context.Input.Get(T2IParamTypes.Model)?.Metadata?.TriggerPhrase);
-            if (context.Input.TryGet(T2IParamTypes.Loras, out List<string> loras))
+            IReadOnlyList<string> loras = context.Input.LoaderLoras;
+            if (loras.Count > 0)
             {
                 context.Loras ??= [.. Program.T2IModelSets["LoRA"].ListModelNamesFor(context.Input.SourceSession)];
                 foreach (string lora in loras)
                 {
                     string matched = T2IParamTypes.GetBestModelInList(lora, context.Loras);
-                    if (matched is not null)
+                    string phrase = matched is null ? null : Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase;
+                    if (!string.IsNullOrWhiteSpace(phrase))
                     {
-                        add(Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase.Replace(';', ','));
+                        phrases.Add(phrase.Replace(';', ','));
                     }
                 }
             }
@@ -833,6 +821,7 @@ public class T2IPromptHandling
         {
             return null;
         }
+        context.Input?.CaptureLoaderLoras();
         string addBefore = "", addAfter = "";
         int baseSectionId = context.SectionID;
         void processSet(Dictionary<string, Func<string, PromptTagContext, string>> set, int setId)
