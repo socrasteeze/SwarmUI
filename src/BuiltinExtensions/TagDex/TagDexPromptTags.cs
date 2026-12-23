@@ -60,7 +60,7 @@ public static class TagDexPromptTags
         if (kind == TagDexKind.Character)
         {
             string name = EscapeParens(TagDexNames.Humanize(entry.Name));
-            return string.IsNullOrWhiteSpace(entry.CoreTags) ? name : $"{name}, {entry.CoreTags}";
+            return string.IsNullOrWhiteSpace(entry.CoreTags) ? name : $"{name}, {EscapeParens(entry.CoreTags)}";
         }
         return EscapeParens(entry.Trigger);
     }

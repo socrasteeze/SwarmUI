@@ -42,6 +42,23 @@ public class TagDexPromptTagsTests
         Assert.That(TagDexPromptTags.Format(saber, TagDexKind.Character), Is.EqualTo(@"saber \(fate\), 1girl, green eyes, blonde hair, ahoge"));
     }
 
+    /// <summary>Core tags escape bare parentheses and preserve existing escapes.</summary>
+    [TestCase("x (league of legends)")]
+    [TestCase(@"x \(league of legends\)")]
+    public void CharacterFormatEscapesCoreTagParens(string coreTag)
+    {
+        TagDexEntry entry = Entry("sample_character", $"1girl, {coreTag}");
+        Assert.That(TagDexPromptTags.Format(entry, TagDexKind.Character), Is.EqualTo(@"sample character, 1girl, x \(league of legends\)"));
+    }
+
+    /// <summary>Thumbnail text escapes bare parentheses and preserves escapes and embedded prompt tags.</summary>
+    [Test]
+    public void ThumbnailPromptEscapingPreservesLoRAReferences()
+    {
+        string text = @"<lora:folder/sample (v2):0.8>, x (league of legends), star \(symbol\)";
+        Assert.That(TagDexExtension.EscapeThumbnailPromptParens(text), Is.EqualTo(@"<lora:folder/sample (v2):0.8>, x \(league of legends\), star \(symbol\)"));
+    }
+
     /// <summary>Already-escaped triggers (anima_styles) are not double-escaped; meta artists are excluded.</summary>
     [Test]
     public void ArtistFormatAndExclusions()
