@@ -23,7 +23,7 @@ Use `LoRAs` and `LoRAs 2` to try every combination. Each cell adds one selection
 | Picker | Strength | Section |
 | --- | --- | --- |
 | LoRAs | LoRA Weights | LoRA Section Confinement |
-| LoRAs 2 | LoRAs 2 Strength | LoRAs 2 Section |
+| LoRAs 2 | LoRAs 2 Weights | LoRAs 2 Section |
 
 Use commas to separate choices. To stack several LoRAs in one choice, separate the choices with `||`. For example, `Ink, Wash || Chalk` pairs either the Ink and Wash stack or Chalk alone with each selection from the other picker. End a single stack with `||` to keep it together.
 

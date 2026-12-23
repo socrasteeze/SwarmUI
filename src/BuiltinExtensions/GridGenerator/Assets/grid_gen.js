@@ -6,11 +6,12 @@ class GridGenClass {
     settingsDiv = null;
     lastAxisId = 0;
     popover = null;
+    popoverInput = null;
     searchRevision = 0;
     loraCompatLookup = null;
     excludedParams = ['images', 'batchsize', 'refinersavebeforerefine'];
     inputFilesCache = null;
-    secondLoraAxes = { loras: 'LoRAs 2', loraweights: 'LoRAs 2 Strength', lorasectionconfinement: 'LoRAs 2 Section' };
+    secondLoraAxes = { loras: 'LoRAs 2', loraweights: 'LoRAs 2 Weights', lorasectionconfinement: 'LoRAs 2 Section' };
 
     /** Resolve virtual second-picker axis IDs to their real parameter IDs. */
     realAxisMode(mode) {
@@ -157,11 +158,41 @@ class GridGenClass {
 
     /** Clear the shared axis search popover before replacing its rows. */
     closeSearchPopover() {
+        this.popoverInput = null;
         if (this.popover) {
             hidePopover('grid_search');
             this.popover.remove();
             this.popover = null;
         }
+    }
+
+    /** Keep the search popover aligned with the visible part of its input. */
+    positionSearchPopover() {
+        if (this.popover?.dataset.visible != 'true') {
+            return;
+        }
+        let input = this.popoverInput;
+        if (!input?.isConnected || getComputedStyle(input).visibility != 'visible') {
+            this.closeSearchPopover();
+            return;
+        }
+        let rect = input.getBoundingClientRect();
+        let viewportWidth = document.documentElement.clientWidth;
+        let viewportHeight = document.documentElement.clientHeight;
+        let left = Math.max(0, rect.left);
+        let width = Math.min(rect.right, viewportWidth) - left;
+        if (width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= viewportHeight) {
+            this.closeSearchPopover();
+            return;
+        }
+        this.popover.style.width = `${width}px`;
+        this.popover.style.left = `${left}px`;
+        let height = this.popover.getBoundingClientRect().height;
+        let top = rect.bottom + 6;
+        if (top + height > viewportHeight) {
+            top = rect.top - height - 6;
+        }
+        this.popover.style.top = `${Math.max(0, Math.min(top, viewportHeight - height))}px`;
     }
 
     addAxis() {
@@ -329,6 +360,7 @@ class GridGenClass {
                             let button = createDiv(null, (isFirst ? 'sui_popover_model_button_selected ' : '') + 'sui_popover_model_button');
                             isFirst = false;
                             button.innerText = val;
+                            button.title = val;
                             if (isLora) {
                                 button.classList.add('grid-gen-lora-row');
                             }
@@ -344,9 +376,11 @@ class GridGenClass {
                         if (previews) {
                             this.addLoraPreviews(this.popover, previews);
                         }
-                        this.mainDiv.appendChild(this.popover);
-                        let rect = inputBox.getBoundingClientRect();
-                        showPopover('grid_search', rect.x, rect.y + inputBox.offsetHeight + 6);
+                        document.body.appendChild(this.popover);
+                        this.popoverInput = inputBox;
+                        // The shared helper clears its measurement width. Apply the input bounds after it returns.
+                        showPopover('grid_search', 0, 0);
+                        this.positionSearchPopover();
                     };
                     let compat = isLora ? this.getLoraSearchCompat() : '';
                     if (compat) {
@@ -385,8 +419,8 @@ class GridGenClass {
         let popoverSelected = () => this.popover?.getElementsByClassName('sui_popover_model_button_selected')[0];
         let popoverScrollFix = () => {
             let selected = popoverSelected();
-            if (selected.offsetTop + selected.offsetHeight > this.popover.scrollTop + this.popover.offsetHeight) {
-                this.popover.scrollTop = selected.offsetTop + selected.offsetHeight - this.popover.offsetHeight + 6;
+            if (selected.offsetTop + selected.offsetHeight > this.popover.scrollTop + this.popover.clientHeight) {
+                this.popover.scrollTop = selected.offsetTop + selected.offsetHeight - this.popover.clientHeight + 6;
             }
             else if (selected.offsetTop < this.popover.scrollTop) {
                 this.popover.scrollTop = selected.offsetTop;
@@ -632,6 +666,12 @@ class GridGenClass {
     }
 
     register() {
+        window.addEventListener('resize', () => this.positionSearchPopover());
+        window.addEventListener('scroll', e => {
+            if (e.target != this.popover) {
+                this.positionSearchPopover();
+            }
+        }, true);
         this.mainDiv = registerNewTool('grid_generator', 'Grid Generator', 'Generate Grid', () => this.doGenWrapper());
         this.axisDiv = createDiv('grid-gen-axis-area', 'grid-gen-axis-area');
         this.settingsDiv = createDiv('grid-gen-settings-area', 'grid-gen-settings-area');
@@ -769,7 +809,7 @@ class GridGenClass {
             for (let axis of data.axes) {
                 let wrapper = this.listAxes()[this.listAxes().length - 1];
                 let selector = wrapper.getElementsByClassName('grid-gen-selector')[0];
-                selector.value = axis.mode;
+                selector.value = typeof axis.mode == 'string' && axis.mode.toLowerCase() == 'loras 2 strength' ? 'loraweights2' : axis.mode;
                 triggerChangeFor(selector);
                 let input = wrapper.getElementsByClassName('grid-gen-axis-input')[0];
                 input.innerText = axis.values;
