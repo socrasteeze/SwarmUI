@@ -7,6 +7,7 @@ using SwarmUI.Builtin_TagDexExtension;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
+using System.Text.RegularExpressions;
 
 namespace SwarmUI.Text2Image;
 
@@ -563,10 +564,171 @@ public class T2IParamInput
     /// <summary>Special utility to process prompt inputs before the request is executed (to parse wildcards, embeddings, etc).</summary>
     public void PreparsePromptLikes()
     {
+        string positive = Get(T2IParamTypes.Prompt);
+        string negative = Get(T2IParamTypes.NegativePrompt);
         T2IPromptHandling.PromptTagContext posContext = new() { Input = this, Param = T2IParamTypes.Prompt.Type.ID };
         InternalSet.ValuesInput["prompt"] = ProcessPromptLike(T2IParamTypes.Prompt, posContext);
+        // An inline preset in the positive prompt can edit the negative prompt before its turn.
+        if (negative is not null && negative != Get(T2IParamTypes.NegativePrompt))
+        {
+            ExtraMeta.TryAdd("original_negativeprompt", negative);
+        }
         T2IPromptHandling.PromptTagContext negContext = new() { Input = this, Param = T2IParamTypes.Prompt.Type.ID, Variables = posContext.Variables, Macros = posContext.Macros };
         InternalSet.ValuesInput["negativeprompt"] = ProcessPromptLike(T2IParamTypes.NegativePrompt, negContext);
+        dedupeStoredPrompt("prompt", positive);
+        dedupeStoredPrompt("negativeprompt", negative);
+
+        void dedupeStoredPrompt(string key, string original)
+        {
+            string final = DedupePrompt((string)InternalSet.ValuesInput[key]);
+            InternalSet.ValuesInput[key] = final;
+            if (original is not null && final != original)
+            {
+                ExtraMeta.TryAdd($"original_{key}", original);
+            }
+        }
+    }
+
+    /// <summary>Removes empty and duplicate comma-separated entries from each expanded prompt section while retaining prompt syntax.</summary>
+    public static string DedupePrompt(string prompt)
+    {
+        if (string.IsNullOrEmpty(prompt) || !prompt.Contains(','))
+        {
+            return prompt;
+        }
+        StringBuilder result = null;
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        Stack<char> brackets = new();
+        int sectionStart = 0, entryStart = 0, tagStart = 0, tagDepth = 0;
+        int copyFrom = 0, keptEnd = 0;
+        bool skipping = false, protectedEntry = false;
+
+        // Copy unchanged runs verbatim. Only rebuild the separator spanning discarded entries.
+        void finishEntry(int end, bool sectionEnd = false)
+        {
+            if (sectionEnd && entryStart == sectionStart)
+            {
+                protectedEntry = false;
+                return;
+            }
+            ReadOnlySpan<char> entry = prompt.AsSpan(entryStart, end - entryStart);
+            ReadOnlySpan<char> text = entry.Trim();
+            bool keep = !text.IsEmpty && (protectedEntry || Regex.IsMatch(text, @"\b(?:BREAK|AND)\b")
+                || seen.Add(Regex.Replace(text.ToString(), @"[\s_]+", " ").Trim()));
+            protectedEntry = false;
+            if (!keep)
+            {
+                skipping = true;
+            }
+            if (skipping && (keep || sectionEnd))
+            {
+                result ??= new(prompt.Length);
+                result.Append(prompt, copyFrom, keptEnd - copyFrom);
+                copyFrom = keep ? end - entry.TrimStart().Length : end;
+                AppendPromptDedupeGap(result, prompt.AsSpan(keptEnd, copyFrom - keptEnd), keptEnd == sectionStart, !keep, copyFrom == prompt.Length);
+                skipping = false;
+            }
+            if (keep)
+            {
+                keptEnd = entryStart + entry.TrimEnd().Length;
+            }
+        }
+        for (int i = 0; i < prompt.Length; i++)
+        {
+            char c = prompt[i];
+            if (c == '\\' && i + 1 < prompt.Length)
+            {
+                i++;
+                continue;
+            }
+            if (c == '\0' && prompt.AsSpan(i).StartsWith("\0swarmembed", StringComparison.Ordinal))
+            {
+                protectedEntry |= tagDepth == 0;
+                int embedEnd = prompt.IndexOf("\0end", i + 1, StringComparison.Ordinal);
+                i = embedEnd < 0 ? prompt.Length - 1 : embedEnd + "\0end".Length - 1;
+                continue;
+            }
+            if (c == '<')
+            {
+                if (tagDepth++ == 0)
+                {
+                    tagStart = i;
+                }
+                continue;
+            }
+            if (tagDepth > 0)
+            {
+                if (c == '>' && --tagDepth == 0)
+                {
+                    string tag = prompt[tagStart..(i + 1)];
+                    if (brackets.Count == 0 && IsPromptSectionTag(tag))
+                    {
+                        finishEntry(tagStart, true);
+                        seen.Clear();
+                        sectionStart = entryStart = keptEnd = i + 1;
+                    }
+                    else
+                    {
+                        protectedEntry = true;
+                    }
+                }
+                continue;
+            }
+            if (c is '(' or '[' or '{')
+            {
+                brackets.Push(c == '(' ? ')' : c == '[' ? ']' : '}');
+            }
+            else if (brackets.TryPeek(out char close) && c == close)
+            {
+                brackets.Pop();
+            }
+            else if ((c == '|' || c == ':') && brackets.Contains(']'))
+            {
+                protectedEntry = true;
+            }
+            else if (c == ',' && brackets.Count == 0)
+            {
+                finishEntry(i);
+                entryStart = i + 1;
+            }
+        }
+        protectedEntry |= tagDepth > 0;
+        finishEntry(prompt.Length, true);
+        return result is null ? prompt : result.Append(prompt, copyFrom, prompt.Length - copyFrom).ToString();
+    }
+
+    /// <summary>Recognizes registered prompt section names without matching unrelated tags with the same prefix.</summary>
+    private static bool IsPromptSectionTag(string tag)
+    {
+        string name = PromptRegion.RemoveTagAttachment(tag[..^1].Before(':'), "cid", out _);
+        return name == "<videoswap" || PromptRegion.PartPrefixes.Contains(name)
+            || (tag.Contains(':') && PromptRegion.PartPrefixes.Contains(name + ":"));
+    }
+
+    /// <summary>Joins kept entries while retaining line breaks and the outer whitespace of a section.</summary>
+    private static void AppendPromptDedupeGap(StringBuilder result, ReadOnlySpan<char> gap, bool leading, bool trailing, bool atEnd)
+    {
+        bool separator = !leading && !trailing;
+        if (separator)
+        {
+            result.Append(',');
+        }
+        bool multiline = false;
+        foreach (ValueMatch match in Regex.EnumerateMatches(gap, @"\s+"))
+        {
+            ReadOnlySpan<char> space = gap.Slice(match.Index, match.Length);
+            bool lineBreak = space.ContainsAny('\r', '\n');
+            bool sectionSpace = (leading && match.Index == 0) || (trailing && match.Index + match.Length == gap.Length);
+            if (lineBreak || (sectionSpace && !atEnd))
+            {
+                result.Append(space);
+            }
+            multiline |= lineBreak;
+        }
+        if (separator && !multiline)
+        {
+            result.Append(' ');
+        }
     }
 
     /// <summary>Formats embeddings in a prompt string and returns the cleaned string.</summary>

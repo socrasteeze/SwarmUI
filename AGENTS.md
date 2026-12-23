@@ -1174,6 +1174,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- **Prompt deduplication.** `T2IParamInput.PreparsePromptLikes` removes repeated and empty comma entries per section after both prompts expand. Stored parameters and image metadata use the result. Original text stays in `ExtraMeta`.
+
 - **TagDex batch picks (SB-144).** `T2IAPI.cs` and `GridGeneratorExtension.cs` stamp each prompt run on `T2IParamInput.cs` with a zero-based position and a shared seed. Grid positions follow dispatch order and include split runs. `TagDexPromptTags.cs` shuffles each character or artist pool per cycle. Repeated tags rotate the selected entry by occurrence across both prompts. Unstamped callers retain wildcard selection.
 
 - **Simple Grid Generate, independent LoRA controls and backend (2026-12-23).** In MobileEnhancements, `m_grid.js` pairs each LoRA picker with its own Strength and Section. Legacy shared values move to a lone second picker or copy to both. A legacy multi-value control varies once across both stacks until either copy changes. `m_gen.js` preserves `loraGroup` through sorting. `GridGenCore.cs` reads the group only for requests with `pinnedGridLoras`. `GridGeneratorExtension.cs` expands each control to the actual stack width in that cell. Either picker alone keeps the untagged format. The grid backend supersedes the 2026-11-01 routing described below. `m_client_grid_backend` stores the hub or spoke identity separately from single generation. The grid resolves the worker at send time. Auto and unavailable targets omit `exactbackendid`. A control image retains its own pin. Reset Params restores Auto.
