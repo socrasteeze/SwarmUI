@@ -175,6 +175,7 @@ public class GridGeneratorExtension : Extension
             long lockedSeed = param.Get(T2IParamTypes.Seed, -1);
             param.TryGet(T2IParamTypes.VariationSeed, out long lockedVariation);
             SwarmUIGridData data = runner.Grid.LocalData as SwarmUIGridData;
+            data.TagDexBatchSeed ??= runner.Grid.InitialParams.GetTagDexBatchSeed(lockedSeed);
             if (data.Claim.ShouldCancel)
             {
                 Logs.Debug("Grid gen hook cancelling per user interrupt request.");
@@ -228,9 +229,13 @@ public class GridGeneratorExtension : Extension
             // Presets can change between initial planning and dispatch. Count the batch actually sent.
             Interlocked.Add(ref data.Claim.RemainingImages, split.Count - plannedImages);
             int iteration = runner.Iteration;
+            int cellStart = data.TagDexNextBatchIndex;
+            data.TagDexNextBatchIndex += split.Separate ? split.Count : 1;
             Task StartOne(T2IParamInput runParams, int splitIndex)
             {
                 runParams.GridPreviewCellId = $"{iteration}:{splitIndex}";
+                runParams.TagDexBatchIndex = cellStart + splitIndex;
+                runParams.TagDexBatchSeed = data.TagDexBatchSeed.Value;
                 int outputIndex = 0, intermediateIndex = 0;
                 void sendCell(JObject frame)
                 {
@@ -796,6 +801,12 @@ public class GridGeneratorExtension : Extension
 
         /// <summary>When true, a -1 seed is rolled again for every image, including each image of a batch that shares a cell.</summary>
         public bool RandomSeedPerGen = false;
+
+        /// <summary>Shared TagDex seed, initialized from the base input and first cell's locked seed.</summary>
+        internal long? TagDexBatchSeed;
+
+        /// <summary>Next TagDex generation ordinal, assigned by the serial cell dispatch hook.</summary>
+        internal int TagDexNextBatchIndex;
 
         /// <summary>When supplied by Simple, enables two-axis LoRA stacking and counts pinned LoRAs at the end of the base.</summary>
         public int? PinnedGridLoras;

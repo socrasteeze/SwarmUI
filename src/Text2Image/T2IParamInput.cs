@@ -3,6 +3,7 @@ using FreneticUtilities.FreneticToolkit;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Builtin_TagDexExtension;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
@@ -190,6 +191,27 @@ public class T2IParamInput
     /// <summary>Grid cell and split-run prefix used to distinguish live preview tiles.</summary>
     internal string GridPreviewCellId;
 
+    /// <summary>Ordinal of this generation in its TagDex batch, or -1 for unstamped inputs.</summary>
+    internal int TagDexBatchIndex = -1;
+
+    /// <summary>Seed shared by every generation in a TagDex batch.</summary>
+    internal long TagDexBatchSeed;
+
+    /// <summary>TagDex selection occurrences per kind and mode, allocated on first use.</summary>
+    internal Dictionary<(TagDexKind Kind, bool Favorites), int> TagDexOccurrences;
+
+    /// <summary>Gets the explicit wildcard seed or the locked image seed, falling back to a supplied locked seed if needed.</summary>
+    internal long GetTagDexBatchSeed(long fallbackSeed = -1)
+    {
+        long wildcardSeed = InternalSet.Get(T2IParamTypes.WildcardSeed, -1);
+        if (wildcardSeed >= 0)
+        {
+            return wildcardSeed;
+        }
+        long seed = InternalSet.Get(T2IParamTypes.Seed, -1);
+        return seed >= 0 ? seed : fallbackSeed;
+    }
+
     /// <summary>Arbitrary incrementer for sub-minute unique IDs.</summary>
     public static int UIDIncrementer = 0;
 
@@ -301,6 +323,10 @@ public class T2IParamInput
         toret.RequiredFlags = [.. RequiredFlags];
         toret.PendingPresets = [.. PendingPresets];
         toret.ParamsQueried = [.. ParamsQueried];
+        if (TagDexOccurrences is not null)
+        {
+            toret.TagDexOccurrences = new(TagDexOccurrences);
+        }
         toret.SectionParamOverrides = [];
         foreach ((int key, T2IParamSet val) in SectionParamOverrides)
         {

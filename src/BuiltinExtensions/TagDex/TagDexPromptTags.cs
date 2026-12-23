@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace SwarmUI.Builtin_TagDexExtension;
 
 /// <summary>Server-side <c>&lt;characters:favorite|random&gt;</c> and <c>&lt;artists:favorite|random&gt;</c> prompt tags.
-/// <para>Resolved per image from the wildcard random, so batches vary and a reused wildcard seed reproduces the pick.
+/// <para>Generation requests shuffle each pool once per cycle. Other callers use the input's wildcard random.
 /// <c>favorite</c> draws from the requesting user's TagDex stars and falls back to <c>random</c> when there are none.</para>
 /// <para>Character picks are female-only: an entry must carry <c>1girl</c> and must not carry <c>1boy</c>. Entries
 /// with no core tags (every e621 character) have no gender information, so they are never picked.</para></summary>
@@ -105,6 +105,60 @@ public static class TagDexPromptTags
         return pool;
     }
 
+    /// <summary>Draws a bounded index with SplitMix64, independent of the runtime's Random implementation.</summary>
+    private static int Draw(ref ulong state, int count)
+    {
+        unchecked
+        {
+            state += 0x9E3779B97F4A7C15UL;
+            ulong value = state;
+            value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL;
+            value = (value ^ (value >> 27)) * 0x94D049BB133111EBUL;
+            return (int)((value ^ (value >> 31)) % (ulong)count);
+        }
+    }
+
+    /// <summary>Reconstructs a cycle by position so concurrent images can resolve in any order.</summary>
+    internal static int BatchPickIndex(int count, int index, long seed, TagDexKind kind, bool favorites, int occurrence)
+    {
+        // Two entries can only alternate if the cycle boundary must never repeat.
+        int cycle = count <= 2 ? 0 : index / count;
+        ulong batch = (ulong)seed ^ ((ulong)kind << 63) ^ (favorites ? 1UL << 62 : 0);
+        ulong state = batch ^ ((ulong)cycle << 31);
+        int[] order = Enumerable.Range(0, count).ToArray();
+        for (int i = count - 1; i > 0; i--)
+        {
+            int j = Draw(ref state, i + 1);
+            (order[i], order[j]) = (order[j], order[i]);
+        }
+        if (cycle > 0)
+        {
+            // The first Fisher-Yates draw fixes the last entry. Swapping the first two never changes it.
+            ulong previous = batch ^ ((ulong)(cycle - 1) << 31);
+            if (order[0] == Draw(ref previous, count))
+            {
+                (order[0], order[1]) = (order[1], order[0]);
+            }
+        }
+        // Rotate entry numbers, not image positions. Each occurrence preserves the permutation and its seams.
+        return (order[index % count] + occurrence) % count;
+    }
+
+    /// <summary>Shares occurrence counts across prompt contexts on the same image, including nested tags.</summary>
+    internal static int PickIndex(T2IParamInput input, int count, TagDexKind kind, bool favorites)
+    {
+        // Keep the original draw so later wildcards see the same random stream and seed metadata.
+        int randomIndex = input.GetWildcardRandom().Next(count);
+        if (input.TagDexBatchIndex < 0)
+        {
+            return randomIndex;
+        }
+        input.TagDexOccurrences ??= [];
+        int occurrence = input.TagDexOccurrences.GetValueOrDefault((kind, favorites));
+        input.TagDexOccurrences[(kind, favorites)] = occurrence + 1;
+        return BatchPickIndex(count, input.TagDexBatchIndex, input.TagDexBatchSeed, kind, favorites, occurrence);
+    }
+
     /// <summary>Handles one <c>&lt;characters:...&gt;</c> or <c>&lt;artists:...&gt;</c> tag.</summary>
     public static string Resolve(string data, T2IPromptHandling.PromptTagContext context, TagDexKind kind)
     {
@@ -120,7 +174,8 @@ public static class TagDexPromptTags
         {
             pool = BuildPool(kind, TagDexFavorites.For(context.Input.SourceSession));
         }
-        if (pool.Count == 0)
+        bool favorites = pool.Count > 0;
+        if (!favorites)
         {
             pool = BuildPool(kind, null);
         }
@@ -129,7 +184,7 @@ public static class TagDexPromptTags
             context.TrackWarning($"<{tagName}:{mode}> found nothing to pick from. Download a TagDex {tagName[..^1]} dataset first.");
             return "";
         }
-        TagDexEntry pick = pool[context.Input.GetWildcardRandom().Next(pool.Count)];
+        TagDexEntry pick = pool[PickIndex(context.Input, pool.Count, kind, favorites)];
         return Format(pick, kind);
     }
 }

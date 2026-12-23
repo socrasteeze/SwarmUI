@@ -358,6 +358,7 @@ public static class T2IAPI
             };
         }
         user_input.ApplySpecialLogic();
+        long tagDexBatchSeed = user_input.GetTagDexBatchSeed();
         images = user_input.Get(T2IParamTypes.Images, 1);
         claim.Extend(images - claim.WaitingGenerations);
         int maxQueued = session.User.CalculatedRole.Data.MaxQueued;
@@ -462,6 +463,8 @@ public static class T2IAPI
             int localIndex = i * batchSizeExpected;
             int imageIndex = localIndex + batchOffset;
             T2IParamInput thisParams = user_input.Clone();
+            thisParams.TagDexBatchIndex = i;
+            thisParams.TagDexBatchSeed = tagDexBatchSeed;
             if (!thisParams.Get(T2IParamTypes.NoSeedIncrement, false))
             {
                 if (thisParams.TryGet(T2IParamTypes.VariationSeed, out long varSeed) && thisParams.Get(T2IParamTypes.VariationSeedStrength) > 0)
