@@ -72,6 +72,145 @@ public class TagDexPromptTagsTests
         Assert.That(TagDexPromptTags.IsEligible(new TagDexEntry() { Name = "ebifurya" }, TagDexKind.Artist), Is.True);
     }
 
+    /// <summary>Creates a prompt context without registering processors or loading datasets.</summary>
+    private static T2IPromptHandling.PromptTagContext PickContext(string prompt, string negative = "", string tag = "characters:favorite")
+    {
+        T2IParamInput input = new(null);
+        input.InternalSet.ValuesInput["prompt"] = prompt;
+        input.InternalSet.ValuesInput["negativeprompt"] = negative;
+        return new() { Input = input, Param = "prompt", RawCurrentTag = tag };
+    }
+
+    /// <summary>Only repeated subject-count tags are removed from the pick.</summary>
+    [Test]
+    public void FilterPickPreservesIdentityAppearanceAndLora()
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext("1girl, solo, Blue_Eyes, <characters:favorite>");
+        TagDexEntry pick = Entry("sample_figure_(example)", "1girl, Blue_Eyes, solo, <lora:sample:0.8>, GREEN hair, Blue_Eyes");
+        Assert.That(TagDexPromptTags.Format(pick, TagDexKind.Character, context),
+            Is.EqualTo(@"sample figure \(example\), Blue_Eyes, <lora:sample:0.8>, GREEN hair, Blue_Eyes"));
+    }
+
+    /// <summary>Without a duplicate count tag, the original pick text is returned verbatim.</summary>
+    [TestCase("landscape, <characters:favorite>", "sample, 1girl,   solo, blue eyes")]
+    [TestCase("1girl, solo, <characters:favorite>", "sample, 2girls,   red_hair")]
+    [TestCase("1girl, solo, <characters:favorite>", "sample,  blue eyes, ")]
+    public void FilterPickReturnsUnchangedText(string prompt, string pick)
+    {
+        Assert.That(TagDexPromptTags.FilterPick(pick, PickContext(prompt)), Is.EqualTo(pick));
+    }
+
+    /// <summary>The same count tag is recognized across supported spelling and weighting variants.</summary>
+    [TestCase("1GIRL", "(1girl:1.2)")]
+    [TestCase("((1girl))", "1girl")]
+    [TestCase("(1girl:1.1)", "1girl")]
+    [TestCase("((solo))", "solo")]
+    [TestCase("[1girl]", "(1GIRL)")]
+    [TestCase("( 1girl : 1.3 )", "[1girl]")]
+    [TestCase("SOLO_FOCUS", "(solo   focus:1.2)")]
+    [TestCase("[ multiple   girls ]", "MULTIPLE_GIRLS")]
+    [TestCase("no_humans", "No Humans")]
+    public void FilterPickNormalizesCountTags(string existing, string candidate)
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext($"{existing}, <characters:favorite>");
+        Assert.That(TagDexPromptTags.FilterPick($"sample, {candidate}, red hair", context), Is.EqualTo("sample, red hair"));
+    }
+
+    /// <summary>Escaped literal parentheses do not turn a name into a count tag.</summary>
+    [TestCase(@"\(1girl\)", "1girl")]
+    [TestCase("1girl", @"\(1girl\)")]
+    public void FilterPickPreservesLiteralParentheses(string existing, string candidate)
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext($"{existing}, <characters:favorite>");
+        string pick = $"sample, {candidate}";
+        Assert.That(TagDexPromptTags.FilterPick(pick, context), Is.EqualTo(pick));
+    }
+
+    /// <summary>All supported count forms are removed, including numeric forms with multiple digits.</summary>
+    [TestCase("1girl")]
+    [TestCase("2girls")]
+    [TestCase("12+girls")]
+    [TestCase("1boy")]
+    [TestCase("20boys")]
+    [TestCase("3+boys")]
+    [TestCase("1other")]
+    [TestCase("11others")]
+    [TestCase("4+others")]
+    [TestCase("multiple girls")]
+    [TestCase("multiple boys")]
+    [TestCase("multiple others")]
+    [TestCase("solo")]
+    [TestCase("solo focus")]
+    [TestCase("no humans")]
+    public void FilterPickRecognizesCountVocabulary(string count)
+    {
+        Assert.That(TagDexPromptTags.FilterPick($"sample, {count}", PickContext($"{count}, <characters:favorite>")), Is.EqualTo("sample"));
+    }
+
+    /// <summary>Count-like appearance tags and distinct numeric counts survive filtering.</summary>
+    [Test]
+    public void FilterPickPreservesCountLikeTags()
+    {
+        string tags = "multiple tails, multiple views, eye focus, male focus, 0girls";
+        Assert.That(TagDexPromptTags.FilterPick($"1girl, {tags}, 2girls, 3+boys",
+            PickContext($"1girl, {tags}, 2boys, <characters:favorite>")), Is.EqualTo($"{tags}, 2girls, 3+boys"));
+    }
+
+    /// <summary>Removing counts does not leave dangling commas or an empty tag.</summary>
+    [TestCase("1girl, sample, solo, ", "sample")]
+    [TestCase("1girl, solo", "")]
+    [TestCase("1girl, sample, 1girl, solo, red hair, 1girl", "sample, red hair")]
+    public void FilterPickCleansCommas(string pick, string expected)
+    {
+        Assert.That(TagDexPromptTags.FilterPick(pick, PickContext("1girl, solo, <characters:favorite>")), Is.EqualTo(expected));
+    }
+
+    /// <summary>Count tags emitted by an earlier pick are tracked in that prompt context only.</summary>
+    [Test]
+    public void FilterPickTracksRepeatedPicksPerContext()
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext("<characters:favorite>, <characters:favorite>");
+        Assert.That(TagDexPromptTags.FilterPick("sample one, 1girl, solo", context), Is.EqualTo("sample one, 1girl, solo"));
+        Assert.That(TagDexPromptTags.FilterPick("sample two, 1girl, solo, 2girls", context), Is.EqualTo("sample two, 2girls"));
+        Assert.That(TagDexPromptTags.FilterPick("sample three, 2girls", context), Is.EqualTo("sample three"));
+        T2IPromptHandling.PromptTagContext cloneContext = new() { Input = context.Input.Clone(), Param = "prompt", RawCurrentTag = "characters:favorite" };
+        Assert.That(TagDexPromptTags.FilterPick("sample one, 1girl, solo", cloneContext), Is.EqualTo("sample one, 1girl, solo"));
+    }
+
+    /// <summary>Positive and negative parses have independent counts even though both contexts use the prompt parameter ID.</summary>
+    [Test]
+    public void FilterPickSeparatesPositiveAndNegative()
+    {
+        T2IPromptHandling.PromptTagContext positive = PickContext("1girl, <characters:favorite>", "1boy, <characters:favorite>");
+        string expanded = TagDexPromptTags.FilterPick("sample one, 1girl, 1boy, solo", positive);
+        Assert.That(expanded, Is.EqualTo("sample one, 1boy, solo"));
+        positive.Input.InternalSet.ValuesInput["prompt"] = $"1girl, {expanded}";
+        T2IPromptHandling.PromptTagContext negative = new() { Input = positive.Input, Param = "prompt", RawCurrentTag = "characters:favorite" };
+        Assert.That(TagDexPromptTags.FilterPick("sample two, 1girl, 1boy, solo", negative), Is.EqualTo("sample two, 1girl, solo"));
+        Assert.That(TagDexPromptTags.FilterPick("sample three, 1girl, solo", negative), Is.EqualTo("sample three"));
+    }
+
+    /// <summary>Changes to the stored prompt during an inline preset must not switch the current context to the other side.</summary>
+    [Test]
+    public void FilterPickKeepsSideAfterPresetMutation()
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext("1girl, <characters:favorite>, <preset:sample>, <characters:favorite>",
+            "1boy, <characters:favorite>");
+        Assert.That(TagDexPromptTags.FilterPick("sample one, 1girl, solo", context), Is.EqualTo("sample one, solo"));
+        context.Input.InternalSet.ValuesInput["prompt"] = "1girl, 2girls";
+        Assert.That(TagDexPromptTags.FilterPick("sample two, 1girl, 1boy, solo, 2girls", context), Is.EqualTo("sample two, 1boy"));
+    }
+
+    /// <summary>Artist picks use the same count rule and preserve the artist trigger.</summary>
+    [Test]
+    public void FilterPickSupportsArtistTrigger()
+    {
+        T2IPromptHandling.PromptTagContext context = PickContext("solo, <artists:random>", tag: "artists:random");
+        TagDexEntry pick = new() { Trigger = @"sample artist \(example\), (solo:1.2), blue eyes" };
+        Assert.That(TagDexPromptTags.Format(pick, TagDexKind.Artist, context),
+            Is.EqualTo(@"sample artist \(example\), blue eyes"));
+    }
+
     /// <summary>A partial batch cannot pick the same member twice.</summary>
     [TestCase(TagDexKind.Character, true)]
     [TestCase(TagDexKind.Artist, false)]

@@ -1,6 +1,7 @@
 using FreneticUtilities.FreneticExtensions;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace SwarmUI.Builtin_TagDexExtension;
@@ -20,6 +21,38 @@ public static class TagDexPromptTags
 
     /// <summary>Matches a parenthesis not already escaped with a backslash.</summary>
     public static readonly Regex UnescapedParen = new(@"(?<!\\)([()])", RegexOptions.Compiled);
+
+    /// <summary>Recognizes complete subject-count tags after normalization.</summary>
+    private static readonly Regex CountTag = new(@"\A(?:[1-9][0-9]*\+?(?:girls?|boys?|others?)|multiple (?:girls|boys|others)|solo|solo focus|no humans)\z", RegexOptions.Compiled);
+
+    /// <summary>Recognizes a trailing numeric prompt weight.</summary>
+    private static readonly Regex TrailingWeight = new(@":\s*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*\z", RegexOptions.Compiled);
+
+    /// <summary>Each image has separate positive and negative contexts, shared by nested picks on that side.</summary>
+    private static readonly ConditionalWeakTable<T2IPromptHandling.PromptTagContext, PromptCounts> CountsByContext = new();
+
+    /// <summary>Counts already present in this prompt or emitted by an earlier pick.</summary>
+    private sealed class PromptCounts
+    {
+        /// <summary>The parameter being parsed, even if an inline preset later replaces its text.</summary>
+        public readonly string Parameter;
+
+        /// <summary>Last prompt scanned for counts.</summary>
+        public string LastPrompt;
+
+        /// <summary>Normalized count tags for this parse only.</summary>
+        public readonly HashSet<string> Seen = [];
+
+        /// <summary>Both contexts report "prompt". PreparsePromptLikes writes back the positive side first,
+        /// so the negative side owns the tag only when it is absent from the positive side.</summary>
+        public PromptCounts(T2IPromptHandling.PromptTagContext context)
+        {
+            Dictionary<string, object> values = context.Input.InternalSet.ValuesInput;
+            string tag = $"<{context.RawCurrentTag}>";
+            Parameter = values.GetValueOrDefault("prompt") is string positive && positive.Contains(tag) ? "prompt"
+                : values.GetValueOrDefault("negativeprompt") is string negative && negative.Contains(tag) ? "negativeprompt" : "prompt";
+        }
+    }
 
     /// <summary>Registers both tags with core prompt handling.</summary>
     public static void Register()
@@ -57,12 +90,79 @@ public static class TagDexPromptTags
     /// <summary>The prompt text for one pick. Characters are name plus every core tag; artists are their trigger.</summary>
     public static string Format(in TagDexEntry entry, TagDexKind kind)
     {
+        return Format(entry, kind, null);
+    }
+
+    /// <summary>Filter before escaping parentheses so weighted counts can be recognized.</summary>
+    internal static string Format(in TagDexEntry entry, TagDexKind kind, T2IPromptHandling.PromptTagContext context)
+    {
+        string text = entry.Trigger;
         if (kind == TagDexKind.Character)
         {
-            string name = EscapeParens(TagDexNames.Humanize(entry.Name));
-            return string.IsNullOrWhiteSpace(entry.CoreTags) ? name : $"{name}, {EscapeParens(entry.CoreTags)}";
+            string name = TagDexNames.Humanize(entry.Name);
+            text = string.IsNullOrWhiteSpace(entry.CoreTags) ? name : $"{name}, {entry.CoreTags}";
         }
-        return EscapeParens(entry.Trigger);
+        return EscapeParens(context is null ? text : FilterPick(text, context));
+    }
+
+    /// <summary>Returns the comparison key for a complete subject-count tag, or null for other text.</summary>
+    private static string CountKey(string part)
+    {
+        ReadOnlySpan<char> key = Regex.Replace(part.ToLowerFast().Replace('_', ' '), @"\s+", " ").AsSpan().Trim();
+        while (key.Length >= 2)
+        {
+            if ((key[0] == '(' && key[^1] == ')') || (key[0] == '[' && key[^1] == ']'))
+            {
+                key = key[1..^1].Trim();
+                continue;
+            }
+            int colon = key.LastIndexOf(':');
+            if (colon < 0 || !TrailingWeight.IsMatch(key[colon..]))
+            {
+                break;
+            }
+            key = key[..colon].TrimEnd();
+            if (key.IsEmpty || (key[^1] != ')' && key[^1] != ']'))
+            {
+                break;
+            }
+        }
+        return CountTag.IsMatch(key) ? key.ToString() : null;
+    }
+
+    /// <summary>Removes duplicate subject-count tags from a pick while preserving all other parts.</summary>
+    internal static string FilterPick(string pick, T2IPromptHandling.PromptTagContext context)
+    {
+        PromptCounts counts = CountsByContext.GetValue(context, static ctx => new(ctx));
+        string prompt = context.Input.InternalSet.ValuesInput.GetValueOrDefault(counts.Parameter) as string ?? "";
+        if (counts.LastPrompt != prompt)
+        {
+            counts.LastPrompt = prompt;
+            foreach (string part in prompt.Split(','))
+            {
+                string key = CountKey(part);
+                if (key is not null)
+                {
+                    counts.Seen.Add(key);
+                }
+            }
+        }
+        List<string> remaining = [];
+        bool dropped = false;
+        foreach (string part in pick.Split(','))
+        {
+            string key = CountKey(part);
+            if (key is not null && !counts.Seen.Add(key))
+            {
+                dropped = true;
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(part))
+            {
+                remaining.Add(part.Trim());
+            }
+        }
+        return dropped ? string.Join(", ", remaining) : pick;
     }
 
     /// <summary>Builds the candidate pool. Favorites come from every loaded source of the kind; random uses the
@@ -185,6 +285,6 @@ public static class TagDexPromptTags
             return "";
         }
         TagDexEntry pick = pool[PickIndex(context.Input, pool.Count, kind, favorites)];
-        return Format(pick, kind);
+        return Format(pick, kind, context);
     }
 }
