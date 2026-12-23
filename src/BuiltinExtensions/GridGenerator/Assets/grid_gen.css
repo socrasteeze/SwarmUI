@@ -80,6 +80,13 @@
 #popover_grid_search .sui_popover_model_button_add_all {
     margin: 0;
 }
+.sui_popover_model_button.grid-gen-added {
+    opacity: 0.55;
+    cursor: default;
+}
+.grid-gen-added::before {
+    content: "\2713\00a0";
+}
 #popover_grid_search .grid-gen-lora-thumb {
     width: 22px;
     height: 22px;

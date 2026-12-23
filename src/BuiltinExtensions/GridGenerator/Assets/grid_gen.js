@@ -7,6 +7,7 @@ class GridGenClass {
     lastAxisId = 0;
     popover = null;
     popoverInput = null;
+    appendAt = null;
     searchRevision = 0;
     loraCompatLookup = null;
     excludedParams = ['images', 'batchsize', 'refinersavebeforerefine'];
@@ -83,20 +84,24 @@ class GridGenClass {
         }
     }
 
-    /** Keep search rank within each group and match starred model paths with or without weight extensions. */
-    starredFirst(names, subtype) {
-        let starred = typeof starredModels == 'undefined' ? null : starredModels?.[subtype];
-        if (!starred?.length || names.length < 2) {
-            return names;
+    /** Compare picker values and favorites using the same model path rules. */
+    modelKey(name) {
+        return name.trim().replace(/\.(safetensors|ckpt|sft|gguf|engine|pth|pt|bin)$/i, '').replaceAll('\\', '/').toLowerCase();
+    }
+
+    /** Count every member of a stack, including skipped choices, on other LoRA pickers. */
+    otherLoraKeys(input) {
+        let used = new Set();
+        for (let axis of this.listAxes()) {
+            let selector = axis.getElementsByClassName('grid-gen-selector')[0];
+            let box = axis.getElementsByClassName('grid-gen-axis-input')[0];
+            if (box != input && this.realAxisMode(selector.value) == 'loras') {
+                for (let value of box.innerText.split(/,|\|\|/)) {
+                    used.add(this.modelKey(value.trim().replace(/^SKIP:/, '')));
+                }
+            }
         }
-        let starKey = name => name.replace(/\.(safetensors|ckpt|sft|gguf|engine|pt|bin)$/i, '').replaceAll('\\', '/').toLowerCase();
-        let keys = new Set(starred.map(starKey));
-        let favorites = [];
-        let others = [];
-        for (let name of names) {
-            (keys.has(starKey(name)) ? favorites : others).push(name);
-        }
-        return favorites.concat(others);
+        return used;
     }
 
     /** Use the main checkpoint to enable filtering, and the Classic browser's accepted classes to filter. */
@@ -172,11 +177,12 @@ class GridGenClass {
         }
     }
 
-    /** Clear the shared axis search popover before replacing its rows. */
+    /** Cancel pending compatibility lookups as well as the visible picker. */
     closeSearchPopover() {
+        this.searchRevision++;
         this.popoverInput = null;
+        this.appendAt = null;
         if (this.popover) {
-            hidePopover('grid_search');
             this.popover.remove();
             this.popover = null;
         }
@@ -209,6 +215,132 @@ class GridGenClass {
             top = rect.top - height - 6;
         }
         this.popover.style.top = `${Math.max(0, Math.min(top, viewportHeight - height))}px`;
+    }
+
+    /** Keep one set of rows and previews alive while the user adds matching values. */
+    showSearchResults(names, hint, previews, mode, modelSubtype, separator, insert) {
+        let input = this.popoverInput;
+        let isPicker = mode.id == 'loras';
+        let key = modelSubtype ? this.modelKey : name => name.trim();
+        let excluded = isPicker ? this.otherLoraKeys(input) : new Set();
+        let starred = modelSubtype && typeof starredModels != 'undefined' ? starredModels?.[modelSubtype] : null;
+        let stars = new Set((starred ?? []).map(key));
+        let favorites = [];
+        let others = [];
+        for (let name of names) {
+            let id = key(name);
+            if (!id || excluded.has(id)) {
+                continue;
+            }
+            excluded.add(id);
+            let button = createDiv(null, 'sui_popover_model_button');
+            button.innerText = name;
+            button.title = name;
+            if (mode.subtype == 'LoRA') {
+                button.classList.add('grid-gen-lora-row');
+            }
+            let row = { name, id, button, added: false };
+            button.addEventListener('click', () => add([row]));
+            (stars.has(id) ? favorites : others).push(row);
+        }
+        let rows = favorites.concat(others);
+        if (!rows.length && !hint) {
+            return;
+        }
+        // Own visibility locally. Registering with showPopover would dismiss on captured row and input clicks.
+        let popover = createDiv('popover_grid_search', 'sui-popover sui-popover-visible sui_popover_model sui_popover_scrollable');
+        this.popover = popover;
+        popover.dataset.visible = 'true';
+        popover.addEventListener('mousedown', e => e.preventDefault());
+        if (hint) {
+            let row = document.createElement('small');
+            row.setAttribute('role', 'status');
+            row.innerText = hint;
+            popover.appendChild(row);
+        }
+        for (let row of rows) {
+            popover.appendChild(row.button);
+        }
+        let add = choices => {
+            let taken = isPicker ? this.otherLoraKeys(input) : new Set();
+            let additions = choices.filter(row => !row.added && !taken.has(row.id));
+            if (!additions.length) {
+                return;
+            }
+            insert(additions.map(row => row.name));
+            refresh(additions.at(-1), taken);
+            this.positionSearchPopover();
+            this.scrollSearchSelection();
+        };
+        let header = (label, choices) => {
+            let button = createDiv(null, 'sui_popover_model_button_add_all sui_popover_model_button');
+            button.innerText = label;
+            button.addEventListener('click', () => add(choices));
+            popover.prepend(button);
+        };
+        // An exact match under the caret can itself be replaced. Recheck the committed text.
+        let refresh = (last, taken) => {
+            let used = new Set(input.innerText.split(isPicker ? /,|\|\|/ : separator)
+                .map(value => key(value.trim().replace(/^SKIP:\s*/, ''))));
+            let available = [];
+            if (taken?.size) {
+                rows = rows.filter(row => {
+                    if (taken.has(row.id)) {
+                        row.button.remove();
+                        return false;
+                    }
+                    return true;
+                });
+            }
+            for (let row of rows) {
+                let added = used.has(row.id);
+                if (added != row.added) {
+                    row.added = added;
+                    row.button.classList.toggle('grid-gen-added', added);
+                    row.button.setAttribute('aria-disabled', added);
+                }
+                if (!added) {
+                    available.push(row);
+                }
+            }
+            popover.querySelector('.sui_popover_model_button_selected')?.classList.remove('sui_popover_model_button_selected');
+            for (let button of popover.querySelectorAll('.sui_popover_model_button_add_all')) {
+                button.remove();
+            }
+            let remaining = available.filter(row => stars.has(row.id));
+            if (remaining.length) {
+                header(`(Add All Favorites: ${remaining.length})`, remaining);
+            }
+            if (available.length > 1) {
+                header('(Add All)', available);
+            }
+            let selected = last ? last.button.nextElementSibling : popover.querySelector('.sui_popover_model_button_add_all');
+            while (selected?.classList.contains('grid-gen-added')) {
+                selected = selected.nextElementSibling;
+            }
+            selected ??= (available[0] ?? last ?? rows[0])?.button;
+            selected?.classList.add('sui_popover_model_button_selected');
+        };
+        refresh();
+        if (previews) {
+            this.addLoraPreviews(popover, previews);
+        }
+        document.body.appendChild(popover);
+        this.positionSearchPopover();
+    }
+
+    /** Keep keyboard focus visible after navigation or a change to the bulk rows. */
+    scrollSearchSelection() {
+        let selected = this.popover?.querySelector('.sui_popover_model_button_selected');
+        if (!selected) {
+            return;
+        }
+        if (selected.offsetTop + selected.offsetHeight > this.popover.scrollTop + this.popover.clientHeight) {
+            this.popover.scrollTop = selected.offsetTop + selected.offsetHeight - this.popover.clientHeight + 6;
+        }
+        else if (selected.offsetTop < this.popover.scrollTop) {
+            this.popover.scrollTop = selected.offsetTop;
+        }
     }
 
     addAxis() {
@@ -250,7 +382,6 @@ class GridGenClass {
             return null;
         }
         let updateInput = (showSuggestions = true) => {
-            let revision = ++this.searchRevision;
             let lastSelection = getCurrentCursorPosition(inputBox.id);
             let text = inputBox.innerText;
             let separator = text.includes('||') ? '||' : ',';
@@ -323,85 +454,50 @@ class GridGenClass {
             if (lastSelection != -1) {
                 let searchable = showSuggestions ? getFillable() : null;
                 if (searchable) {
-                    let searchPre = text.substring(0, lastSelection);
-                    let searchPost = text.substring(lastSelection);
-                    let areaPre = "", areaPost = "";
-                    if (searchPre.includes(separator)) {
-                        let index = searchPre.lastIndexOf(separator);
-                        areaPre = searchPre.substring(0, index + separator.length);
-                        searchPre = searchPre.substring(index + separator.length);
-                    }
-                    if (searchPost.includes(separator)) {
-                        let index = searchPost.indexOf(separator);
-                        areaPost = searchPost.substring(index);
-                        searchPost = searchPost.substring(0, index);
-                    }
-                    let query = (searchPre + searchPost).trim();
+                    this.closeSearchPopover();
+                    this.popoverInput = inputBox;
+                    let revision = this.searchRevision;
+                    let isLora = mode.subtype == 'LoRA';
+                    let modelSubtype = isLora || mode.type == 'model' || mode.subtype in coreModelMap
+                        ? mode.subtype || 'Stable-Diffusion' : null;
+                    // In pipe mode a comma can separate members of a single LoRA stack.
+                    let tokenSeparator = mode.id == 'loras' ? /,|\|\|/ : separator;
+                    let before = text.slice(0, lastSelection);
+                    let after = text.slice(lastSelection);
+                    let start = before.length - before.split(tokenSeparator).pop().length;
+                    let end = lastSelection + after.split(tokenSeparator)[0].length;
+                    let areaPre = text.slice(0, start);
+                    let areaPost = text.slice(end);
+                    let query = text.slice(start, end).trim();
                     let skipPrefix = query.startsWith('SKIP:') ? 'SKIP: ' : '';
                     if (skipPrefix) {
                         query = query.substring('SKIP:'.length).trim();
                     }
-                    this.closeSearchPopover();
-                    let isLora = mode.subtype == 'LoRA';
-                    let modelSubtype = isLora || mode.type == 'model' || mode.subtype in coreModelMap
-                        ? mode.subtype || 'Stable-Diffusion' : null;
-                    let render = (possible, hint = '', previews = null) => {
-                        if (!possible.length && !hint) {
-                            return;
-                        }
+                    let joiner = separator == '||' ? ' || ' : ', ';
+                    // Only committed values go into the editable text. The rows retain the original query.
+                    let insert = values => {
+                        let prefix = areaPre ? areaPre.trimEnd() + ' ' : '';
+                        let replacement = values.map(value => skipPrefix + value).join(joiner);
+                        let committed = prefix + replacement;
+                        inputBox.innerText = committed + areaPost;
+                        this.appendAt = committed.length;
+                        areaPre = committed + joiner;
+                        setSelectionRange(inputBox, committed.length, committed.length);
+                        updateInput(false);
+                    };
+                    // rankTextSearch also accepts interior substrings. A folder query must start at the root.
+                    let matches = names => {
                         if (modelSubtype) {
-                            possible = this.starredFirst(possible, modelSubtype);
-                        }
-                        this.popover = createDiv('popover_grid_search', 'sui-popover sui_popover_model sui_popover_scrollable');
-                        if (hint) {
-                            let row = document.createElement('small');
-                            row.setAttribute('role', 'status');
-                            row.innerText = hint;
-                            this.popover.appendChild(row);
-                        }
-                        let isFirst = true;
-                        if (possible.length > 1) {
-                            let button = createDiv(null, 'sui_popover_model_button_selected sui_popover_model_button_add_all sui_popover_model_button');
-                            isFirst = false;
-                            button.innerText = "(Add All)";
-                            let values = possible.map(value => skipPrefix + value);
-                            let combined = values.join(', ');
-                            if (combined.includes('||') || separator == '||') {
-                                combined = values.join(' || ');
+                            let path = query.replaceAll('\\', '/').toLowerCase();
+                            if (path.endsWith('/')) {
+                                return names.filter(name => name.replaceAll('\\', '/').toLowerCase().startsWith(path));
                             }
-                            button.addEventListener('click', () => {
-                                this.closeSearchPopover();
-                                inputBox.innerText = areaPre + combined + areaPost;
-                                setSelectionRange(inputBox, areaPre.length + combined.length, areaPre.length + combined.length);
-                                updateInput(false);
-                            });
-                            this.popover.appendChild(button);
+                            return rankTextSearch(names, path, name => name.replaceAll('\\', '/'));
                         }
-                        for (let val of possible) {
-                            let button = createDiv(null, (isFirst ? 'sui_popover_model_button_selected ' : '') + 'sui_popover_model_button');
-                            isFirst = false;
-                            button.innerText = val;
-                            button.title = val;
-                            if (isLora) {
-                                button.classList.add('grid-gen-lora-row');
-                            }
-                            button.addEventListener('click', () => {
-                                this.closeSearchPopover();
-                                let replacement = skipPrefix + val;
-                                inputBox.innerText = areaPre + replacement + areaPost;
-                                setSelectionRange(inputBox, areaPre.length + replacement.length, areaPre.length + replacement.length);
-                                updateInput(false);
-                            });
-                            this.popover.appendChild(button);
-                        }
-                        if (previews) {
-                            this.addLoraPreviews(this.popover, previews);
-                        }
-                        document.body.appendChild(this.popover);
-                        this.popoverInput = inputBox;
-                        // The shared helper clears its measurement width. Apply the input bounds after it returns.
-                        showPopover('grid_search', 0, 0);
-                        this.positionSearchPopover();
+                        return rankTextSearch(names, query);
+                    };
+                    let render = (names, hint = '', previews = null) => {
+                        this.showSearchResults(names, hint, previews, mode, modelSubtype, separator, insert);
                     };
                     let compat = isLora ? this.getLoraSearchCompat() : '';
                     if (compat) {
@@ -417,12 +513,12 @@ class GridGenClass {
                                 return;
                             }
                             let compatible = searchable.filter(name => previews.has(name));
-                            let possible = rankTextSearch(compatible, query);
+                            let possible = matches(compatible);
                             render(possible, query && !possible.length ? 'No compatible LoRAs' : '', previews);
                         });
                     }
                     else {
-                        render(rankTextSearch(searchable, query));
+                        render(matches(searchable));
                         // Without a known checkpoint, names are usable before the previews arrive.
                         if (isLora && this.popover) {
                             let popover = this.popover;
@@ -437,19 +533,13 @@ class GridGenClass {
                 setSelectionRange(inputBox, lastSelection, lastSelection);
             }
         };
-        let popoverSelected = () => this.popover?.getElementsByClassName('sui_popover_model_button_selected')[0];
-        let popoverScrollFix = () => {
-            let selected = popoverSelected();
-            if (selected.offsetTop + selected.offsetHeight > this.popover.scrollTop + this.popover.clientHeight) {
-                this.popover.scrollTop = selected.offsetTop + selected.offsetHeight - this.popover.clientHeight + 6;
-            }
-            else if (selected.offsetTop < this.popover.scrollTop) {
-                this.popover.scrollTop = selected.offsetTop;
-            }
-        };
         inputBox.addEventListener('keydown', e => {
-            let selected = this.popover?.dataset.visible == 'true' ? popoverSelected() : null;
-            if ((e.key == 'Tab' || (e.key == 'Enter' && !e.shiftKey)) && selected) {
+            let active = this.popoverInput == inputBox;
+            let selected = active ? this.popover?.querySelector('.sui_popover_model_button_selected') : null;
+            if (e.key == 'Escape' && active) {
+                this.closeSearchPopover();
+            }
+            else if ((e.key == 'Tab' || (e.key == 'Enter' && !e.shiftKey)) && selected) {
                 selected.click();
             }
             else if (e.key == 'ArrowDown' && selected) {
@@ -457,14 +547,14 @@ class GridGenClass {
                 let selectedIndex = possible.findIndex(e => e.classList.contains('sui_popover_model_button_selected'));
                 possible[selectedIndex].classList.remove('sui_popover_model_button_selected');
                 possible[(selectedIndex + 1) % possible.length].classList.add('sui_popover_model_button_selected');
-                popoverScrollFix();
+                this.scrollSearchSelection();
             }
             else if (e.key == 'ArrowUp' && selected) {
                 let possible = [...this.popover.getElementsByClassName('sui_popover_model_button')];
                 let selectedIndex = possible.findIndex(e => e.classList.contains('sui_popover_model_button_selected'));
                 possible[selectedIndex].classList.remove('sui_popover_model_button_selected');
                 possible[(selectedIndex + possible.length - 1) % possible.length].classList.add('sui_popover_model_button_selected');
-                popoverScrollFix();
+                this.scrollSearchSelection();
             }
             else if (e.key == 'Home') {
                 setSelectionRange(inputBox, 0, 0);
@@ -479,7 +569,23 @@ class GridGenClass {
             e.stopPropagation();
             return false;
         });
-        inputBox.addEventListener('input', () => updateInput());
+        inputBox.addEventListener('blur', () => {
+            if (this.popoverInput == inputBox) {
+                this.closeSearchPopover();
+            }
+        });
+        inputBox.addEventListener('input', e => {
+            // Typing at the saved insertion point starts a new search without editing the last pick.
+            if (this.popoverInput == inputBox && this.appendAt != null && e.inputType == 'insertText'
+                && e.data && !/^[,|\s]/.test(e.data) && getCurrentCursorPosition(inputBox.id) == this.appendAt + e.data.length) {
+                let text = inputBox.innerText;
+                let joiner = text.includes('||') ? ' || ' : ', ';
+                inputBox.innerText = text.slice(0, this.appendAt) + joiner + text.slice(this.appendAt);
+                let caret = this.appendAt + joiner.length + e.data.length;
+                setSelectionRange(inputBox, caret, caret);
+            }
+            updateInput();
+        });
         inputBox.addEventListener('focus', () => {
             if (mode?.subtype == 'LoRA' && !inputBox.innerText.trim()) {
                 if (getCurrentCursorPosition(inputBox.id) == -1) {
@@ -687,6 +793,11 @@ class GridGenClass {
     }
 
     register() {
+        document.addEventListener('click', e => {
+            if (this.popoverInput && !this.popoverInput.contains(e.target) && !this.popover?.contains(e.target)) {
+                this.closeSearchPopover();
+            }
+        }, true);
         window.addEventListener('resize', () => this.positionSearchPopover());
         window.addEventListener('scroll', e => {
             if (e.target != this.popover) {
