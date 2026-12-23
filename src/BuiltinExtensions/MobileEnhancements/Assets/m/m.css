@@ -2214,6 +2214,20 @@ details[open] > summary > .m-caret,
     flex-direction: column;
     flex-wrap: nowrap;
 }
+.m-grid-lora-options > .m-grid-option {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--m-gap);
+}
+.m-grid-lora-thumb {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    object-fit: contain;
+    border-radius: var(--m-radius);
+    background: var(--background-panel);
+}
 /* Folder label above that folder's preset buttons. Sticky so a long group keeps its name while it scrolls. */
 .m-grid-folder {
     position: sticky;

@@ -6,9 +6,9 @@ import { strict as assert } from 'node:assert';
 let asset = name => readFileSync(new URL(`../Assets/m/${name}`, import.meta.url), 'utf8');
 let index = asset('index.html');
 let versions = [...index.matchAll(/\/Assets\/m\/m_[^"]+\.js\?vary=\[VARY\]-(simple-\d+)/g)];
-assert.ok(versions.length && versions.every(match => match[1] == 'simple-7'));
-assert.ok(index.includes('m.css?vary=[VARY]-simple-7'));
-console.log('PASS  Simple assets use simple-7');
+assert.ok(versions.length && versions.every(match => match[1] == 'simple-8'));
+assert.ok(index.includes('m.css?vary=[VARY]-simple-8'));
+console.log('PASS  Simple assets use simple-8');
 
 let browser = await chromium.launch(process.env.SWARM_CHROMIUM ? { executablePath: process.env.SWARM_CHROMIUM } : {});
 try {

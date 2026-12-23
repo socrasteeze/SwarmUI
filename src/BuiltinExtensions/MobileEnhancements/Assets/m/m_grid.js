@@ -27,6 +27,7 @@ class MGrid {
     static Axes = [
         { key: 'preset', mode: 'gridgenpresets', label: 'Preset', kind: 'preset', separator: '||' },
         { key: 'loras', mode: 'loras', label: 'LoRAs', kind: 'lora', separator: '||' },
+        { key: 'loras2', mode: 'loras', label: 'LoRAs 2', kind: 'lora', separator: '||' },
         { key: 'loraweights', mode: 'loraweights', label: 'LoRA Strength', kind: 'number', separator: ',', needsLora: true,
             quick: ['0.25', '0.5', '0.75', '1', '1.25', '1.5'] },
         { key: 'loraconfinement', mode: 'lorasectionconfinement', label: 'LoRA Section', kind: 'choice', separator: ',', needsLora: true },
@@ -154,8 +155,13 @@ class MGrid {
     /** True when LoRA Strength or Section has values but no LoRA axis. The server appends them after the
      * base LoRAs, so without an axis LoRA to line up with they are ignored and every cell comes out the same. */
     needsLoraAxis() {
-        return this.valuesFor('loras').length == 0
+        return this.loraAxes().length == 0
             && MGrid.Axes.some(axis => axis.needsLora && this.valuesFor(axis.key).length > 0);
+    }
+
+    /** LoRA axes with at least one selected cell. */
+    loraAxes() {
+        return MGrid.Axes.filter(axis => axis.kind == 'lora' && this.cellCount(axis) > 0);
     }
 
     /** The axis definition for a key, or null. */
@@ -198,7 +204,7 @@ class MGrid {
         if (count >= 2) {
             return true;
         }
-        return axis.key == 'loras' && count == 1 && this.loraDependentsVary();
+        return axis.kind == 'lora' && count == 1 && this.loraDependentsVary();
     }
 
     /** How many axes the payload will actually send. */
@@ -252,7 +258,16 @@ class MGrid {
                 axes.push({ 'mode': axis.mode, 'vals': values.map(v => `${values[0]}=${v}`).join(axis.separator) });
             }
             else {
-                axes.push({ 'mode': axis.mode, 'vals': values.join(axis.separator) });
+                let width = axis.needsLora && this.loraAxes().length > 1 ? this.loraCellWidth() : 1;
+                if (width > 1) {
+                    // Each Strength or Section cell supplies the same value to every LoRA in the cell.
+                    values = values.map(value => Array(width).fill(value).join(','));
+                }
+                let vals = values.join(width > 1 ? '||' : axis.separator);
+                if (axis.kind == 'lora' && values.length == 1 && vals.includes(',')) {
+                    vals += '||'; // Keep a single comma stack as one cell.
+                }
+                axes.push({ 'mode': axis.mode, 'vals': vals });
             }
         }
         if (axes.length == 0) {
@@ -313,7 +328,8 @@ class MGrid {
                 let outputType = this.outputType();
                 mGen.runGrid(base, axes, {
                     'outputType': outputType,
-                    'randomSeedPerGen': this.randomSeedPerGen
+                    'randomSeedPerGen': this.randomSeedPerGen,
+                    'pinnedGridLoras': this.pinnedGridLoras()
                 }, action.finish, () => mCreate.actionLock == action);
                 let sheet = outputType == 'Just Images' ? ' No combined grid image.' : '';
                 mUI.note(`Grid started: ${this.totalImages()} images.${sheet}`);
@@ -568,7 +584,7 @@ class MGrid {
             let total = this.totalImages();
             let needsLora = this.needsLoraAxis();
             let combined = total >= 2 && this.outputType() == 'Just Images' ? ', no combined grid image' : '';
-            count.textContent = needsLora ? 'Pick a LoRA in the LoRAs axis first.'
+            count.textContent = needsLora ? 'Pick a LoRA first.'
                 : total == 0 ? 'No axes selected.'
                 : `${total} image${total == 1 ? '' : 's'}${combined}`;
             paintSeed();
@@ -611,7 +627,8 @@ class MGrid {
     buildBase() {
         let base = mState.buildGenInput();
         delete base['images'];
-        let gridLoras = this.valuesFor('loras');
+        let axes = this.loraAxes();
+        let gridLoras = axes.flatMap(axis => this.cellsFor(axis));
         if (gridLoras.length > 0) {
             let axisIds = [];
             for (let cell of gridLoras) {
@@ -621,15 +638,20 @@ class MGrid {
             }
             let names = MState.toList(base['loras']);
             let weights = MState.toList(base['loraweights']);
+            let tencWeights = axes.length > 1 ? MState.toList(base['loratencweights']) : [];
             let confs = MState.toList(base['lorasectionconfinement']);
-            let keepNames = [], keepWeights = [], keepConfs = [];
+            let keepNames = [], keepWeights = [], keepTencWeights = [], keepConfs = [];
             let hadConf = confs.length > 0;
             for (let i = 0; i < names.length; i++) {
                 if (axisIds.some(id => MState.sameModel(names[i], id))) {
                     continue;
                 }
                 keepNames.push(names[i]);
-                keepWeights.push(weights.length > i ? weights[i] : '1');
+                let weight = weights.length > i ? weights[i] : '1';
+                keepWeights.push(weight);
+                if (tencWeights.length > 0) {
+                    keepTencWeights.push(tencWeights[i] ?? weight);
+                }
                 if (hadConf) {
                     keepConfs.push(confs.length > i && `${confs[i]}` != '' ? `${confs[i]}` : '0');
                 }
@@ -637,11 +659,17 @@ class MGrid {
             if (keepNames.length == 0) {
                 delete base['loras'];
                 delete base['loraweights'];
+                if (axes.length > 1) {
+                    delete base['loratencweights'];
+                }
                 delete base['lorasectionconfinement'];
             }
             else {
                 base['loras'] = keepNames;
                 base['loraweights'] = keepWeights;
+                if (keepTencWeights.length > 0) {
+                    base['loratencweights'] = keepTencWeights;
+                }
                 if (keepConfs.some(c => c != '0')) {
                     base['lorasectionconfinement'] = keepConfs;
                 }
@@ -657,12 +685,14 @@ class MGrid {
     /** Writes one-cell axes onto the base. Strength and Section land on the LoRA list: on the one LoRA
      * when that axis is not sent, or as the trailing entries the server lines up with each LoRA cell. */
     applyFixed(base) {
-        let lora = MGrid.axis('loras');
-        if (this.cellCount(lora) == 1 && !this.isGridAxis(lora)) {
-            this.pinLora(base, this.cellsFor(lora)[0]);
+        let loraAxes = this.loraAxes();
+        for (let axis of loraAxes) {
+            if (!this.isGridAxis(axis)) {
+                this.pinLora(base, this.cellsFor(axis)[0]);
+            }
         }
-        else if (this.isGridAxis(lora)) {
-            let extra = this.loraCellWidth();
+        let extra = this.loraCellWidth();
+        if (extra > 0) {
             let weight = this.oneCell('loraweights');
             let section = this.oneCell('loraconfinement');
             if (weight != null) {
@@ -673,7 +703,7 @@ class MGrid {
             }
         }
         for (let axis of MGrid.Axes) {
-            if (axis.key == 'loras' || axis.key == 'loraweights' || axis.key == 'loraconfinement' || axis.kind == 'text') {
+            if (axis.kind == 'lora' || axis.needsLora || axis.kind == 'text') {
                 continue;
             }
             if (this.cellCount(axis) != 1) {
@@ -692,16 +722,25 @@ class MGrid {
         }
     }
 
-    /** How many LoRAs the widest LoRA cell appends. One name is one. A comma stack inside a cell is more. */
+    /** Maximum number of LoRAs appended by the sent axes. Pinned LoRAs are already on the base. */
     loraCellWidth() {
-        let width = 1;
-        for (let cell of this.cellsFor(MGrid.axis('loras'))) {
-            let count = MState.toList(cell).length;
-            if (count > width) {
-                width = count;
+        let width = 0;
+        for (let axis of this.loraAxes()) {
+            if (this.isGridAxis(axis)) {
+                width += Math.max(...this.cellsFor(axis).map(cell => MState.toList(cell).length));
             }
         }
         return width;
+    }
+
+    /** Enables two-axis stacking on the server and identifies the pinned suffix of the base LoRA list. */
+    pinnedGridLoras() {
+        let axes = this.loraAxes();
+        if (axes.length < 2) {
+            return null;
+        }
+        return axes.filter(axis => !this.isGridAxis(axis))
+            .reduce((count, axis) => count + MState.toList(this.cellsFor(axis)[0]).length, 0);
     }
 
     /** Appends the one LoRA cell onto the base, with its one strength and section when those are set. */
@@ -753,6 +792,12 @@ class MGrid {
             for (let value of values) {
                 let chip = axis.kind == 'lora' ? mUI.el('span', 'm-grid-chip') : mUI.el('span', 'm-grid-chip', MGrid.valueLabel(axis, value));
                 if (axis.kind == 'lora') {
+                    let model = mCreate.loraByName(value);
+                    let thumb = mUI.modelThumb(model, 'm-grid-lora-thumb');
+                    if (thumb) {
+                        thumb.alt = '';
+                        chip.appendChild(thumb);
+                    }
                     chip.appendChild(MGrid.tailLabel(MGrid.valueLabel(axis, value)));
                 }
                 let x = mUI.el('span', 'm-grid-chip-x', '×');
@@ -961,6 +1006,11 @@ class MGrid {
                     // value disagree with what the same LoRA looks like everywhere else in the app.
                     let value = MState.stripModelExt(model.name);
                     let button = mUI.el('button', 'm-grid-option');
+                    let thumb = mUI.modelThumb(model, 'm-grid-lora-thumb');
+                    if (thumb) {
+                        thumb.alt = '';
+                        button.appendChild(thumb);
+                    }
                     button.appendChild(MGrid.tailLabel(mUI.modelName(value)));
                     button.classList.toggle('m-selected', this.valuesFor(axis.key).includes(value));
                     if (!mState.rowMatchesActive(model, 'LoRA')) {
@@ -982,6 +1032,7 @@ class MGrid {
                     mCreate.searchLoraMetadata(term, () => {
                         if (`${search.value || ''}`.trim().toLowerCase() == term.toLowerCase()) {
                             renderOptions();
+                            renderChosen();
                         }
                     });
                 }
@@ -1001,7 +1052,7 @@ class MGrid {
             // The Create tab loads this list when its own LoRA sheet is opened, which may never have
             // happened in this session. enrichLoraMetadata indexes the boot corpus immediately, then
             // fetches the first metadata page. Render the corpus now and again when it settles.
-            if (!mCreate.loraList) {
+            if (!mCreate.loraMetaRootDone) {
                 let settled = false;
                 mCreate.enrichLoraMetadata((failed, error) => {
                     settled = true;
@@ -1011,6 +1062,7 @@ class MGrid {
                         return;
                     }
                     renderOptions();
+                    renderChosen();
                 });
                 if (!settled) {
                     renderOptions();

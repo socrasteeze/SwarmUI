@@ -148,7 +148,12 @@ public class GridGeneratorExtension : Extension
             }
             // Base count is fixed before the loop. Dictionary order is not axis order, and a confinement
             // list the UI omitted (every base LoRA global) must be padded before the axis value is appended.
-            ApplyCommaStackable(param, data.CommaStackable);
+            bool normalizeLoras = call.Grid.LocalData is SwarmUIGridData { PinnedGridLoras: not null };
+            ApplyCommaStackable(param, data.CommaStackable, normalizeLoras);
+            if (normalizeLoras)
+            {
+                CompleteLoraLists(param);
+            }
         };
         GridRunnerPreRunHook = (runner) =>
         {
@@ -539,7 +544,8 @@ public class GridGeneratorExtension : Extension
     /// so an axis value lines up with the axis LoRA. Other stackable params (presets) stay a plain comma join.</summary>
     /// <param name="param">The cell's parameter input. The base LoRA list is read before any append.</param>
     /// <param name="stackable">Axis values grouped by parameter, as collected for one grid cell.</param>
-    public static void ApplyCommaStackable(T2IParamInput param, Dictionary<T2IParamType, List<string>> stackable)
+    /// <param name="normalizeLoras">Read validated multi-LoRA cells as separate model names.</param>
+    public static void ApplyCommaStackable(T2IParamInput param, Dictionary<T2IParamType, List<string>> stackable, bool normalizeLoras = false)
     {
         int baseLoraCount = 0;
         if (param.TryGetRaw(T2IParamTypes.Loras.Type, out object loraRaw))
@@ -565,7 +571,9 @@ public class GridGeneratorExtension : Extension
             }
             else
             {
-                string joined = vals.JoinString(",");
+                string joined = normalizeLoras && key.ID == T2IParamTypes.Loras.Type.ID
+                    ? vals.SelectMany(val => ReadStackedEntries(val)).JoinString(",")
+                    : vals.JoinString(",");
                 if (param.TryGetRaw(key, out object prior))
                 {
                     if (prior is List<string> strs)
@@ -575,6 +583,27 @@ public class GridGeneratorExtension : Extension
                     joined = $"{prior},{joined}";
                 }
                 param.Set(key, joined);
+            }
+        }
+    }
+
+    /// <summary>Fits the parallel lists to the actual cell width, with a default LoRA weight of 1.</summary>
+    static void CompleteLoraLists(T2IParamInput input)
+    {
+        if (!input.TryGet(T2IParamTypes.Loras, out List<string> names) || names.Count == 0)
+        {
+            return;
+        }
+        List<string> weights = AlignStackedLoraList(input.Get(T2IParamTypes.LoraWeights, []), names.Count,
+            PadForLoraList(T2IParamTypes.LoraWeights.Type, null), null).GetRange(0, names.Count);
+        input.Set(T2IParamTypes.LoraWeights, weights);
+        T2IRegisteredParam<List<string>>[] optionalLists = [T2IParamTypes.LoraTencWeights, T2IParamTypes.LoraSectionConfinement];
+        foreach (T2IRegisteredParam<List<string>> list in optionalLists)
+        {
+            if (input.TryGet(list, out List<string> existing))
+            {
+                List<string> aligned = AlignStackedLoraList(existing, names.Count, PadForLoraList(list.Type, weights), null);
+                input.Set(list, aligned.GetRange(0, names.Count));
             }
         }
     }
@@ -645,7 +674,7 @@ public class GridGeneratorExtension : Extension
         return ReadStackedEntries(raw).Count;
     }
 
-    /// <summary>Reads a stored stackable value into entries. Accepts a string list or a comma-separated string. Unset is empty.</summary>
+    /// <summary>Reads a stored stackable value into entries. Accepts a list, a comma string, or a validated list string.</summary>
     static List<string> ReadStackedEntries(object raw)
     {
         if (raw is null)
@@ -661,7 +690,8 @@ public class GridGeneratorExtension : Extension
         {
             return [];
         }
-        return [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        string separator = text.Contains("\n|||\n") ? "\n|||\n" : ",";
+        return [.. text.Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
     }
 
     public class GridCallData
@@ -710,6 +740,9 @@ public class GridGeneratorExtension : Extension
 
         /// <summary>When true, a -1 seed is rolled again for every image, including each image of a batch that shares a cell.</summary>
         public bool RandomSeedPerGen = false;
+
+        /// <summary>When supplied by Simple, enables two-axis LoRA stacking and counts pinned LoRAs at the end of the base.</summary>
+        public int? PinnedGridLoras;
 
         public Task[] GetActive()
         {
@@ -839,7 +872,9 @@ public class GridGeneratorExtension : Extension
             ShowOutputs = showOutputs,
             SaveConfig = raw.TryGetValue("saveConfig", out JToken saveConfig) ? saveConfig as JObject : null,
             GridRows = gridRows,
-            RandomSeedPerGen = randomSeedPerGen
+            RandomSeedPerGen = randomSeedPerGen,
+            PinnedGridLoras = raw["pinnedGridLoras"] is JValue { Type: JTokenType.Integer } pinned
+                && int.TryParse(pinned.ToString(), out int pinnedCount) && pinnedCount >= 0 ? pinnedCount : null
         };
         Grid grid = null;
         try

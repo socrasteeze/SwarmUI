@@ -549,6 +549,9 @@ class MGenSocket {
         if (rows > 0) {
             input['gridRows'] = rows;
         }
+        if (opts.pinnedGridLoras != null) {
+            input['pinnedGridLoras'] = opts.pinnedGridLoras;
+        }
         this.acquireWakeLock();
         this.openGenerationSocket('GridGenRun', input, { finish: onSettled }, canSend);
     }
