@@ -53,6 +53,20 @@
     vertical-align: top;
     margin-right: 0.5rem;
 }
+.sui_popover_model_button.grid-gen-lora-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+}
+.grid-gen-lora-thumb {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    object-fit: cover;
+    border-radius: 0.2rem;
+}
 .grid-gen-axis-fill-button {
     margin-left: 0.5rem;
     border-radius: 0.2rem;

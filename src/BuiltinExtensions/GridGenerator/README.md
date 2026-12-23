@@ -16,6 +16,23 @@ Operates as a "Tool" within the "Tools" UI, built into Swarm by default as an of
 - **WARNING**: The time it takes to generate a grid grows exponentially.
     - Lets say it takes you 1 second per image. You have one axis with 10 values... that's 10 seconds. Now you add another axis with 10 values... that's now 10\*10 = 100 seconds. Now you add a third axis with 10 values... now it takes 1000 seconds (17 minutes). Add a fourth and you're at 10k seconds (3 hours). Keep going and soon you'll be taking days, weeks, ... past a certain scale, it doesn't make sense unless you have several GPUs backing your generations to counteract the scaling.
 
+### Comparing two LoRA stacks
+
+Use `LoRAs` and `LoRAs 2` to try every combination. Each cell adds one selection from each picker to the base LoRAs.
+
+| Picker | Strength | Section |
+| --- | --- | --- |
+| LoRAs | LoRA Weights | LoRA Section Confinement |
+| LoRAs 2 | LoRAs 2 Strength | LoRAs 2 Section |
+
+Use commas to separate choices. To stack several LoRAs in one choice, separate the choices with `||`. For example, `Ink, Wash || Chalk` pairs either the Ink and Wash stack or Chalk alone with each selection from the other picker. End a single stack with `||` to keep it together.
+
+With both pickers, set one strength or section per choice on a control axis. A single value applies to every LoRA in that picker's stack in every cell. Multiple values add a sweep. Omitted controls default to strength `1` and section `0`. Prefix a choice with `SKIP:` to keep its place and skip every combination that uses it.
+
+Use each picker and control once when combining pickers. Select a LoRA in the matching picker before using its controls. Saved grids with two plain `LoRAs` axes keep their original behavior.
+
+Fixed controls count toward the three-axis limit for `Grid Image`. Use `Web Page` or `Just Images` for larger grids.
+
 ### Tricks
 
 - When using numbered parameters, for example `Seed`, you can input `..` between numbers to automatically fill that space, for example `1, 2, .., 10`

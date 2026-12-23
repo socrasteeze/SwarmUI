@@ -32,6 +32,7 @@ let loras = [
 /** Minimal element double for input, popover rows, and keyboard selection. */
 class Element {
     children = [];
+    options = [];
     listeners = new Map();
     classes = new Set();
     innerText = '';
@@ -58,6 +59,29 @@ class Element {
         this.children.push(child);
     }
 
+    /** Prepends a thumbnail before the row label. */
+    prepend(child) {
+        child.parent = this;
+        this.children.unshift(child);
+    }
+
+    /** Read the text label on a result row. */
+    get textContent() {
+        return this.innerText;
+    }
+
+    /** Reset the axis container on config reload. */
+    set innerHTML(value) {
+        this.html = value;
+        this.children = [];
+        this.options = [];
+    }
+
+    /** Return the input's validation markup. */
+    get innerHTML() {
+        return this.html;
+    }
+
     /** Removes the element from its parent. */
     remove() {
         this.parent.children.splice(this.parent.children.indexOf(this), 1);
@@ -75,8 +99,15 @@ class Element {
         return matches;
     }
 
-    /** Accepts select options. The test sets the selected value directly. */
-    add() {}
+    /** The fixture has no grid settings checkboxes. */
+    getElementsByTagName() {
+        return [];
+    }
+
+    /** Records selector options while the test sets the selected value directly. */
+    add(option) {
+        this.options.push(option);
+    }
 
     /** Registers the event handler for this test's interaction. */
     addEventListener(name, handler) {
@@ -105,10 +136,13 @@ class Element {
 }
 
 /** Creates a Classic Grid and dispatches contenteditable input against invented option lists. */
-function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras } = {}) {
+function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras, listUnfiltered } = {}) {
     let cursor = -1;
     let elements = new Map();
     let requests = [];
+    let generated = [];
+    let errors = [];
+    let saved;
     let document = {
         activeElement: null,
         createElement: () => new Element(),
@@ -116,9 +150,11 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras 
         getElementById: id => elements.get(id)
     };
     let modelNames = axisId == 'model' ? values : [checkpoint, otherCheckpoint];
-    let coreModelMap = { LoRA: axisId == 'loras' ? values : loras, 'Stable-Diffusion': modelNames, VAE: values };
+    let coreModelMap = { LoRA: ['loras', 'loras2'].includes(axisId) ? values : loras, 'Stable-Diffusion': modelNames, VAE: values };
     let axes = [
         { name: 'LoRAs', id: 'loras', type: 'list', subtype: 'LoRA', values: [] },
+        { name: 'LoRA Weights', id: 'loraweights', type: 'list' },
+        { name: 'LoRA Section Confinement', id: 'lorasectionconfinement', type: 'list' },
         { name: 'Model', id: 'model', type: 'model', subtype: 'Stable-Diffusion' },
         { name: 'Refiner', id: 'refinermodel', type: 'model', subtype: 'Stable-Diffusion' },
         { name: 'VAE', id: 'vae', type: 'model', subtype: 'VAE' },
@@ -135,7 +171,12 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras 
         isParamAdvanced: () => false,
         isParamEnabled: () => true,
         document,
-        Option: class {}
+        Option: class {
+            constructor(text, value) {
+                this.text = text;
+                this.value = value;
+            }
+        }
     });
     for (let sharedScript of sharedScripts) {
         sharedScript.runInContext(context);
@@ -158,12 +199,35 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras 
         makeImageInput: () => '',
         showPopover: () => { grid.popover.dataset.visible = 'true'; },
         hidePopover: () => {},
+        resetBatchIfNeeded: () => {},
+        mainGenHandler: { getBatchId: () => 1 },
+        getGenInput: () => ({ model: checkpoint, loras: ['base/Ink'], loraweights: ['0.7'] }),
+        showError: message => errors.push(message),
+        makeWSRequestT2I: (route, data) => {
+            assert.equal(route, 'GridGenRun');
+            generated.push(JSON.parse(JSON.stringify(data)));
+        },
+        triggerChangeFor: element => {
+            element.listeners.get('input')?.();
+            element.listeners.get('change')?.();
+        },
+        setTimeout: () => {},
         genericRequest: (route, data, callback) => {
+            if (route == 'GridGenGetData') {
+                callback({ data: saved });
+                return;
+            }
             assert.equal(route, 'ListModels');
             assert.equal(data.subtype, 'LoRA');
             assert.equal(data.path, '');
             requests.push({ ...data });
-            listLoras(data, callback);
+            if (data.compat == '') {
+                (listUnfiltered ?? ((_, reply) => reply(listing(coreModelMap.LoRA))))(data, callback);
+            }
+            else {
+                assert.ok(listLoras, 'unexpected filtered request');
+                listLoras(data, callback);
+            }
         }
     });
     stubBrowser.runInContext(context);
@@ -179,6 +243,14 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras 
     let grid = script.runInContext(context);
     grid.mainDiv = new Element();
     grid.axisDiv = new Element();
+    grid.settingsDiv = new Element();
+    grid.settingsDiv.appendChild(context.createDiv(null, 'grid-gen-checkboxes'));
+    grid.outputType = { value: 'Just Images' };
+    grid.outputFolder = { value: 'fiction-grid' };
+    grid.outInfoBox = new Element();
+    grid.updateOutputInfo = () => {};
+    grid.typeChanged = () => {};
+    grid.hideLoadModal = () => {};
     grid.addAxis();
 
     /** Selects a parameter in the requested Grid axis. */
@@ -203,6 +275,24 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras 
     return {
         input,
         requests,
+        generated,
+        errors,
+        selectorOptions: () => grid.axisDiv.children[0].children[0].options.map(option => [option.value, option.text]),
+        setAxis(index, id, value) {
+            selectAxis(index, id).innerText = value;
+        },
+        generate() {
+            grid.doGenerate();
+            return generated.at(-1);
+        },
+        reload(config) {
+            saved = config;
+            elements.set('grid_gen_load_config_selector', { value: 'fiction-grid' });
+            grid.loadModalLoadNow();
+        },
+        thumbs() {
+            return grid.mainDiv.getElementsByClassName('grid-gen-lora-thumb');
+        },
         type(text, at = text.length) {
             typeInput(input, text, at);
         },
@@ -395,7 +485,7 @@ test('uses relevance order with a cleared or unclassed main checkpoint', async (
     axis.setMainModel(otherCheckpoint, null);
     axis.type('marine');
     assert.deepEqual(axis.rows(), ['(Add All)', exact, prefix], 'unknown checkpoint metadata falls back to relevance');
-    assert.equal(axis.requests.length, 1, 'neither fallback requests filtering');
+    assert.deepEqual(axis.requests.map(request => request.compat), ['chalk', ''], 'fallbacks share one unfiltered preview catalog');
 });
 
 test('uses browser folder evidence for unclassed LoRAs, including in the empty lookup', async () => {
@@ -500,4 +590,163 @@ test('discards a pending response after the main checkpoint changes', async () =
     pending.get('chalk')(listing([blue]));
     await Promise.resolve();
     assert.deepEqual(axis.rows(), [red], 'the older response cannot replace the current suggestions');
+});
+
+test('second LoRA selectors emit grouped real modes and survive config reload', () => {
+    let axis = setup();
+    let choices = axis.selectorOptions();
+    for (let option of [['loras2', 'LoRAs 2'], ['loraweights2', 'LoRAs 2 Strength'], ['lorasectionconfinement2', 'LoRAs 2 Section']]) {
+        assert.deepEqual(choices.find(choice => choice[0] == option[0]), option);
+    }
+    let rawAxes = [
+        ['loras', 'control/Stone, mix/Ultramarine || studio/Marinebloom'],
+        ['loraweights', '0.5'],
+        ['lorasectionconfinement', '1'],
+        ['loraweights2', '0.8, 1'],
+        ['loras2', 'SKIP: mix/Ultramarine, nested/folder/Marine, sets/z/Soft-Marine'],
+        ['lorasectionconfinement2', '2, SKIP: 3']
+    ];
+    for (let [index, [id, value]] of rawAxes.entries()) {
+        axis.setAxis(index, id, value);
+    }
+    let payload = axis.generate();
+    assert.equal(payload.pinnedGridLoras, 0);
+    assert.deepEqual(payload.baseParams, { model: checkpoint, loras: ['base/Ink'], loraweights: ['0.7'] });
+    assert.deepEqual(payload.gridAxes, rawAxes.map(([mode, vals]) => ({
+        mode: mode.replace(/2$/, ''), vals, loraGroup: mode.endsWith('2') ? 'loras2' : 'loras'
+    })));
+    assert.deepEqual(payload.saveConfig.axes, rawAxes.map(([mode, values]) => ({ mode, values })));
+    axis.reload(payload.saveConfig);
+    let restored = axis.generate();
+    assert.deepEqual(restored.gridAxes, payload.gridAxes);
+    assert.deepEqual(restored.saveConfig, payload.saveConfig);
+    assert.equal(restored.pinnedGridLoras, 0);
+    assert.deepEqual(axis.errors, []);
+});
+
+test('a fixed second picker keeps its controls alongside a varying first picker', () => {
+    let axis = setup();
+    axis.setAxis(0, 'loras2', 'fiction/Ink, fiction/Wash ||');
+    axis.setAxis(1, 'labels', 'a,b');
+    axis.setAxis(2, 'loras', 'fiction/Stone, fiction/Clay');
+    axis.setAxis(3, 'loraweights2', '0.4');
+    let payload = axis.generate();
+    assert.deepEqual(payload.gridAxes, [
+        { mode: 'loras', vals: 'fiction/Ink, fiction/Wash ||', loraGroup: 'loras2' },
+        { mode: 'labels', vals: 'a,b' },
+        { mode: 'loras', vals: 'fiction/Stone, fiction/Clay', loraGroup: 'loras' },
+        { mode: 'loraweights', vals: '0.4', loraGroup: 'loras2' }
+    ]);
+    assert.equal(payload.pinnedGridLoras, 0);
+    axis.setAxis(2, 'loras', ' ');
+    payload = axis.generate();
+    assert.ok(!Object.hasOwn(payload, 'pinnedGridLoras'));
+    assert.deepEqual(payload.gridAxes, [
+        { mode: 'loras', vals: 'fiction/Ink, fiction/Wash ||' },
+        { mode: 'labels', vals: 'a,b' },
+        { mode: 'loraweights', vals: '0.4' }
+    ]);
+});
+
+test('duplicate plain axes and single LoRA pickers retain legacy payloads', () => {
+    for (let modes of [['loras', 'loras'], ['loras'], ['loras2']]) {
+        let axis = setup({ axisId: modes[0] });
+        for (let [index, mode] of modes.entries()) {
+            axis.setAxis(index, mode, loras[index]);
+        }
+        let payload = axis.generate();
+        assert.deepEqual(payload.gridAxes, modes.map((_, index) => ({ mode: 'loras', vals: loras[index] })));
+        assert.ok(!Object.hasOwn(payload, 'pinnedGridLoras'));
+        assert.deepEqual(axis.errors, []);
+    }
+});
+
+test('second LoRA controls require a populated second picker', () => {
+    for (let control of ['loraweights2', 'lorasectionconfinement2']) {
+        let axis = setup();
+        axis.setAxis(0, 'loras', loras[0]);
+        axis.setAxis(1, 'loras2', ' ');
+        axis.setAxis(2, control, '1');
+        assert.equal(axis.generate(), undefined);
+        assert.equal(axis.generated.length, 0);
+        assert.equal(axis.errors.length, 1);
+        assert.match(axis.errors[0], /LoRAs 2/);
+    }
+});
+
+test('a second picker cannot claim first-picker controls or mix with duplicate first pickers', () => {
+    let axis = setup({ axisId: 'loras2' });
+    axis.setAxis(0, 'loras2', loras[0]);
+    axis.setAxis(1, 'loraweights', '0.7');
+    assert.equal(axis.generate(), undefined);
+    assert.match(axis.errors[0], /LoRAs /);
+    axis.setAxis(2, 'loras', loras[1]);
+    axis.setAxis(3, 'loras', loras[2]);
+    assert.equal(axis.generate(), undefined);
+    assert.match(axis.errors[1], /only once/);
+    assert.equal(axis.generated.length, 0);
+});
+
+test('LoRAs 2 uses compatibility ranking, lazy thumbnails, and keyboard selection', async () => {
+    let [exact, prefix, placeholder, excluded] = ['fiction/Marine', 'fiction/Marine Wash', 'fiction/Marine Layers', 'fiction/Marine Stone'];
+    let url = '/ViewSpecial/LoRA/fiction/Marine.safetensors?editid=7';
+    let axis = setup({
+        axisId: 'loras2',
+        values: [prefix, excluded, placeholder, exact],
+        listLoras: ({ compat }, reply) => {
+            assert.equal(compat, 'chalk');
+            reply({
+                ...listing([exact, prefix, placeholder]),
+                files: [{ name: exact, preview_image: url }, { name: prefix }, { name: placeholder, preview_image: 'imgs/model_placeholder.jpg' }]
+            });
+        }
+    });
+    axis.setMainModel(checkpoint, 'chalk');
+    await axis.type('SKIP: marine');
+    assert.deepEqual(axis.rows(), ['(Add All)', exact, prefix, placeholder]);
+    let thumbs = axis.thumbs();
+    assert.equal(thumbs.length, 1);
+    assert.equal(thumbs[0].parent.innerText, exact);
+    assert.equal(thumbs[0].src, url);
+    assert.equal(thumbs[0].loading, 'lazy');
+    thumbs[0].emit('error');
+    assert.deepEqual(axis.thumbs(), []);
+    assert.equal(axis.press('ArrowDown'), true);
+    assert.equal(axis.press('Enter'), true);
+    assert.equal(axis.input.innerText, 'SKIP: ' + exact);
+    await axis.type('marine');
+    assert.equal(axis.press('Tab'), true);
+    assert.equal(axis.input.innerText, [exact, prefix, placeholder].join(', '));
+    await axis.type('');
+    axis.fill();
+    assert.equal(axis.input.innerText, [prefix, excluded, placeholder, exact].join(', '));
+    assert.ok(!axis.input.innerHTML.includes('grid-gen-axis-input-value-invalid'));
+    assert.equal(axis.requests.length, 1);
+});
+
+test('unfiltered previews decorate immediate LoRA results and never other model types', async () => {
+    let name = 'fiction/Marine';
+    let url = '/fiction-preview.jpg';
+    let pending;
+    let axis = setup({
+        values: [name],
+        listUnfiltered: ({ compat }, reply) => {
+            assert.equal(compat, '');
+            pending = reply;
+        }
+    });
+    axis.type('marine');
+    assert.deepEqual(axis.rows(), [name]);
+    assert.deepEqual(axis.thumbs(), []);
+    pending({ ...listing([name]), files: [{ name, preview_image: url }] });
+    await Promise.resolve();
+    assert.equal(axis.thumbs().length, 1);
+    assert.equal(axis.thumbs()[0].src, url);
+    for (let axisId of ['model', 'vae']) {
+        let other = setup({ axisId, values: [name] });
+        other.type('marine');
+        assert.deepEqual(other.rows(), [name]);
+        assert.deepEqual(other.thumbs(), []);
+        assert.deepEqual(other.requests, []);
+    }
 });

@@ -10,6 +10,13 @@ class GridGenClass {
     loraCompatLookup = null;
     excludedParams = ['images', 'batchsize', 'refinersavebeforerefine'];
     inputFilesCache = null;
+    secondLoraAxes = { loras: 'LoRAs 2', loraweights: 'LoRAs 2 Strength', lorasectionconfinement: 'LoRAs 2 Section' };
+
+    /** Resolve virtual second-picker axis IDs to their real parameter IDs. */
+    realAxisMode(mode) {
+        let base = mode.slice(0, -1);
+        return mode.endsWith('2') && Object.hasOwn(this.secondLoraAxes, base) ? base : mode;
+    }
 
     fillSelectorOptions(selector) {
         selector.add(new Option('', '', true, true));
@@ -56,6 +63,9 @@ class GridGenClass {
         for (let option of opts) {
             if (!option.extra_hidden && !this.excludedParams.includes(option.id)) {
                 selector.add(new Option(option.name, option.id));
+                if (Object.hasOwn(this.secondLoraAxes, option.id)) {
+                    selector.add(new Option(this.secondLoraAxes[option.id], option.id + '2'));
+                }
             }
         }
     }
@@ -83,8 +93,8 @@ class GridGenClass {
         return getAcceptedModelCompatClasses().join(',');
     }
 
-    /** Cache the browser's filtered names for the current compat set and model inventory. */
-    getCompatibleLoraNames(compat) {
+    /** Keep only names and preview URLs from the browser's paged LoRA inventory. */
+    getLoraPreviews(compat) {
         let lookup = this.loraCompatLookup;
         if (lookup?.compat == compat && lookup.models == modelsHelpers.models) {
             return lookup.result;
@@ -92,7 +102,7 @@ class GridGenClass {
         lookup = { compat, models: modelsHelpers.models };
         this.loraCompatLookup = lookup;
         lookup.result = new Promise(resolve => {
-            let names = new Set();
+            let previews = new Map();
             let fail = () => {
                 if (this.loraCompatLookup == lookup) {
                     this.loraCompatLookup = null;
@@ -108,7 +118,7 @@ class GridGenClass {
                         return;
                     }
                     for (let file of data.files) {
-                        names.add(file.name);
+                        previews.set(file.name, file.preview_image);
                     }
                     if (next < data.total) {
                         loadPage(next, search);
@@ -118,13 +128,31 @@ class GridGenClass {
                         loadPage(0, '/');
                     }
                     else {
-                        resolve(names);
+                        resolve(previews);
                     }
                 }, 0, fail, 15000);
             };
             loadPage(0, '');
         });
         return lookup.result;
+    }
+
+    /** Decorate existing rows without replacing a keyboard selection or inserting placeholder art. */
+    addLoraPreviews(popover, previews) {
+        for (let button of [...popover.getElementsByClassName('grid-gen-lora-row')]) {
+            let url = previews.get(button.textContent);
+            if (!url || /(?:^|\/)(?:model_placeholder|legacy_ckpt)\.jpg(?:\?|$)/i.test(url)) {
+                continue;
+            }
+            let thumb = document.createElement('img');
+            thumb.className = 'grid-gen-lora-thumb';
+            thumb.alt = '';
+            thumb.loading = 'lazy';
+            thumb.decoding = 'async';
+            thumb.addEventListener('error', () => thumb.remove());
+            thumb.src = url;
+            button.prepend(thumb);
+        }
     }
 
     /** Clear the shared axis search popover before replacing its rows. */
@@ -267,7 +295,8 @@ class GridGenClass {
                         query = query.substring('SKIP:'.length).trim();
                     }
                     this.closeSearchPopover();
-                    let render = (possible, hint = '') => {
+                    let isLora = mode.subtype == 'LoRA';
+                    let render = (possible, hint = '', previews = null) => {
                         if (!possible.length && !hint) {
                             return;
                         }
@@ -300,6 +329,9 @@ class GridGenClass {
                             let button = createDiv(null, (isFirst ? 'sui_popover_model_button_selected ' : '') + 'sui_popover_model_button');
                             isFirst = false;
                             button.innerText = val;
+                            if (isLora) {
+                                button.classList.add('grid-gen-lora-row');
+                            }
                             button.addEventListener('click', () => {
                                 this.closeSearchPopover();
                                 let replacement = skipPrefix + val;
@@ -309,30 +341,42 @@ class GridGenClass {
                             });
                             this.popover.appendChild(button);
                         }
+                        if (previews) {
+                            this.addLoraPreviews(this.popover, previews);
+                        }
                         this.mainDiv.appendChild(this.popover);
                         let rect = inputBox.getBoundingClientRect();
                         showPopover('grid_search', rect.x, rect.y + inputBox.offsetHeight + 6);
                     };
-                    let compat = mode.subtype == 'LoRA' ? this.getLoraSearchCompat() : '';
+                    let compat = isLora ? this.getLoraSearchCompat() : '';
                     if (compat) {
                         let models = modelsHelpers.models;
-                        this.getCompatibleLoraNames(compat).then(names => {
+                        this.getLoraPreviews(compat).then(previews => {
                             if (revision != this.searchRevision || document.activeElement != inputBox
                                 || getCurrentCursorPosition(inputBox.id) != lastSelection
                                 || models != modelsHelpers.models || compat != this.getLoraSearchCompat()) {
                                 return;
                             }
-                            if (!names) {
+                            if (!previews) {
                                 render([], 'Could not load compatible LoRAs');
                                 return;
                             }
-                            let compatible = searchable.filter(name => names.has(name));
+                            let compatible = searchable.filter(name => previews.has(name));
                             let possible = rankTextSearch(compatible, query);
-                            render(possible, query && !possible.length ? 'No compatible LoRAs' : '');
+                            render(possible, query && !possible.length ? 'No compatible LoRAs' : '', previews);
                         });
                     }
                     else {
                         render(rankTextSearch(searchable, query));
+                        // Without a known checkpoint, names are usable before the previews arrive.
+                        if (isLora && this.popover) {
+                            let popover = this.popover;
+                            this.getLoraPreviews('').then(previews => {
+                                if (previews && this.popover == popover && revision == this.searchRevision) {
+                                    this.addLoraPreviews(popover, previews);
+                                }
+                            });
+                        }
                     }
                 }
                 setSelectionRange(inputBox, lastSelection, lastSelection);
@@ -417,7 +461,8 @@ class GridGenClass {
             updateInput();
         });
         axisTypeSelector.addEventListener('change', () => {
-            mode = gen_param_types.find(e => e.id == axisTypeSelector.value);
+            let modeId = this.realAxisMode(axisTypeSelector.value);
+            mode = gen_param_types.find(e => e.id == modeId);
             if (mode && (mode.values || mode.type == 'model')) {
                 fillButton.innerText = 'Fill';
                 fillButton.style.visibility = 'visible';
@@ -468,7 +513,56 @@ class GridGenClass {
         return this.axisDiv.getElementsByClassName('grid-gen-axis-wrapper');
     }
 
+    /** Keep virtual IDs in saveConfig. Only GridGenRun needs real modes and picker groups. */
+    buildGridAxes() {
+        let gridAxes = [];
+        for (let axis of this.listAxes()) {
+            let mode = axis.getElementsByClassName('grid-gen-selector')[0].value;
+            let vals = axis.getElementsByClassName('grid-gen-axis-input')[0].innerText;
+            if (mode && (vals.trim() || this.realAxisMode(mode) == mode)) {
+                gridAxes.push({ mode, vals });
+            }
+        }
+        // Older grids can repeat plain LoRA axes. Preserve their original request exactly.
+        if (!gridAxes.some(axis => this.realAxisMode(axis.mode) != axis.mode)) {
+            return { gridAxes };
+        }
+        gridAxes = gridAxes.filter(axis => axis.vals.trim() || !Object.hasOwn(this.secondLoraAxes, axis.mode));
+        let related = gridAxes.filter(axis => Object.hasOwn(this.secondLoraAxes, this.realAxisMode(axis.mode)));
+        let active = new Set(related.map(axis => axis.mode));
+        if (active.size != related.length) {
+            showError('Use each LoRA picker and control axis only once.');
+            return null;
+        }
+        if (!active.has('loras2') && (active.has('loraweights2') || active.has('lorasectionconfinement2'))) {
+            showError('Pick LoRAs 2 before adding its controls.');
+            return null;
+        }
+        if (!active.has('loras') && (active.has('loraweights') || active.has('lorasectionconfinement'))) {
+            showError('Pick LoRAs before adding its controls.');
+            return null;
+        }
+        let grouped = active.has('loras') && active.has('loras2');
+        for (let axis of related) {
+            let real = this.realAxisMode(axis.mode);
+            if (grouped) {
+                axis.loraGroup = axis.mode == real ? 'loras' : 'loras2';
+            }
+            axis.mode = real;
+        }
+        // Classic sends even fixed selections as one-cell axes. None are pinned to the base.
+        return grouped ? { gridAxes, pinnedGridLoras: 0 } : { gridAxes };
+    }
+
     doGenerate() {
+        let axes = this.buildGridAxes();
+        if (!axes) {
+            return;
+        }
+        if (!axes.gridAxes.length) {
+            showError('No axes defined.');
+            return;
+        }
         resetBatchIfNeeded();
         let batch_id = mainGenHandler.getBatchId();
         let startTime = Date.now();
@@ -490,20 +584,8 @@ class GridGenClass {
             'showOutputs': getOpt('show-outputs'),
             'randomSeedPerGen': getOpt('random-seed-per-gen'),
             'saveConfig': this.getSaveConfig(),
+            ...axes
         };
-        let axisData = [];
-        for (let axis of this.listAxes()) {
-            let type = axis.getElementsByClassName('grid-gen-selector')[0].value;
-            let input = axis.getElementsByClassName('grid-gen-axis-input')[0].innerText;
-            if (type != '') {
-                axisData.push({ 'mode': type, 'vals': input });
-            }
-        }
-        if (axisData.length == 0) {
-            showError('No axes defined.');
-            return;
-        }
-        inData['gridAxes'] = axisData;
         let timeLastGenHit = [Date.now()];
         let path = this.lastPath;
         let images = {};
