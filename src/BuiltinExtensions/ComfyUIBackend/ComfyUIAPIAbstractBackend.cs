@@ -223,6 +223,12 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
     {
     }
 
+    /// <summary>Submit a workflow. Managed backends also inspect the HTTP status before parsing the response.</summary>
+    internal virtual Task<JObject> SubmitPrompt(string workflow)
+    {
+        return HttpClient.PostJSONString($"{APIAddress}/prompt", workflow, Program.GlobalProgramCancel);
+    }
+
     /// <summary>Runs a job with live feedback (progress updates, previews, etc.)</summary>
     /// <param name="workflow">The workflow JSON to use.</param>
     /// <param name="batchId">Local batch-ID for this generation.</param>
@@ -348,7 +354,7 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
             }
             interrupt.ThrowIfCancellationRequested();
             // Keep the submission response so a cancellation during POST can still target its prompt ID.
-            JObject promptResult = await HttpClient.PostJSONString($"{APIAddress}/prompt", workflow, Program.GlobalProgramCancel);
+            JObject promptResult = await SubmitPrompt(workflow);
             if (Logs.MinimumLevel <= Logs.LogLevel.Verbose)
             {
                 Logs.Verbose($"ComfyUI prompt said: {promptResult.ToDenseDebugString()}");

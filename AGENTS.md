@@ -1174,6 +1174,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- **Spoke cache and ComfyUI worker recovery.** `SpokeModelCache.cs` times out stalled transfers after two minutes of active I/O and applies the five-minute retry delay. `NetworkBackendUtils.cs` forwards child stderr. `ComfyUIAPIAbstractBackend.cs` and `ComfyUISelfStartBackend.cs` route managed prompt submissions through `ComfyPromptWorkerHealth.cs`. Recovery honors AutoRestart and the shutdown state in `Program.cs`, with at most three worker restarts per backend in ten minutes.
+
 - **Literal parentheses in prompt expansions.** `T2IPromptHandling` and TagDex protect inserted aliases with `LegacyPromptParser.EscapeLiteralParens` when `T2IParamInput.UsesLegacyPromptParser` is true. Explicit numeric weights and embedded tags keep their syntax. Inline presets defer legacy conversion to the outer prompt. Retries and requests forwarded through `T2IAPI` skip a second legacy conversion.
 - **Prompt deduplication.** `T2IParamInput.PreparsePromptLikes` removes repeated and empty comma entries per section after both prompts expand. Stored parameters and image metadata use the result. Original text stays in `ExtraMeta`.
 

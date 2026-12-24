@@ -58,8 +58,14 @@ public static class SpokeModelCache
     /// <summary>Coalesces queued jobs before they allocate a waiting background task.</summary>
     private static readonly ConcurrentDictionary<string, byte> PendingTargets = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Retries a failed target at most once in five minutes, unless the shared source changes.</summary>
-    private static readonly ConcurrentDictionary<string, (long Length, DateTime Modified, long RetryAt)> FailedTargets = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Retries a failed target at most once in five minutes, unless a known shared source changes.</summary>
+    private static readonly ConcurrentDictionary<string, (SourceStamp? Source, long RetryAt)> FailedTargets = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Maximum time without progress on an active copy operation.</summary>
+    private static readonly TimeSpan NoProgressTimeout = TimeSpan.FromMinutes(2);
+
+    /// <summary>The source size and modification time used for freshness and cooldown checks.</summary>
+    private readonly record struct SourceStamp(long Length, DateTime Modified);
 
     private static readonly StringComparison PathComparison = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -110,7 +116,13 @@ public static class SpokeModelCache
     /// is now cached (whether it already was or was just copied), false when it was not cacheable or the copy failed.
     /// Never throws for a failed copy - see the class remarks - but does propagate cancellation so an interrupted
     /// generation stops copying too, with the partial file removed.</summary>
-    public static async Task<bool> EnsureCached(T2IModel model, CancellationToken cancel = default)
+    public static Task<bool> EnsureCached(T2IModel model, CancellationToken cancel = default)
+    {
+        return EnsureCached(model, cancel, NoProgressTimeout, OpenSource);
+    }
+
+    /// <summary>Fills one cache entry, with an injectable source stream and timeout for I/O failure tests.</summary>
+    internal static async Task<bool> EnsureCached(T2IModel model, CancellationToken cancel, TimeSpan stallTimeout, Func<string, Stream> openSource)
     {
         if (!Enabled || model is null)
         {
@@ -125,28 +137,32 @@ public static class SpokeModelCache
         SemaphoreSlim gate = TargetLocks.GetOrAdd(target, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancel);
         string partial = $"{target}.partial";
+        SourceStamp? sourceStamp = null;
         try
         {
-            FileInfo sourceInfo = new(source);
-            if (!sourceInfo.Exists)
+            FailedTargets.TryGetValue(target, out (SourceStamp? Source, long RetryAt) failure);
+            if (failure.Source is null && Environment.TickCount64 < failure.RetryAt)
+            {
+                return false;
+            }
+            sourceStamp = await ReadSourceStamp(source, stallTimeout, cancel);
+            if (sourceStamp is not SourceStamp stamp)
             {
                 Logs.Warning($"[SpokeCache] Source for '{model.Name}' is missing at '{source}'; not caching.");
                 return false;
             }
             FileInfo targetInfo = new(target);
-            DateTime sourceModified = sourceInfo.LastWriteTimeUtc;
-            long sourceLength = sourceInfo.Length;
-            if (targetInfo.Exists && targetInfo.Length == sourceLength && targetInfo.LastWriteTimeUtc == sourceModified)
+            if (targetInfo.Exists && targetInfo.Length == stamp.Length && targetInfo.LastWriteTimeUtc == stamp.Modified)
             {
                 FailedTargets.TryRemove(target, out _);
                 Logs.Verbose($"[SpokeCache] '{model.Name}' already cached.");
                 return true;
             }
-            if (FailedTargets.TryGetValue(target, out (long Length, DateTime Modified, long RetryAt) failure)
-                && failure.Length == sourceLength && failure.Modified == sourceModified && Environment.TickCount64 < failure.RetryAt)
+            if (failure.Source == stamp && Environment.TickCount64 < failure.RetryAt)
             {
                 return false;
             }
+            cancel.ThrowIfCancellationRequested();
             SpokeModePolicy.AssertSpokeCacheWriteAllowed(target, $"cache model '{model.Name}'");
             // Retire a stale entry BEFORE the expensive transfer. Windows model mappings can deny replacement
             // even with a writable ACL. If this rename is blocked, no multi-GB source stream is opened.
@@ -161,50 +177,20 @@ public static class SpokeModelCache
             // model at the real path. ComfyUI resolves by existence, so a partial file at the final name would be
             // picked up and fail deep inside a loader with an unhelpful error.
             long startTime = Environment.TickCount64;
-            Logs.Info($"[SpokeCache] Caching '{model.Name}' ({sourceInfo.Length / (1024 * 1024)} MB) to local cache...");
-            try
+            Logs.Info($"[SpokeCache] Caching '{model.Name}' ({stamp.Length / (1024 * 1024)} MB) to local cache...");
+            await CopyToPartial(source, partial, cancel, stallTimeout, openSource);
+            long written = new FileInfo(partial).Length;
+            if (written != stamp.Length)
             {
-                await using (FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.Asynchronous | FileOptions.SequentialScan))
-                await using (FileStream output = new(partial, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.Asynchronous | FileOptions.SequentialScan))
-                {
-                    byte[] buffer = new byte[1 << 20];
-                    while (true)
-                    {
-                        await WaitForIdle(cancel);
-                        int read = await input.ReadAsync(buffer.AsMemory(), cancel);
-                        if (read == 0)
-                        {
-                            break;
-                        }
-                        await output.WriteAsync(buffer.AsMemory(0, read), cancel);
-                    }
-                }
-                long written = new FileInfo(partial).Length;
-                if (written != sourceInfo.Length)
-                {
-                    throw new IOException($"copied {written} bytes but source is {sourceInfo.Length}");
-                }
-                sourceInfo.Refresh();
-                if (!sourceInfo.Exists || sourceInfo.Length != sourceLength || sourceInfo.LastWriteTimeUtc != sourceModified)
-                {
-                    throw new IOException("shared source changed while copying");
-                }
-                File.SetLastWriteTimeUtc(partial, sourceModified);
-                File.Move(partial, target, true);
+                throw new IOException($"copied {written} bytes but source is {stamp.Length}");
             }
-            catch (OperationCanceledException)
+            if (await ReadSourceStamp(source, stallTimeout, cancel) != stamp)
             {
-                TryDelete(partial);
-                Logs.Info($"[SpokeCache] Copy of '{model.Name}' interrupted; partial file removed.");
-                throw;
+                throw new IOException("shared source changed while copying");
             }
-            catch (Exception ex)
-            {
-                TryDelete(partial);
-                Logs.Warning($"[SpokeCache] Failed to cache '{model.Name}': {ex.ReadableString()}. Generation will read the shared tree instead.");
-                FailedTargets[target] = (sourceLength, sourceModified, Environment.TickCount64 + 300_000);
-                return false;
-            }
+            cancel.ThrowIfCancellationRequested();
+            File.SetLastWriteTimeUtc(partial, stamp.Modified);
+            File.Move(partial, target, true);
             FailedTargets.TryRemove(target, out _);
             double seconds = (Environment.TickCount64 - startTime) / 1000.0;
             Logs.Info($"[SpokeCache] Cached '{model.Name}' in {seconds:0.0}s. Future loads on this spoke are local.");
@@ -213,22 +199,143 @@ public static class SpokeModelCache
         catch (OperationCanceledException)
         {
             TryDelete(partial);
+            Logs.Info($"[SpokeCache] Copy of '{model.Name}' interrupted.");
             throw;
         }
         catch (Exception ex)
         {
             TryDelete(partial);
-            FileInfo sourceInfo = new(source);
-            if (sourceInfo.Exists)
-            {
-                FailedTargets[target] = (sourceInfo.Length, sourceInfo.LastWriteTimeUtc, Environment.TickCount64 + 300_000);
-            }
-            Logs.Warning($"[SpokeCache] Cannot prepare cache for '{model.Name}': {ex.Message}. Will retry after five minutes; generation uses the shared tree.");
+            cancel.ThrowIfCancellationRequested();
+            FailedTargets[target] = (sourceStamp, Environment.TickCount64 + 300_000);
+            string reason = ex is TimeoutException ? $"no copy progress for {stallTimeout.TotalSeconds:g} seconds" : ex.ReadableString();
+            Logs.Warning($"[SpokeCache] Failed to cache '{model.Name}': {reason}. Will retry after five minutes; generation uses the shared tree.");
             return false;
         }
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>Reads the shared file's current size and write time away from the cache worker.</summary>
+    private static async Task<SourceStamp?> ReadSourceStamp(string source, TimeSpan stallTimeout, CancellationToken cancel)
+    {
+        Task<SourceStamp?> stat = Task.Run<SourceStamp?>(() =>
+        {
+            FileInfo info = new(source);
+            return info.Exists ? new SourceStamp(info.Length, info.LastWriteTimeUtc) : null;
+        }, cancel);
+        await WaitForSourceOperation(stat, stallTimeout, cancel);
+        return await stat;
+    }
+
+    /// <summary>Opens a model with asynchronous sequential reads and no write access.</summary>
+    private static Stream OpenSource(string source)
+    {
+        return new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.Asynchronous | FileOptions.SequentialScan);
+    }
+
+    /// <summary>Bounds each active read and write. Idle waits occur between blocks, outside the timeout.</summary>
+    private static async Task CopyToPartial(string source, string partial, CancellationToken cancel, TimeSpan stallTimeout, Func<string, Stream> openSource)
+    {
+        Task<Stream> opening = Task.Run(() => openSource(source), cancel);
+        await WaitForSourceOperation(opening, stallTimeout, cancel, () => opening.Result.Dispose());
+        Stream input = await opening;
+        CancellationTokenSource abort = new();
+        CancellationToken transferCancel = abort.Token;
+        Task<int> reading = null;
+        FileStream stalledOutput = null;
+        Task writing = null;
+        try
+        {
+            // A retry must get a new file even if a timed-out write still holds the deleted file open.
+            File.Delete(partial);
+            // Blocks already have a buffer. Avoid another buffer that would need flushing after a stall.
+            FileStream output = new(partial, FileMode.CreateNew, FileAccess.Write, FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            try
+            {
+                byte[] buffer = new byte[1 << 20];
+                while (true)
+                {
+                    await WaitForIdle(cancel);
+                    cancel.ThrowIfCancellationRequested();
+                    // Even entering ReadAsync can block on the share. Keep that call off the cache worker.
+                    reading = Task.Run(() => input.ReadAsync(buffer.AsMemory(), transferCancel).AsTask(), transferCancel);
+                    int read = await reading.WaitAsync(stallTimeout, cancel);
+                    reading = null;
+                    if (read == 0)
+                    {
+                        break;
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    writing = Task.Run(() => output.WriteAsync(buffer.AsMemory(0, read), transferCancel).AsTask(), transferCancel);
+                    await writing.WaitAsync(stallTimeout, cancel);
+                    writing = null;
+                }
+            }
+            finally
+            {
+                if (writing is not null && !writing.IsCompleted)
+                {
+                    stalledOutput = output;
+                }
+                else
+                {
+                    output.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            _ = AbortCopy(input, reading, stalledOutput, writing, abort);
+            throw;
+        }
+        abort.Dispose();
+        await WaitForSourceOperation(Task.Run(input.Dispose), stallTimeout, cancel);
+    }
+
+    /// <summary>Bounds source metadata, open and close operations and observes any late completion.</summary>
+    private static async Task WaitForSourceOperation(Task operation, TimeSpan stallTimeout, CancellationToken cancel, Action release = null)
+    {
+        try
+        {
+            await operation.WaitAsync(stallTimeout, cancel);
+        }
+        catch
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await operation;
+                    release?.Invoke();
+                }
+                catch (Exception)
+                {
+                    // The cache worker already handled the failure.
+                }
+            });
+            throw;
+        }
+    }
+
+    /// <summary>Requests cancellation and closes busy streams independently so blocked I/O cannot hold the copy queue.</summary>
+    private static async Task AbortCopy(Stream input, Task<int> reading, Stream stalledOutput, Task writing, CancellationTokenSource abort)
+    {
+        try
+        {
+            Task stopping = abort.CancelAsync();
+            Task closeInput = Task.Run(input.Dispose);
+            Task closeOutput = stalledOutput is null ? Task.CompletedTask : Task.Run(stalledOutput.Dispose);
+            await Task.WhenAll(stopping, closeInput, closeOutput, reading ?? Task.CompletedTask, writing ?? Task.CompletedTask);
+        }
+        catch (Exception)
+        {
+            // The abandoned read has no access to the local partial file.
+        }
+        finally
+        {
+            abort.Dispose();
         }
     }
 
@@ -257,34 +364,39 @@ public static class SpokeModelCache
         }
         foreach (T2IModel model in models)
         {
-            string target = CacheTargetFor(model);
-            if (target is null || !PendingTargets.TryAdd(target, 0))
+            _ = QueueModelCache(model, Program.GlobalProgramCancel, NoProgressTimeout, OpenSource);
+        }
+    }
+
+    /// <summary>Coalesces requests for one model and runs the cache fill when the copy queue and backends are idle.</summary>
+    internal static Task QueueModelCache(T2IModel model, CancellationToken cancel, TimeSpan stallTimeout, Func<string, Stream> openSource)
+    {
+        string target = CacheTargetFor(model);
+        if (target is null || !PendingTargets.TryAdd(target, 0))
+        {
+            return Task.CompletedTask;
+        }
+        return Utilities.RunCheckedTask(async () =>
+        {
+            try
             {
-                continue;
-            }
-            _ = Utilities.RunCheckedTask(async () =>
-            {
+                await CopyQueue.WaitAsync(cancel);
                 try
                 {
-                    await CopyQueue.WaitAsync(Program.GlobalProgramCancel);
-                    try
-                    {
-                        // Queued generations get first use of the share. This wait is only on the worker;
-                        // submission and progress feedback never wait for cache work.
-                        await WaitForIdle(Program.GlobalProgramCancel);
-                        await EnsureCached(model, Program.GlobalProgramCancel);
-                    }
-                    finally
-                    {
-                        CopyQueue.Release();
-                    }
+                    // Queued generations get first use of the share.
+                    await WaitForIdle(cancel);
+                    await EnsureCached(model, cancel, stallTimeout, openSource);
                 }
                 finally
                 {
-                    PendingTargets.TryRemove(target, out _);
+                    CopyQueue.Release();
                 }
-            });
-        }
+            }
+            finally
+            {
+                PendingTargets.TryRemove(target, out _);
+            }
+        });
     }
 
     /// <summary>True when the workflow names a model this spoke has not cached yet, so ComfyUI will read it from the shared tree.</summary>

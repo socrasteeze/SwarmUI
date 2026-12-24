@@ -1,15 +1,19 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using FreneticUtilities.FreneticDataSyntax;
 using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
+using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
+using WorkerSignal = SwarmUI.Builtin_ComfyUIBackend.ComfyPromptWorkerHealth.Signal;
 
 namespace SwarmUI.Builtin_ComfyUIBackend;
 
@@ -55,6 +59,154 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
     public ComfyUISelfStartSettings Settings => SettingsRaw as ComfyUISelfStartSettings;
 
     public Process RunningProcess;
+
+    /// <summary>Serializes stderr and HTTP observations. Restart history survives child process replacement.</summary>
+    private readonly ComfyWorkerRestartLimit WorkerRestarts = new();
+
+    /// <summary>Evidence belongs to one child only. Cleared at the start of shutdown.</summary>
+    private ComfyPromptWorkerHealth WorkerHealth;
+
+    /// <summary>Coalesce simultaneous health checks for the same child.</summary>
+    private bool ProbePending;
+
+    /// <summary>Honor operator settings and shutdown reservations before and after a health check.</summary>
+    internal bool CanRecoverWorker => Status == BackendStatus.RUNNING && !Program.IsShuttingDown
+        && IsEnabled && !ShutDownReserve && Settings.AutoRestart;
+
+    /// <summary>Observe only the prompt POST, before a plain HTTP 500 can fail JSON parsing.</summary>
+    internal override async Task<JObject> SubmitPrompt(string workflow)
+    {
+        Process child = RunningProcess;
+        using StringContent content = new(workflow, StringConversionHelper.UTF8Encoding, "application/json");
+        HttpResponseMessage response;
+        try
+        {
+            response = await HttpClient.PostAsync($"{APIAddress}/prompt", content, Program.GlobalProgramCancel);
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !Program.IsShuttingDown)
+        {
+            ObserveSubmission(child, null, "");
+            throw;
+        }
+        using (response)
+        {
+            ObserveSubmission(child, response.StatusCode, response.IsSuccessStatusCode ? "" : await response.Content.ReadAsStringAsync());
+            return await NetworkBackendUtils.Parse<JObject>(response);
+        }
+    }
+
+    /// <summary>Discard late responses from an earlier launch.</summary>
+    private void ObserveSubmission(Process child, HttpStatusCode? status, string body)
+    {
+        lock (WorkerRestarts)
+        {
+            if (child == RunningProcess && WorkerHealth is not null)
+            {
+                CheckWorker(child, WorkerHealth.RecordSubmission(status, body, Environment.TickCount64));
+            }
+        }
+    }
+
+    /// <summary>Read the managed child's stderr without blocking the pipe on a probe or restart.</summary>
+    private void ObserveStderr(Process child, string line)
+    {
+        lock (WorkerRestarts)
+        {
+            if (child == RunningProcess && WorkerHealth is not null)
+            {
+                CheckWorker(child, WorkerHealth.RecordStderr(line, Environment.TickCount64));
+            }
+        }
+    }
+
+    /// <summary>Called under the observation lock. A definite error can bypass an outstanding probe.</summary>
+    private void CheckWorker(Process child, WorkerSignal signal)
+    {
+        if (signal == WorkerSignal.None || !CanRecoverWorker || (signal == WorkerSignal.Probe && ProbePending))
+        {
+            return;
+        }
+        ProbePending |= signal == WorkerSignal.Probe;
+        _ = Utilities.RunCheckedTask(() => RecoverWorker(child, signal), "ComfyUI worker recovery");
+    }
+
+    /// <summary>Generic failures require a responsive HTTP server. A failed probe leaves crash handling in charge.</summary>
+    internal static async Task<bool> ServerResponds(HttpClient client, string address)
+    {
+        foreach (string route in new[] { "queue", "system_stats" })
+        {
+            using CancellationTokenSource cancel = Utilities.TimedCancel(TimeSpan.FromSeconds(3));
+            try
+            {
+                using HttpResponseMessage response = await client.GetAsync($"{address}/{route}", HttpCompletionOption.ResponseHeadersRead, cancel.Token);
+                if (response.IsSuccessStatusCode)
+                {
+                    return true;
+                }
+            }
+            catch (HttpRequestException)
+            {
+                // The other endpoint may still respond.
+            }
+            catch (OperationCanceledException)
+            {
+                if (Program.IsShuttingDown)
+                {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Use the forced restart path. A dead worker can hold a model-load reservation indefinitely.</summary>
+    private async Task RecoverWorker(Process child, WorkerSignal signal)
+    {
+        bool responsive = signal != WorkerSignal.Probe || await ServerResponds(HttpClient, APIAddress);
+        lock (WorkerRestarts)
+        {
+            if (child != RunningProcess || WorkerHealth is null)
+            {
+                return;
+            }
+            if (signal == WorkerSignal.Probe)
+            {
+                ProbePending = false;
+                if (!responsive || !WorkerHealth.NeedsProbe)
+                {
+                    return;
+                }
+            }
+            if (!CanRecoverWorker || child.HasExited)
+            {
+                return;
+            }
+            if (!WorkerRestarts.TryAcquire(Environment.TickCount64))
+            {
+                Logs.Warning($"ComfyUI backend {BackendData.ID} prompt worker recovery suppressed after three restarts in ten minutes.");
+                return;
+            }
+            Status = BackendStatus.ERRORED;
+        }
+        string reason = signal switch
+        {
+            WorkerSignal.WorkerExited => "unhandled exception in prompt_worker",
+            WorkerSignal.ClosedLoop => "HTTP 500 on /prompt, Event loop is closed",
+            _ => "repeated /prompt failures while the HTTP server responds"
+        };
+        Logs.Warning($"ComfyUI backend {BackendData.ID} process is alive but its prompt worker appears dead ({reason}). Restarting backend.");
+        await DoShutdownNow();
+        if (child == RunningProcess && !Program.IsShuttingDown && IsEnabled && !ShutDownReserve && Settings.AutoRestart
+            && Status == BackendStatus.DISABLED && Handler.AllBackends.GetValueOrDefault(BackendData.ID) == BackendData)
+        {
+            if (!child.HasExited)
+            {
+                Logs.Error($"ComfyUI backend {BackendData.ID} did not exit. Refusing to start a second process.");
+                return;
+            }
+            Handler.DoInitBackend(BackendData);
+        }
+    }
 
     public int Port;
 
@@ -525,15 +677,20 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
         string launchArguments = ApplySpokeLoopbackListener(Settings.ExtraArgs.Trim() + " --port {PORT}" + addedArgs, SpokeModePolicy.IsActive);
         await NetworkBackendUtils.DoSelfStart(Settings.StartScript, this, $"ComfyUI-{BackendData.ID}", $"backend-{BackendData.ID}", Settings.GPU_ID, launchArguments, InitInternal, (p, r) =>
         {
-            Port = p;
-            RunningProcess = r;
+            lock (WorkerRestarts)
+            {
+                Port = p;
+                RunningProcess = r;
+                WorkerHealth = new();
+                ProbePending = false;
+            }
             // This callback runs before Start(): policy stays confined to this Comfy child process.
             r.StartInfo.Environment.Remove("SWARM_SPOKE_CACHE_ROOT");
             if (SpokeModelCache.Enabled)
             {
                 r.StartInfo.Environment["SWARM_SPOKE_CACHE_ROOT"] = SpokeModePolicy.CacheRoot;
             }
-        }, Settings.AutoRestart);
+        }, Settings.AutoRestart, ObserveStderr);
     }
 
     public async Task DoLibFixes(bool doFixFrontend, bool doLatestFrontend)
@@ -818,6 +975,10 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
 
     public override async Task Shutdown()
     {
+        lock (WorkerRestarts)
+        {
+            WorkerHealth = null;
+        }
         await base.Shutdown();
         try
         {

@@ -4,6 +4,7 @@ using SwarmUI.Text2Image;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SwarmUITests;
@@ -14,6 +15,9 @@ namespace SwarmUITests;
 [NonParallelizable]
 public class SpokeModelCacheTests : SwarmUITest
 {
+    /// <summary>Watchdog limit for test assertions, separate from the deliberately short copy timeout.</summary>
+    private static readonly TimeSpan TestLimit = TimeSpan.FromSeconds(10);
+
     private string TestRoot, ShareRoot, CacheRoot;
     private string SavedModelRoot, SavedCache;
 
@@ -116,6 +120,131 @@ public class SpokeModelCacheTests : SwarmUITest
         File.WriteAllBytes(target, new byte[10]);
         Assert.That(await SpokeModelCache.EnsureCached(model), Is.True);
         Assert.That(new FileInfo(target).Length, Is.EqualTo(4096));
+    }
+
+    /// <summary>The queue advances even when a source read, its cancellation callback, and its close all block.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task TestStalledReadClearsPartialAndReleasesQueue(bool blockBeforeReturningTask)
+    {
+        T2IModel stalled = MakeModel(Path.Combine("checkpoints", "stalled.safetensors"), 32);
+        T2IModel next = MakeModel(Path.Combine("checkpoints", "next.safetensors"), 64);
+        string stalledTarget = SpokeModelCache.CacheTargetFor(stalled);
+        string nextTarget = SpokeModelCache.CacheTargetFor(next);
+        StalledReadStream source = new(blockBeforeReturningTask);
+        TimeSpan timeout = TimeSpan.FromSeconds(1);
+        int opens = 0;
+        Stream OpenStalledSource(string path)
+        {
+            Interlocked.Increment(ref opens);
+            return source;
+        }
+        Task first = SpokeModelCache.QueueModelCache(stalled, default, timeout, OpenStalledSource);
+        try
+        {
+            await source.ReadStarted.Task.WaitAsync(TestLimit);
+            Assert.That(File.Exists($"{stalledTarget}.partial"), Is.True);
+            Task second = SpokeModelCache.QueueModelCache(next, default, TestLimit, File.OpenRead);
+            await Task.WhenAll(first, second, source.CancelStarted.Task, source.CloseStarted.Task).WaitAsync(TestLimit);
+
+            Assert.That(File.Exists(stalledTarget), Is.False);
+            Assert.That(File.Exists($"{stalledTarget}.partial"), Is.False);
+            Assert.That(File.ReadAllBytes(nextTarget), Is.EqualTo(File.ReadAllBytes(next.RawFilePath)));
+            Assert.That(await SpokeModelCache.EnsureCached(stalled, default, timeout, OpenStalledSource), Is.False);
+            Assert.That(opens, Is.EqualTo(1));
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+        }
+    }
+
+    /// <summary>Caller cancellation propagates and leaves the same model eligible for an immediate retry.</summary>
+    [Test]
+    public async Task TestCancelStalledReadAllowsRetryBeforeOriginalReadReturns()
+    {
+        T2IModel model = MakeModel(Path.Combine("checkpoints", "cancelled.safetensors"), 32);
+        string target = SpokeModelCache.CacheTargetFor(model);
+        StalledReadStream source = new();
+        using CancellationTokenSource cancel = new();
+        Task<bool> first = SpokeModelCache.EnsureCached(model, cancel.Token, TimeSpan.FromMinutes(1), _ => source);
+        try
+        {
+            await source.ReadStarted.Task.WaitAsync(TestLimit);
+            await cancel.CancelAsync().WaitAsync(TestLimit);
+            Assert.CatchAsync<OperationCanceledException>(async () => await first.WaitAsync(TestLimit));
+            Assert.That(File.Exists($"{target}.partial"), Is.False);
+            Assert.That(File.Exists(target), Is.False);
+
+            Assert.That(await SpokeModelCache.EnsureCached(model).WaitAsync(TestLimit), Is.True);
+            source.Release.TrySetResult();
+            await source.ReadFinished.Task.WaitAsync(TestLimit);
+            Assert.That(File.ReadAllBytes(target), Is.EqualTo(File.ReadAllBytes(model.RawFilePath)));
+            Assert.That(File.Exists($"{target}.partial"), Is.False);
+        }
+        finally
+        {
+            source.Release.TrySetResult();
+        }
+    }
+
+    /// <summary>Returns one byte, then blocks either inside ReadAsync or in its pending task.</summary>
+    private sealed class StalledReadStream(bool blockBeforeReturningTask = false) : MemoryStream([0x11])
+    {
+        /// <summary>Signals entry into the second read.</summary>
+        public readonly TaskCompletionSource ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Signals return from the blocked read.</summary>
+        public readonly TaskCompletionSource ReadFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Signals an attempt to cancel the read.</summary>
+        public readonly TaskCompletionSource CancelStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Signals an attempt to close the stream.</summary>
+        public readonly TaskCompletionSource CloseStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Lets every blocked operation finish.</summary>
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Counts reads so the first block makes progress.</summary>
+        private int Reads;
+
+        /// <inheritdoc/>
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref Reads) == 1)
+            {
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+            using CancellationTokenRegistration registration = cancellationToken.Register(() =>
+            {
+                CancelStarted.TrySetResult();
+                Release.Task.GetAwaiter().GetResult();
+            });
+            ReadStarted.TrySetResult();
+            if (blockBeforeReturningTask)
+            {
+                Release.Task.GetAwaiter().GetResult();
+            }
+            else
+            {
+                await Release.Task;
+            }
+            buffer.Span[0] = 0xA5;
+            ReadFinished.TrySetResult();
+            return 1;
+        }
+
+        /// <inheritdoc/>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                CloseStarted.TrySetResult();
+                Release.Task.GetAwaiter().GetResult();
+            }
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>The workflow scan finds models by the filenames ComfyUI sees, in either slash style, and ignores names

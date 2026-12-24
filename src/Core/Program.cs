@@ -661,6 +661,9 @@ public class Program
 
     private volatile static bool HasShutdown = false;
 
+    /// <summary>True as soon as shutdown begins, including while the shutdown webhook is pending.</summary>
+    internal static bool IsShuttingDown => HasShutdown || GlobalProgramCancel.IsCancellationRequested;
+
     /// <summary>Tell the server to shutdown and restart. This call is not blocking, other code will continue momentarily.</summary>
     public static void RequestRestart()
     {

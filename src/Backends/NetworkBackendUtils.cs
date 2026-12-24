@@ -332,13 +332,13 @@ public static class NetworkBackendUtils
     }
 
     /// <summary>Starts a self-start backend based on the user-configuration and backend-specifics provided.</summary>
-    public static Task DoSelfStart(string startScript, AbstractT2IBackend backend, string nameSimple, string identifier, string gpuId, string extraArgs, Func<bool, Task> initInternal, Action<int, Process> takeOutput, bool autoRestart = false)
+    public static Task DoSelfStart(string startScript, AbstractT2IBackend backend, string nameSimple, string identifier, string gpuId, string extraArgs, Func<bool, Task> initInternal, Action<int, Process> takeOutput, bool autoRestart = false, Action<Process, string> onStderr = null)
     {
-        return DoSelfStart(startScript, nameSimple, identifier, gpuId, extraArgs, status => backend.Status = status, async (b) => { await initInternal(b); return backend.Status == BackendStatus.RUNNING; }, takeOutput, () => backend.Status, a => backend.OnShutdown += a, autoRestart, backend.AddLoadStatus);
+        return DoSelfStart(startScript, nameSimple, identifier, gpuId, extraArgs, status => backend.Status = status, async (b) => { await initInternal(b); return backend.Status == BackendStatus.RUNNING; }, takeOutput, () => backend.Status, a => backend.OnShutdown += a, autoRestart, backend.AddLoadStatus, onStderr);
     }
 
     /// <summary>Starts a self-start backend based on the user-configuration and backend-specifics provided.</summary>
-    public static async Task DoSelfStart(string startScript, string nameSimple, string identifier, string gpuId, string extraArgs, Action<BackendStatus> reviseStatus, Func<bool, Task<bool>> initInternal, Action<int, Process> takeOutput, Func<BackendStatus> getStatus, Action<Action> addShutdownEvent, bool autoRestart = false, Action<string> addLoadStatus = null)
+    public static async Task DoSelfStart(string startScript, string nameSimple, string identifier, string gpuId, string extraArgs, Action<BackendStatus> reviseStatus, Func<bool, Task<bool>> initInternal, Action<int, Process> takeOutput, Func<BackendStatus> getStatus, Action<Action> addShutdownEvent, bool autoRestart = false, Action<string> addLoadStatus = null, Action<Process, string> onStderr = null)
     {
         addLoadStatus ??= Logs.Debug;
         async Task launch()
@@ -459,7 +459,7 @@ public static class NetworkBackendUtils
                 status = BackendStatus.ERRORED;
                 reviseStatus(status);
             };
-            ReportLogsFromProcess(runningProcess, $"{nameSimple}", identifier, out Action signalShutdownExpected, getStatus, s => { status = s; reviseStatus(s); }, onFail: onFail);
+            ReportLogsFromProcess(runningProcess, $"{nameSimple}", identifier, out Action signalShutdownExpected, getStatus, s => { status = s; reviseStatus(s); }, onFail: onFail, onStderr: onStderr);
             addShutdownEvent?.Invoke(signalShutdownExpected);
             int checks = 0;
             while (status == BackendStatus.LOADING)
@@ -509,7 +509,7 @@ public static class NetworkBackendUtils
         ReportLogsFromProcess(process, nameSimple, identifier, out Action signalShutdownExpected, () => BackendStatus.RUNNING, _ => { }, true, onFail);
     }
 
-    public static void ReportLogsFromProcess(Process process, string nameSimple, string identifier, out Action signalShutdownExpected, Func<BackendStatus> getStatus, Action<BackendStatus> setStatus, bool exitPreExpected = false, Action onFail = null)
+    public static void ReportLogsFromProcess(Process process, string nameSimple, string identifier, out Action signalShutdownExpected, Func<BackendStatus> getStatus, Action<BackendStatus> setStatus, bool exitPreExpected = false, Action onFail = null, Action<Process, string> onStderr = null)
     {
         Logs.LogTracker logTracker = new() { Identifier = identifier };
         lock (Logs.OtherTrackers)
@@ -550,7 +550,8 @@ public static class NetworkBackendUtils
                 }
                 status = getStatus();
                 Logs.Debug($"Status of {nameSimple} after process end is {status}");
-                if (status == BackendStatus.RUNNING || status == BackendStatus.LOADING)
+                // The final output from an intentionally stopped child can drain after its replacement starts.
+                if (!Volatile.Read(ref isShuttingDown) && (status == BackendStatus.RUNNING || status == BackendStatus.LOADING))
                 {
                     status = BackendStatus.ERRORED;
                     setStatus(status);
@@ -559,7 +560,10 @@ public static class NetworkBackendUtils
             catch (Exception ex)
             {
                 Logs.Error($"Error in {nameSimple} monitor loop: {ex.ReadableString()}");
-                setStatus(BackendStatus.ERRORED);
+                if (!Volatile.Read(ref isShuttingDown))
+                {
+                    setStatus(BackendStatus.ERRORED);
+                }
             }
             lock (Logs.OtherTrackers)
             {
@@ -597,6 +601,10 @@ public static class NetworkBackendUtils
                     }
                     errorLog.AppendLine($"[{nameSimple}/STDERR] {line}");
                     logTracker.Track($"[STDERR] {line}");
+                    if (!Volatile.Read(ref isShuttingDown))
+                    {
+                        onStderr?.Invoke(process, line);
+                    }
                     if (errorLog.Length > 1024 * 50)
                     {
                         errorLog = new StringBuilder(errorLog.ToString()[(1024 * 10)..]);
