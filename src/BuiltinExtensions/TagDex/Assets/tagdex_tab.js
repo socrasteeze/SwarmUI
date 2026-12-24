@@ -431,8 +431,7 @@ class TagDexTabClass {
     afterManageAction(sourceId, dataChanged) {
         let wasActive = sourceId == this.source;
         if (dataChanged) {
-            tagDexCore.status = 'unloaded';
-            tagDexCore.shards = [];
+            tagDexCore.reloadIndex();
         }
         this.loadSources(() => {
             if (this.browser && wasActive && dataChanged) {
@@ -523,9 +522,7 @@ class TagDexTabClass {
                 status.innerText = `Done - ${data.rows.toLocaleString()} of ${data.total_rows.toLocaleString()} rows loaded, ~${data.approx_mb} MB`;
                 button.disabled = false;
                 delete this.downloading[sourceId];
-                // The index the typeahead already fetched is now stale.
-                tagDexCore.status = 'unloaded';
-                tagDexCore.shards = [];
+                tagDexCore.reloadIndex();
                 // Only the downloaded dataset changed server-side - TagDexDownloadSource unloads and reloads that
                 // one ID alone - so the browser's view is stale only when it is showing that same dataset.
                 // Rebuilding it unconditionally threw away the user's folder, scroll position and search, and
@@ -904,6 +901,9 @@ class TagDexTabClass {
         }
         else {
             buttons.splice(2, 0, { label: 'Insert Character Tag', onclick: () => this.insertTag(`<character:${record.name}>`) });
+            if (this.source == 'danbooru_character' && typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage')) {
+                buttons.push({ label: 'Edit tags', onclick: () => tagDexCharacterEditor.editTags(record, false, () => this.requery()) });
+            }
             buttons.push({ label: 'Open on Booru', href: record.url, is_download: false });
         }
         return {

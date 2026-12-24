@@ -114,6 +114,24 @@ back to the peer it came from. `TagDexReconcileFavorites` does a one-time union 
 a dataset, repairing anything a dropped fire-and-forget push may have lost — only `danbooru_character` and
 `danbooru_artist` have an AnimaDex counterpart to reconcile against.
 
+## Danbooru character tags
+
+Choose **Edit tags** from a Danbooru character card in Classic or use the pencil on its Simple card.
+The first **Save** creates `Data/TagDex/character_overrides.json` under the Swarm data directory.
+Opening the editor, loading the CSV and resetting a character do not create the file.
+The rules apply to all users and all Danbooru characters, including non-favorites.
+
+Each `characters` key is the exact Danbooru slug. Its optional `replace` array replaces the source tags.
+An empty array clears them. Without it, edits follow the latest CSV. TagDex appends missing `add` tags,
+then drops exact `remove` matches, ignoring case. **Reset to source** removes only that character's edits.
+Triggers and favorites stay unchanged.
+
+The first save sets `blocklist` to `["gun", "guns", "helmet", "helmets", "weapon", "weapons", "headwear"]`
+and `keep_smallest` to `true`. The blocklist matches substrings anywhere in a core tag, ignoring case.
+For each feature, the first smallest size wins in the order flat/tiny, small, medium, large, huge, gigantic.
+Chest and breasts count as one feature. Edit the global fields in the JSON file and use **Reload** to
+apply manual changes. Re-downloading the CSV preserves the file.
+
 ## Permissions
 
 Defined in `TagDexExtension.cs`:
@@ -123,12 +141,13 @@ Defined in `TagDexExtension.cs`:
 | `tagdex_use` | USER | Searching and reading the datasets — a read-only local lookup. |
 | `tagdex_manage` | POWERUSERS | Downloading datasets (up to ~113 MB of bandwidth), reloading them, unloading them, importing thumbnails, generating or setting a reference thumbnail, reconciling AnimaDex favorites, and adding, editing or deleting your own characters. |
 
-`TagDexDeleteThumbnail`, `TagDexSaveCustomCharacter` and `TagDexDeleteCustomCharacter` are registered under
+`TagDexDeleteThumbnail`, `TagDexSaveCustomCharacter`, `TagDexDeleteCustomCharacter`,
+`TagDexGetTagOverride` and `TagDexSetTagOverride` are registered under
 `tagdex_manage` as well. Every other route below is gated by `tagdex_use`.
 
 ## API routes
 
-All registered in `TagDexAPI.cs`, `TagDexFavorites.cs`, and `TagDexThumbs.cs` via `API.RegisterAPICall`:
+Registered in `TagDexExtension.cs` via `API.RegisterAPICall`:
 
 | Route | Purpose |
 | --- | --- |
@@ -141,6 +160,8 @@ All registered in `TagDexAPI.cs`, `TagDexFavorites.cs`, and `TagDexThumbs.cs` vi
 | `TagDexListFavorites` | Lists the caller's favorited slugs for one dataset. |
 | `TagDexDownloadSource` | Downloads one dataset CSV from HuggingFace, with websocket progress updates. |
 | `TagDexReloadSource` | Re-parses one dataset from disk. |
+| `TagDexGetTagOverride` | Returns the source tags, effective tags and saved edits for one Danbooru character. |
+| `TagDexSetTagOverride` | Saves or resets one character's edits and reloads the dataset. |
 | `TagDexUnloadSource` | Drops one dataset from memory. |
 | `TagDexImportThumbnails` | Imports thumbnails dropped into the import folder into a dataset's thumb store. |
 | `TagDexGenerateThumbnail` | Generates a reference thumbnail with the caller's own model, streaming progress. |

@@ -33,6 +33,22 @@ class TagDexCoreClass {
         this.pending = [];
     }
 
+    /** Refresh loaded typeahead data after a dataset change. An old fetch must finish first. */
+    reloadIndex() {
+        if (this.status == 'unloaded') {
+            return;
+        }
+        if (this.status == 'loading') {
+            this.ensureLoaded(() => this.reloadIndex());
+            return;
+        }
+        this.status = 'unloaded';
+        this.shards = [];
+        this.lastWord = null;
+        this.lastHits = null;
+        this.ensureLoaded();
+    }
+
     /** Kicks off the index load if it has not started. Safe to call repeatedly and from anywhere. */
     ensureLoaded(callback = null) {
         if (callback) {

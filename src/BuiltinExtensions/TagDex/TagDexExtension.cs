@@ -61,6 +61,8 @@ public partial class TagDexExtension : Extension
         API.RegisterAPICall(TagDexReconcileFavorites, true, PermManageTagDex);
         API.RegisterAPICall(TagDexSaveCustomCharacter, true, PermManageTagDex);
         API.RegisterAPICall(TagDexDeleteCustomCharacter, true, PermManageTagDex);
+        API.RegisterAPICall(TagDexGetTagOverride, false, PermManageTagDex);
+        API.RegisterAPICall(TagDexSetTagOverride, true, PermManageTagDex);
     }
 
     /// <inheritdoc/>
@@ -227,7 +229,7 @@ public static class TagDexIndexBlob
     /// <summary>A short fingerprint of a loaded list, used as the immutable-cache URL segment.</summary>
     public static string Fingerprint(TagDexList list, int minCount)
     {
-        return $"{list.FileModifiedUtc:x}-{list.Entries.Length:x}-{minCount:x}-{FormatVersion}";
+        return $"{list.FileModifiedUtc:x}-{list.Entries.Length:x}-{minCount:x}-{FormatVersion}{list.OverrideVersion}";
     }
 
     /// <summary>Serializes the top entries of a list as newline-delimited, tab-separated records.
@@ -237,7 +239,7 @@ public static class TagDexIndexBlob
     /// descending, which the client relies on to make an early-terminated scan return the most popular matches.</para></summary>
     public static string Build(TagDexList list, int minCount)
     {
-        string key = $"{list.Source.ID}\n{minCount}\n{list.FileModifiedUtc}\n{list.Entries.Length}\n{FormatVersion}";
+        string key = $"{list.Source.ID}\n{Fingerprint(list, minCount)}";
         return Cache.GetOrCreate(key, () =>
         {
             StringBuilder builder = new(1024 * 512);

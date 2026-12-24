@@ -362,6 +362,37 @@ body.small-window .tagdex-favorite-button {
     resize: vertical;
 }
 
+.tagdex-editor-tags textarea {
+    min-height: 44px;
+    font-size: 16px;
+}
+
+.tagdex-editor-tags .tagdex-editor-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+}
+
+.tagdex-editor-tags .tagdex-editor-actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.tagdex-editor-tags button {
+    min-height: 44px;
+}
+
+@media (max-width: 480px) {
+    .tagdex-editor-tags .tagdex-editor-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .tagdex-editor-tags .tagdex-editor-reset {
+        grid-column: 1 / -1;
+    }
+}
+
 .tagdex-editor-error {
     min-height: 1.25rem;
     color: var(--danger, #d55);

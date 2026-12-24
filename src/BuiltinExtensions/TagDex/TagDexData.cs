@@ -72,6 +72,15 @@ public class TagDexList
     /// <summary>Last-write timestamp of the source file when it was loaded, for staleness detection.</summary>
     public long FileModifiedUtc;
 
+    /// <summary>Original CSV tags retained only for entries changed by character rules.</summary>
+    public Dictionary<string, string> SourceTags = [];
+
+    /// <summary>Content version and last write time of the optional character rules.</summary>
+    public string OverrideVersion = "";
+
+    /// <summary>Zero when there was no character rules file.</summary>
+    public long OverrideModifiedUtc;
+
     /// <summary>Rebuilds the booru link for an entry, which is not stored per-row. Null for a dataset with no booru
     /// counterpart (the user's own characters).</summary>
     public string UrlFor(in TagDexEntry entry)
@@ -284,7 +293,8 @@ public static class TagDexData
         }
         try
         {
-            return new FileInfo(PathFor(source)).LastWriteTimeUtc.Ticks != list.FileModifiedUtc;
+            return new FileInfo(PathFor(source)).LastWriteTimeUtc.Ticks != list.FileModifiedUtc
+                || (source.ID == TagDexOverrides.SourceId && TagDexOverrides.ModifiedUtc != list.OverrideModifiedUtc);
         }
         catch (Exception)
         {
@@ -334,6 +344,8 @@ public static class TagDexData
             Dictionary<string, string> copyrightPool = [];
             Dictionary<string, int> copyrightCounts = [];
             List<TagDexEntry> entries = new(minCount > 100 ? 32768 : 262144);
+            TagDexList list = new() { Source = source, LoadedMinCount = minCount };
+            TagDexOverrides overrides = source.ID == TagDexOverrides.SourceId ? TagDexOverrides.Load(list) : null;
             bool isArtist = source.Kind == TagDexKind.Artist;
             int total = 0;
             string line;
@@ -396,23 +408,19 @@ public static class TagDexData
                         copyrightCounts[copyright] = copyrightCounts.GetValueOrDefault(copyright, 0) + 1;
                     }
                 }
-                if (colCoreTags >= 0)
+                string coreTags = colCoreTags >= 0 ? fields[colCoreTags] : null;
+                if (overrides is not null)
                 {
-                    string coreTags = fields[colCoreTags];
-                    if (!string.IsNullOrWhiteSpace(coreTags))
-                    {
-                        entry.CoreTags = coreTags;
-                        ApplyFacets(ref entry, coreTags);
-                    }
+                    coreTags = overrides.Apply(name, coreTags, list);
+                }
+                if (!string.IsNullOrWhiteSpace(coreTags))
+                {
+                    entry.CoreTags = coreTags;
+                    ApplyFacets(ref entry, coreTags);
                 }
                 entries.Add(entry);
             }
-            TagDexList list = new()
-            {
-                Source = source,
-                TotalRowsInFile = total,
-                LoadedMinCount = minCount
-            };
+            list.TotalRowsInFile = total;
             TagDexEntry[] array = [.. entries];
             Array.Sort(array, (a, b) => b.Count.CompareTo(a.Count));
             list.Entries = array;
@@ -428,7 +436,7 @@ public static class TagDexData
             (string, int)[] copyrights = [.. copyrightCounts.Select(pair => (pair.Key, pair.Value))];
             Array.Sort(copyrights, (a, b) => b.Item2.CompareTo(a.Item2));
             list.Copyrights = copyrights;
-            list.ApproxBytes = EstimateBytes(array);
+            list.ApproxBytes = EstimateBytes(array) + list.SourceTags.Values.Sum(StringBytes);
             try
             {
                 list.FileModifiedUtc = new FileInfo(path).LastWriteTimeUtc.Ticks;

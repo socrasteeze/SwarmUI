@@ -386,6 +386,8 @@ class MTagDexClass {
                 restart();
             });
         };
+        // The Characters tab persists behind the Create sheet. Tag edits there also affect this page.
+        this.tabSearch = runSearch;
         // Called after a character was added, edited or deleted. The first save is what makes My Characters a
         // present dataset, so the picker is rebuilt; a save clears the search so the new card is not filtered out.
         this.tabReload = result => {
@@ -504,7 +506,7 @@ class MTagDexClass {
                 for (let i = 0; i < records.length; i++) {
                     // A favorite change reloads from the top rather than appending: the row that changed may no
                     // longer belong in the list at all, and appending onto a stale page would duplicate rows.
-                    results.appendChild(this.buildBrowseRow(records[i], ctx.source, () => runSearch(false)));
+                    results.appendChild(this.buildBrowseRow(records[i], ctx.source, () => runSearch(false), true));
                 }
                 ctx.shown = offset + records.length;
                 if (ctx.shown == 0) {
@@ -710,7 +712,7 @@ class MTagDexClass {
 
     /** Builds one browse result. The main action inserts the trigger plus every core tag at the Create prompt's
      * remembered caret; the separate star keeps favorite changes from also modifying the prompt. */
-    buildBrowseRow(record, source, onChanged) {
+    buildBrowseRow(record, source, onChanged, inSheet = false) {
         let row = mUI.el('div', record.custom ? 'm-tagdex-card m-tagdex-custom-card' : 'm-tagdex-card');
         let main = mUI.el('button', 'm-tagdex-card-main');
         main.setAttribute('aria-label', `Add ${record.display || record.name}`);
@@ -765,13 +767,24 @@ class MTagDexClass {
             });
             row.appendChild(triggerOnly);
         }
-        if (record.custom) {
-            // Reuses the round secondary button; the edit form also carries Delete.
+        let editTags = source == 'danbooru_character' && typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage');
+        if (record.custom || editTags) {
             let edit = mUI.el('button', 'm-tagdex-alltags-button m-tagdex-edit-button', '\u270e');
-            let editLabel = `Edit ${name}`;
+            let editLabel = record.custom ? `Edit ${name}` : `Edit tags for ${name}`;
             edit.setAttribute('aria-label', editLabel);
             edit.title = editLabel;
-            edit.addEventListener('click', () => this.editCharacter(record.custom, onChanged));
+            if (record.custom) {
+                edit.addEventListener('click', () => this.editCharacter(record.custom, onChanged));
+            }
+            else {
+                let refresh = () => {
+                    onChanged();
+                    if (inSheet && this.tabSearch) {
+                        this.tabSearch();
+                    }
+                };
+                edit.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.editTags(record, true, refresh)));
+            }
             row.appendChild(edit);
         }
         let favoriteLabel = record.favorited ? 'Remove Favorite' : 'Add Favorite';
@@ -900,9 +913,10 @@ class MTagDexClass {
                         status.textContent = 'Parsing...';
                     }
                     else if (data.success) {
-                        // The index the typeahead already fetched is now stale.
-                        tagDexCore.status = 'unloaded';
-                        tagDexCore.shards = [];
+                        tagDexCore.reloadIndex();
+                        if (this.tabReload) {
+                            this.tabReload();
+                        }
                         mUI.note(`${source.label}: ${data.rows.toLocaleString()} rows ready.`);
                         ctx.refresh();
                     }
@@ -971,8 +985,10 @@ class MTagDexClass {
             button.disabled = true;
             genericRequest(route, { 'source': source.id }, data => {
                 if (dataChanged) {
-                    tagDexCore.status = 'unloaded';
-                    tagDexCore.shards = [];
+                    tagDexCore.reloadIndex();
+                    if (this.tabSearch) {
+                        this.tabSearch();
+                    }
                 }
                 mUI.note(`${source.label}: ${label.toLowerCase()}ed.`);
                 ctx.refresh();

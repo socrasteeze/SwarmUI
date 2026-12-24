@@ -1,4 +1,4 @@
-/** Shared editor for the user's own TagDex characters (Genpage dialog and /simple sheet).
+/** Shared TagDex character and tag editor (Genpage dialog and /simple sheet).
  *
  * A custom character is a name, a series, the character's own tags, and any number of attached LoRAs, each with a
  * weight and its own extra tags. The server stores them in the `custom_character` dataset and turns each LoRA into a
@@ -42,6 +42,80 @@ class TagDexCharacterEditorClass {
         button.textContent = label;
         button.addEventListener('click', callback);
         return button;
+    }
+
+    /** Edits a character's core tags. An empty replacement is distinct from using the source tags. */
+    editTags(record, simple, done) {
+        let name = record.name;
+        genericRequest('TagDexGetTagOverride', { name }, data => {
+            let form = document.createElement('form');
+            form.className = 'tagdex-editor-form tagdex-editor-tags';
+            let field = (label, tags, readOnly = false) => {
+                let control = document.createElement('textarea');
+                control.rows = 2;
+                control.readOnly = readOnly;
+                control.value = tags.join(', ');
+                form.appendChild(this.field(label, control));
+                return control;
+            };
+            field('Source tags', data.source_tags, true);
+            field('Effective tags', data.effective_tags, true);
+            let toggle = document.createElement('label');
+            toggle.className = 'tagdex-editor-toggle';
+            let useReplace = document.createElement('input');
+            useReplace.type = 'checkbox';
+            useReplace.checked = data.replace != null;
+            toggle.append(useReplace, ' Replace source tags');
+            form.appendChild(toggle);
+            let replace = field('Replacement', data.replace || data.source_tags);
+            let syncReplacement = () => {
+                replace.parentElement.hidden = replace.disabled = !useReplace.checked;
+            };
+            useReplace.addEventListener('change', syncReplacement);
+            syncReplacement();
+            let add = field('Add', data.add);
+            let remove = field('Remove', data.remove);
+            let error = document.createElement('div');
+            error.className = 'tagdex-editor-error';
+            error.setAttribute('role', 'alert');
+            let actions = document.createElement('div');
+            actions.className = 'tagdex-editor-actions';
+            let save = document.createElement('button');
+            save.type = 'submit';
+            save.textContent = 'Save';
+            let cancel = this.action('Cancel', () => opened.close());
+            let reset = this.action('Reset to source', () => {
+                if (confirm('Clear this character’s tag edits?')) {
+                    write({ name, reset: true });
+                }
+            });
+            reset.className = 'tagdex-editor-reset';
+            actions.append(save, cancel, reset);
+            form.append(error, actions);
+            let opened = this.open(`Edit tags · ${record.display || name}`, form, simple);
+            let write = body => {
+                save.disabled = reset.disabled = true;
+                error.textContent = '';
+                genericRequest('TagDexSetTagOverride', body, () => {
+                    opened.close();
+                    tagDexCore.reloadIndex();
+                    done();
+                }, 0, message => {
+                    save.disabled = reset.disabled = false;
+                    error.textContent = message;
+                });
+            };
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                write({
+                    name,
+                    useReplace: useReplace.checked,
+                    replace: useReplace.checked ? replace.value : '',
+                    add: add.value,
+                    remove: remove.value
+                });
+            });
+        });
     }
 
     /** The LoRA names known to this page, for suggestions. Genpage keeps them in `coreModelMap`; /simple keeps
