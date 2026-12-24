@@ -561,6 +561,13 @@ public class T2IParamInput
         return JsonConvert.SerializeObject(obj, SafeSerializer).Replace("\r\n", "\n");
     }
 
+    /// <summary>A retry or a forwarded request already has resolved prompts, including literal parentheses.</summary>
+    internal bool LegacyPromptHandled;
+
+    /// <summary>True when this request converts legacy prompt syntax, including backslash escapes.</summary>
+    internal bool UsesLegacyPromptParser => !LegacyPromptHandled && (SourceSession?.User?.Settings?.ParamParsing?.ParseAlternativePromptSyntaxes ?? true)
+        && Get(T2IParamTypes.Model)?.ModelClass?.CompatClass?.SupportLegacyPromptParser == true;
+
     /// <summary>Special utility to process prompt inputs before the request is executed (to parse wildcards, embeddings, etc).</summary>
     public void PreparsePromptLikes()
     {
@@ -577,6 +584,7 @@ public class T2IParamInput
         InternalSet.ValuesInput["negativeprompt"] = ProcessPromptLike(T2IParamTypes.NegativePrompt, negContext);
         dedupeStoredPrompt("prompt", positive);
         dedupeStoredPrompt("negativeprompt", negative);
+        LegacyPromptHandled = true;
 
         void dedupeStoredPrompt(string key, string original)
         {

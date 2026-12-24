@@ -21,6 +21,66 @@ public static class LegacyPromptParser
         return val;
     }
 
+    /// <summary>Escapes literal parentheses while preserving explicit numeric weights and existing Swarm tags.</summary>
+    internal static string EscapeLiteralParens(string text, char escapeChar = '\\')
+    {
+        if (string.IsNullOrEmpty(text) || text.AsSpan().IndexOfAny('(', ')') < 0)
+        {
+            return text;
+        }
+        bool[] escape = new bool[text.Length];
+        Stack<int> openings = new();
+        int tagDepth = 0;
+        int lastColon = -1;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '<')
+            {
+                tagDepth++;
+            }
+            else if (c == '>' && tagDepth > 0)
+            {
+                tagDepth--;
+            }
+            if (tagDepth > 0)
+            {
+                continue;
+            }
+            if (c == ':')
+            {
+                lastColon = i;
+            }
+            if (c is not ('(' or ')') || (i > 0 && (text[i - 1] == '\\' || text[i - 1] == escapeChar)))
+            {
+                continue;
+            }
+            escape[i] = true;
+            if (c == '(')
+            {
+                openings.Push(i);
+                continue;
+            }
+            // Match ConvertParenGroup's numeric suffix. A closing parenthesis ends any earlier suffix.
+            if (openings.TryPop(out int open) && lastColon > open + 1 && double.TryParse(text.AsSpan(lastColon + 1, i - lastColon - 1).Trim(), out _))
+            {
+                escape[open] = false;
+                escape[i] = false;
+            }
+            lastColon = -1;
+        }
+        StringBuilder result = new(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (escape[i])
+            {
+                result.Append(escapeChar);
+            }
+            result.Append(text[i]);
+        }
+        return result.ToString();
+    }
+
     static bool IsPromptEscapable(char c)
     {
         return c is '\\' or '[' or ']' or ':' or '|' or '(' or ')' or '<' or '>';

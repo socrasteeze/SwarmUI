@@ -59,7 +59,17 @@ public class TagDexPromptTagsTests
     public void ThumbnailPromptEscapingPreservesLoRAReferences()
     {
         string text = @"<lora:folder/sample (v2):0.8>, x (league of legends), star \(symbol\)";
-        Assert.That(TagDexExtension.EscapeThumbnailPromptParens(text), Is.EqualTo(@"<lora:folder/sample (v2):0.8>, x \(league of legends\), star \(symbol\)"));
+        Assert.That(TagDexPromptTags.EscapeParens(text), Is.EqualTo(@"<lora:folder/sample (v2):0.8>, x \(league of legends\), star \(symbol\)"));
+    }
+
+    /// <summary>Artist names and aliases are literal even inside explicit weights. Embedded tags stay intact.</summary>
+    [Test]
+    public void ArtistFormatPreservesWeightsAndTags()
+    {
+        TagDexEntry pick = new() { Trigger = @"by sample (studio), (name (series):1.2), (blue:.8), <lora:folder/example (v2):0.8>, <outer:<inner:(data)>>" };
+        string escaped = TagDexPromptTags.Format(pick, TagDexKind.Artist);
+        Assert.That(escaped, Is.EqualTo(@"by sample \(studio\), (name \(series\):1.2), (blue:.8), <lora:folder/example (v2):0.8>, <outer:<inner:(data)>>"));
+        Assert.That(TagDexPromptTags.EscapeParens(escaped), Is.EqualTo(escaped));
     }
 
     /// <summary>Already-escaped triggers (anima_styles) are not double-escaped; meta artists are excluded.</summary>

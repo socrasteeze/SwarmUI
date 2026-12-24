@@ -11,7 +11,6 @@ using SwarmUI.WebAPI;
 using System.IO;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
@@ -19,9 +18,6 @@ public partial class TagDexExtension
 {
     /// <summary>Serializes final thumbnail publication so concurrent same-target moves cannot contend on Windows.</summary>
     private static readonly object AtomicWriteLock = new();
-
-    /// <summary>Matches prompt tag boundaries and bare parentheses.</summary>
-    private static readonly Regex ThumbnailPromptDelimiters = new($"[<>]|{TagDexPromptTags.UnescapedParen}", RegexOptions.Compiled);
 
     /// <summary>Serializes thumbnail generation across the whole extension.
     /// <para>Deliberately a single slot. A "generate all visible" sweep over a filtered page is an obvious thing to
@@ -32,24 +28,6 @@ public partial class TagDexExtension
 
     /// <summary>How many generations are waiting on <see cref="ThumbGate"/>, for UI reporting.</summary>
     public static int ThumbQueueDepth = 0;
-
-    /// <summary>Escapes literal parentheses while preserving embedded prompt tags such as LoRA references.</summary>
-    internal static string EscapeThumbnailPromptParens(string text)
-    {
-        int tagDepth = 0;
-        return ThumbnailPromptDelimiters.Replace(text, match =>
-        {
-            if (match.ValueSpan[0] == '<')
-            {
-                tagDepth++;
-            }
-            else if (match.ValueSpan[0] == '>' && tagDepth > 0)
-            {
-                tagDepth--;
-            }
-            return tagDepth == 0 ? TagDexPromptTags.EscapeParens(match.Value) : match.Value;
-        });
-    }
 
     /// <summary>API route: generates one reference thumbnail using the caller's own model and settings.</summary>
     [API.APIDescription("Generates a TagDex reference thumbnail with the user's current model, streaming generation progress.", "\"success\": true, \"thumb\": \"/TagDexThumb/...\"")]
@@ -92,10 +70,14 @@ public partial class TagDexExtension
             // whole gen with "No model input given".
             JObject genParams = rawInput?["rawInput"] as JObject ?? [];
             T2IParamInput input = T2IAPI.RequestToParams(session, genParams, true);
-            string prompt = EscapeThumbnailPromptParens(entry.Trigger);
+            string prompt = entry.Trigger;
             if (includeCoreTags && !string.IsNullOrWhiteSpace(entry.CoreTags))
             {
-                prompt = $"{prompt}, {EscapeThumbnailPromptParens(entry.CoreTags)}";
+                prompt = $"{prompt}, {entry.CoreTags}";
+            }
+            if (input.UsesLegacyPromptParser)
+            {
+                prompt = TagDexPromptTags.EscapeParens(prompt);
             }
             if (!string.IsNullOrWhiteSpace(prefs.ThumbPromptSuffix))
             {

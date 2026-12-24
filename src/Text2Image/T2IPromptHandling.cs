@@ -10,6 +10,10 @@ namespace SwarmUI.Text2Image;
 /// </summary>
 public class T2IPromptHandling
 {
+    /// <summary>Reserved by T2IParamInput.ProcessPromptLike. Inline parameters can change the model after insertion,
+    /// so only the outer pass can decide whether the parser will consume a backslash.</summary>
+    internal const char InsertedParenEscape = '\a';
+
     public class PromptTagContext
     {
         public T2IParamInput Input;
@@ -385,7 +389,7 @@ public class T2IPromptHandling
                     index = context.Input.GetWildcardRandom().Next(vals.Count);
                 }
                 string choice = vals[index];
-                result += context.Parse(choice).Trim() + partSeparator;
+                result += context.Parse(LegacyPromptParser.EscapeLiteralParens(choice, InsertedParenEscape)).Trim() + partSeparator;
                 if (vals.Count == 1)
                 {
                     vals = [.. options];
@@ -773,7 +777,7 @@ public class T2IPromptHandling
                     string phrase = matched is null ? null : Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase;
                     if (!string.IsNullOrWhiteSpace(phrase))
                     {
-                        phrases.Add(phrase.Replace(';', ','));
+                        phrases.Add(LegacyPromptParser.EscapeLiteralParens(phrase.Replace(';', ','), InsertedParenEscape));
                     }
                 }
             }
@@ -875,9 +879,9 @@ public class T2IPromptHandling
                                 cleanResult = cleanResult["preset:".Length..];
                                 if (cleanResult.Contains("{value}"))
                                 {
-                                    addBefore += ProcessPromptLike(cleanResult.Before("{value}"), context, isMain);
+                                    addBefore += context.Parse(cleanResult.Before("{value}"));
                                 }
-                                addAfter += ProcessPromptLike(cleanResult.After("{value}"), context, isMain);
+                                addAfter += context.Parse(cleanResult.After("{value}"));
                                 return "";
                             }
                         }
@@ -899,6 +903,7 @@ public class T2IPromptHandling
         processSet(PromptTagBasicProcessors, 0);
         processSet(PromptTagProcessors, 1);
         processSet(PromptTagPostProcessors, 2);
+        val = addBefore + val + addAfter;
         if (isMain)
         {
             string triggerPhrase = context.TriggerPhraseExtra;
@@ -907,11 +912,14 @@ public class T2IPromptHandling
                 triggerPhrase = triggerPhrase[..^2];
             }
             val = val.Replace("\0triggerextra", triggerPhrase);
-        }
-        val = addBefore + val + addAfter;
-        if (isMain && (context.Input?.SourceSession?.User?.Settings?.ParamParsing?.ParseAlternativePromptSyntaxes ?? true) && (context.Input?.Get(T2IParamTypes.Model)?.ModelClass?.CompatClass?.SupportLegacyPromptParser ?? false))
-        {
-            val = LegacyPromptParser.Convert(val);
+            if (context.Input?.UsesLegacyPromptParser == true)
+            {
+                val = LegacyPromptParser.Convert(val.Replace(InsertedParenEscape, '\\'));
+            }
+            else
+            {
+                val = val.Replace(InsertedParenEscape.ToString(), "");
+            }
         }
         return val;
     }

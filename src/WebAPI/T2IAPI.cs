@@ -212,6 +212,13 @@ public static class T2IAPI
 
     public static HashSet<string> AlwaysTopKeys = [];
 
+    /// <summary>Returns the correlation ID attached by SwarmSwarmBackend to forwarded generations.</summary>
+    private static string ForwardedRequestId(JObject rawInput)
+    {
+        return rawInput["forwarded_request_id"] is JValue { Type: JTokenType.String } id
+            && Guid.TryParseExact(id.Value<string>(), "N", out _) ? id.Value<string>() : null;
+    }
+
     /// <summary>Helper util to take a user-supplied JSON object of parameter data and turn it into a valid T2I request object.</summary>
     public static T2IParamInput RequestToParams(Session session, JObject rawInput, bool applyPresets = true)
     {
@@ -242,6 +249,8 @@ public static class T2IAPI
                 Logs.Warning($"T2I image request from user {session.User.UserID} had request parameter '{key}', but that parameter is unrecognized, skipping...");
             }
         }
+        // SwarmSwarmBackend sends the hub's resolved text. The spoke still needs to process native tags such as embeddings.
+        user_input.LegacyPromptHandled = ForwardedRequestId(rawInput) is not null && user_input.Get(T2IParamTypes.ForwardSwarmData, false);
         user_input.CaptureLoaderLoras();
         if (rawInput.TryGetValue("presets", out JToken presets) && presets.Any())
         {
@@ -296,10 +305,9 @@ public static class T2IAPI
                 send(frame);
             };
         }
-        if (rawInput["forwarded_request_id"] is JValue { Type: JTokenType.String } forwardedId
-            && Guid.TryParseExact(forwardedId.Value<string>(), "N", out _))
+        if (ForwardedRequestId(rawInput) is string forwardedId)
         {
-            Volatile.Write(ref claim.ForwardedRequestId, forwardedId.Value<string>());
+            Volatile.Write(ref claim.ForwardedRequestId, forwardedId);
         }
         if (isWS)
         {

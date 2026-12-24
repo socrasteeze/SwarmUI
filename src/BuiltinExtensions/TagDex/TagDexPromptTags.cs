@@ -19,9 +19,6 @@ public static class TagDexPromptTags
     /// <summary>Artist-dataset meta tags that are not real artists.</summary>
     public static readonly HashSet<string> ExcludedArtists = ["banned_artist"];
 
-    /// <summary>Matches a parenthesis not already escaped with a backslash.</summary>
-    public static readonly Regex UnescapedParen = new(@"(?<!\\)([()])", RegexOptions.Compiled);
-
     /// <summary>Recognizes complete subject-count tags after normalization.</summary>
     private static readonly Regex CountTag = new(@"\A(?:[1-9][0-9]*\+?(?:girls?|boys?|others?)|multiple (?:girls|boys|others)|solo|solo focus|no humans)\z", RegexOptions.Compiled);
 
@@ -66,7 +63,7 @@ public static class TagDexPromptTags
     /// <summary>Escapes bare parentheses so "saber (fate)" is not read as prompt weighting.</summary>
     public static string EscapeParens(string text)
     {
-        return UnescapedParen.Replace(text, @"\$1");
+        return LegacyPromptParser.EscapeLiteralParens(text);
     }
 
     /// <summary>True if an entry may appear in a character pick: tagged 1girl, never 1boy.</summary>
@@ -94,7 +91,7 @@ public static class TagDexPromptTags
     }
 
     /// <summary>Filter before escaping parentheses so weighted counts can be recognized.</summary>
-    internal static string Format(in TagDexEntry entry, TagDexKind kind, T2IPromptHandling.PromptTagContext context)
+    internal static string Format(in TagDexEntry entry, TagDexKind kind, T2IPromptHandling.PromptTagContext context, char escapeChar = '\\')
     {
         string text = entry.Trigger;
         if (kind == TagDexKind.Character)
@@ -102,7 +99,7 @@ public static class TagDexPromptTags
             string name = TagDexNames.Humanize(entry.Name);
             text = string.IsNullOrWhiteSpace(entry.CoreTags) ? name : $"{name}, {entry.CoreTags}";
         }
-        return EscapeParens(context is null ? text : FilterPick(text, context));
+        return LegacyPromptParser.EscapeLiteralParens(context is null ? text : FilterPick(text, context), escapeChar);
     }
 
     /// <summary>Returns the comparison key for a complete subject-count tag, or null for other text.</summary>
@@ -285,6 +282,6 @@ public static class TagDexPromptTags
             return "";
         }
         TagDexEntry pick = pool[PickIndex(context.Input, pool.Count, kind, favorites)];
-        return Format(pick, kind, context);
+        return Format(pick, kind, context, T2IPromptHandling.InsertedParenEscape);
     }
 }

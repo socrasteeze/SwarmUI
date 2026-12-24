@@ -1174,6 +1174,7 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- **Literal parentheses in prompt expansions.** `T2IPromptHandling` and TagDex protect inserted aliases with `LegacyPromptParser.EscapeLiteralParens` when `T2IParamInput.UsesLegacyPromptParser` is true. Explicit numeric weights and embedded tags keep their syntax. Inline presets defer legacy conversion to the outer prompt. Retries and requests forwarded through `T2IAPI` skip a second legacy conversion.
 - **Prompt deduplication.** `T2IParamInput.PreparsePromptLikes` removes repeated and empty comma entries per section after both prompts expand. Stored parameters and image metadata use the result. Original text stays in `ExtraMeta`.
 
 - **TagDex batch picks (SB-144).** `T2IAPI.cs` and `GridGeneratorExtension.cs` stamp each prompt run on `T2IParamInput.cs` with a zero-based position and a shared seed. Grid positions follow dispatch order and include split runs. `TagDexPromptTags.cs` shuffles each character or artist pool per cycle. Repeated tags rotate the selected entry by occurrence across both prompts. Unstamped callers retain wildcard selection.
