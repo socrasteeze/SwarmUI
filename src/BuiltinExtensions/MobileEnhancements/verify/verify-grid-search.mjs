@@ -45,6 +45,7 @@ class Element {
     classList = {
         add: name => this.classes.add(name),
         contains: name => this.classes.has(name),
+        toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name),
         remove: name => this.classes.delete(name)
     };
 
@@ -99,6 +100,21 @@ class Element {
         return matches;
     }
 
+    /** The picker queries single classes for its selection and bulk buttons. */
+    querySelectorAll(selector) {
+        return this.getElementsByClassName(selector.slice(1));
+    }
+
+    /** First matching row, if any. */
+    querySelector(selector) {
+        return this.querySelectorAll(selector)[0] ?? null;
+    }
+
+    /** The picker advances after a selection. */
+    get nextElementSibling() {
+        return this.parent.children[this.parent.children.indexOf(this) + 1] ?? null;
+    }
+
     /** The fixture has no grid settings checkboxes. */
     getElementsByTagName() {
         return [];
@@ -144,6 +160,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
     let errors = [];
     let saved;
     let document = {
+        body: new Element(),
         activeElement: null,
         createElement: () => new Element(),
         addEventListener() {},
@@ -197,8 +214,6 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
             return elements.get(id);
         },
         makeImageInput: () => '',
-        showPopover: () => { grid.popover.dataset.visible = 'true'; },
-        hidePopover: () => {},
         resetBatchIfNeeded: () => {},
         mainGenHandler: { getBatchId: () => 1 },
         getGenInput: () => ({ model: checkpoint, loras: ['base/Ink'], loraweights: ['0.7'] }),
@@ -241,7 +256,8 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         { id: 'minimax-h3/lora', compat_class: 'minimax-h3' }
     ]);
     let grid = script.runInContext(context);
-    grid.mainDiv = new Element();
+    // Search now mounts on the document body. This DOM double has no viewport.
+    grid.positionSearchPopover = () => {};
     grid.axisDiv = new Element();
     grid.settingsDiv = new Element();
     grid.settingsDiv.appendChild(context.createDiv(null, 'grid-gen-checkboxes'));
@@ -266,7 +282,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         document.activeElement = input;
         input.innerText = text;
         cursor = position;
-        input.emit('input');
+        input.emit('input', { inputType: 'insertFromPaste' });
         assert.equal(cursor, position, 'the input handler restores the caret');
     }
 
@@ -291,7 +307,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
             grid.loadModalLoadNow();
         },
         thumbs() {
-            return grid.mainDiv.getElementsByClassName('grid-gen-lora-thumb');
+            return document.body.getElementsByClassName('grid-gen-lora-thumb');
         },
         type(text, at = text.length) {
             typeInput(input, text, at);
@@ -326,7 +342,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
             return handled;
         },
         rows() {
-            return grid.mainDiv.getElementsByClassName('sui_popover_model_button').map(row => row.innerText);
+            return document.body.getElementsByClassName('sui_popover_model_button').map(row => row.innerText);
         },
         hint() {
             return grid.popover?.children.find(row => row.role == 'status')?.innerText;
@@ -391,6 +407,10 @@ test('keyboard selection preserves SKIP and surrounding comma-separated values',
     assert.ok(axis.input.innerText.startsWith(before));
     assert.ok(axis.input.innerText.endsWith(after));
     assert.equal(axis.input.innerText.split(',')[1].trim(), 'SKIP: nested/folder/Marine Wash');
+    assert.deepEqual(axis.rows(), [
+        '(Add All)', 'nested/folder/Marine', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers'
+    ]);
+    axis.press('Escape');
     assert.deepEqual(axis.rows(), []);
 });
 
@@ -400,11 +420,16 @@ test('Add All preserves the double-pipe separator and inserts values in search o
     let active = ' nested/folder/Marine';
     let after = '|| control/Stone';
     axis.type(before + active + after, (before + active).length);
-    assert.equal(axis.rows()[0], '(Add All)');
+    // An exact path is marked as added. The bulk action inserts the remaining suggestions.
+    assert.deepEqual(axis.rows(), [
+        '(Add All)', 'nested/folder/Marine', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers'
+    ]);
     axis.press('Tab');
     assert.deepEqual(axis.input.innerText.split('||').map(value => value.trim()), [
-        'control/Stone', 'nested/folder/Marine', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers', 'control/Stone'
+        'control/Stone', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers', 'control/Stone'
     ]);
+    assert.deepEqual(axis.rows(), ['nested/folder/Marine', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers']);
+    axis.press('Escape');
     assert.deepEqual(axis.rows(), []);
 });
 
@@ -595,7 +620,7 @@ test('discards a pending response after the main checkpoint changes', async () =
 test('second LoRA selectors emit grouped real modes and survive config reload', () => {
     let axis = setup();
     let choices = axis.selectorOptions();
-    for (let option of [['loras2', 'LoRAs 2'], ['loraweights2', 'LoRAs 2 Strength'], ['lorasectionconfinement2', 'LoRAs 2 Section']]) {
+    for (let option of [['loras2', 'LoRAs 2'], ['loraweights2', 'LoRAs 2 Weights'], ['lorasectionconfinement2', 'LoRAs 2 Section']]) {
         assert.deepEqual(choices.find(choice => choice[0] == option[0]), option);
     }
     let rawAxes = [
@@ -622,6 +647,26 @@ test('second LoRA selectors emit grouped real modes and survive config reload', 
     assert.deepEqual(restored.saveConfig, payload.saveConfig);
     assert.equal(restored.pinnedGridLoras, 0);
     assert.deepEqual(axis.errors, []);
+});
+
+test('Classic can run a Simple save with both pickers and a one-cell stack', () => {
+    let url = new URL('../Assets/m/m_grid.js', import.meta.url);
+    let simple = new Script(readFileSync(url, 'utf8') + '\nmGrid;', { filename: fileURLToPath(url) }).runInNewContext();
+    simple.selected = {
+        loras: ['fiction/Ink, fiction/Wash'], loraconfinement: ['3'],
+        loras2: ['fiction/Stone', 'fiction/Clay'], loraweights2: ['0.4', '1']
+    };
+    let classic = setup();
+    classic.reload(simple.getSaveConfig());
+    let payload = classic.generate();
+    assert.deepEqual(payload.gridAxes, [
+        { mode: 'loras', vals: 'fiction/Ink, fiction/Wash||', loraGroup: 'loras' },
+        { mode: 'lorasectionconfinement', vals: '3', loraGroup: 'loras' },
+        { mode: 'loras', vals: 'fiction/Stone||fiction/Clay', loraGroup: 'loras2' },
+        { mode: 'loraweights', vals: '0.4,1', loraGroup: 'loras2' }
+    ]);
+    assert.equal(simple.applyConfig(payload.saveConfig).length, 0);
+    assert.deepEqual(structuredClone(simple.getSaveConfig().axes), payload.saveConfig.axes);
 });
 
 test('a fixed second picker keeps its controls alongside a varying first picker', () => {

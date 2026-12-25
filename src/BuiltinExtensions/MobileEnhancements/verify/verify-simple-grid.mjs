@@ -2080,6 +2080,112 @@ for (const [name, listClass, key] of [
     check(`scrolling the ${name} list closes the keyboard`, afterScroll.focusedBefore && afterScroll.top > 0 && !afterScroll.focused, JSON.stringify(afterScroll));
 }
 
+// ---- Load a Classic config, save a private copy, then switch to history. ----
+let configs = await page.evaluate(() => {
+    let request = window.genericRequest, direct = window.getJsonDirect, prompt = window.prompt;
+    let result = {};
+    let axes = {
+        gridgenpresets: 'Soft||Bold', loras: 'one,two||three', loraweights: '0.5,1', lorasectionconfinement: '5',
+        loras2: 'four', 'loras 2 strength': '0.3,0.7', lorasectionconfinement2: '1',
+        gridgenpromptreplace: 'cat=cat||cat=dog', steps: '10,20', model: 'alpha,beta'
+    };
+    let fixture = {
+        output_folder_name: 'trial', output_type: 'Grid Image',
+        checkboxes: { 'grid-gen-opt-random-seed-per-gen': true, 'grid-gen-opt-weight-order': false },
+        axes: Object.entries(axes).map(([mode, values]) => ({ mode, values }))
+    };
+    window.genericRequest = (route, args, callback, depth, onError) => {
+        if (route == 'GridGenListData') {
+            callback({ data: ['Trial', 'Missing'], history: ['Earlier'] });
+        }
+        else if (route == 'GridGenGetData') {
+            if (args.gridName == 'Missing') {
+                onError('Missing grid');
+                return;
+            }
+            result.loaded = args.gridName;
+            callback({ data: fixture });
+        }
+        else if (route == 'GridGenSaveData') {
+            result.saved = args;
+            callback({ success: true });
+        }
+        else {
+            request(route, args, callback, depth, onError);
+        }
+    };
+    window.prompt = () => 'Copy';
+    window.getJsonDirect = (url, callback) => {
+        result.url = url;
+        callback(200, { ...fixture, axes: [{ mode: 'steps', values: '4,8' }] });
+    };
+    mGrid.selected = { cfgscale: ['2', '3'] };
+    mGrid.open();
+    let load = () => __sheet().querySelector('.m-grid-load');
+    let choose = value => {
+        let select = load();
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    result.options = [...load().options].map(option => [option.value, option.textContent]);
+    let box = load().getBoundingClientRect();
+    let save = __sheet().querySelector('.m-grid-save').getBoundingClientRect();
+    result.fits = box.width > 0 && Math.abs(box.width - save.width) < 1 && Math.abs(box.height - save.height) < 1
+        && __sheet().scrollWidth <= __sheet().clientWidth;
+    choose('Trial');
+    result.selected = structuredClone(mGrid.selected);
+    result.total = mGrid.totalImages();
+    result.skipped = __sheet().querySelector('.m-grid-count').textContent;
+    result.summary = __gridCard('Steps').querySelector('.m-grid-card-summary').textContent;
+    result.seed = MGrid.loadRandomSeed() && __sheet().querySelector('.m-grid-seed-chip').getAttribute('aria-pressed') == 'true';
+    __sheet().querySelector('.m-grid-save').click();
+    choose('history/Earlier');
+    result.count = __sheet().querySelector('.m-grid-count').textContent;
+    result.history = JSON.stringify(mGrid.selected);
+    choose('Missing');
+    result.kept = JSON.stringify(mGrid.selected) == result.history;
+    let socket = mGen.openGenerationSocket;
+    mGen.openGenerationSocket = (route, data) => {
+        result.output = [route, data.outputFolderName, data.outputType, data.randomSeedPerGen];
+    };
+    new MGrid().run(() => {});
+    window.__realRunGrid(window.__grid.base, window.__grid.axes, window.__grid.opts);
+    mGen.openGenerationSocket = socket;
+    window.genericRequest = request;
+    window.getJsonDirect = direct;
+    window.prompt = prompt;
+    mGrid.reset();
+    return result;
+});
+check('Load and Save fit the phone sheet at equal size and list saved grids and history',
+    configs.fits && configs.options[0][1] == 'Load' && configs.options[1][0] == 'Trial'
+    && configs.options.some(([value, label]) => value == 'history/Earlier' && label == 'History - Earlier'),
+    JSON.stringify(configs.options));
+let picks = configs.selected;
+check('loading replaces stale picks, keeps LoRA stacks and controls separate, and expands Prompt Replace',
+    configs.loaded == 'Trial' && !picks.cfgscale && !picks.model && picks.preset.join() == 'Soft,Bold'
+    && picks.loras.join('|') == 'one,two|three' && picks.loraweights.join() == '0.5,1' && picks.loraconfinement.join() == '5'
+    && picks.loras2.join() == 'four' && picks.loraweights2.join() == '0.3,0.7' && picks.loraconfinement2.join() == '1'
+    && picks.promptreplace.join() == 'cat,dog' && picks.steps.join() == '10,20', JSON.stringify(picks));
+check('loading refreshes the count, summary and stored Random Seed and names the skipped mode',
+    configs.total == 64 && configs.summary == '2: 10, 20' && configs.seed && configs.skipped.includes('model'),
+    JSON.stringify(configs));
+let copy = configs.saved.data;
+let savedAxes = Object.fromEntries(copy.axes.map(axis => [axis.mode, axis.values]));
+check('a private Classic copy retains output settings, virtual axis IDs, separators and pinned sections',
+    configs.saved.gridName == 'Copy' && configs.saved.isPublic === false && copy.output_folder_name == 'trial'
+    && copy.output_type == 'Grid Image' && copy.checkboxes['grid-gen-opt-random-seed-per-gen'] === true
+    && copy.checkboxes['grid-gen-opt-weight-order'] === false && copy.axes.length == 9
+    && savedAxes.gridgenpresets == 'Soft||Bold' && savedAxes.steps == '10,20'
+    && savedAxes.loras == 'one,two||three' && savedAxes.loraweights == '0.5,1' && savedAxes.lorasectionconfinement == '5'
+    && savedAxes.loras2 == 'four' && savedAxes.loraweights2 == '0.3,0.7' && savedAxes.lorasectionconfinement2 == '1'
+    && savedAxes.gridgenpromptreplace == 'cat=cat||cat=dog', JSON.stringify(configs.saved));
+check('history loads from the image output prefix and a failed load keeps those picks',
+    configs.url == 'View/local/Grids/Earlier/swarm_save_config.json'
+    && configs.count.includes('2 images, no combined grid image') && configs.history == '{"steps":["4","8"]}' && configs.kept, configs.history);
+check('a reloaded grid sends Just Images with the saved folder and Random Seed',
+    configs.output.join() == 'GridGenRun,trial,Just Images,true', JSON.stringify(configs.output));
+
 // ---- Random Seed is one chip. The grid sheet is taller and can drag to full screen. ----
 const randomSeed = await page.evaluate(() => {
     for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {

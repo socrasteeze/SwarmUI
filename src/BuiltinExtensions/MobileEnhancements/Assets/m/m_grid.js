@@ -65,7 +65,7 @@ class MGrid {
      * and only an opened section is stored. */
     static OpenKey = 'm_client_grid_open';
 
-    /** Old merged-image choice. Reset still deletes it. Runs always save each cell and never read it. */
+    /** Old merged-image choice. Only a loaded Classic config can now request a grid image. */
     static CompositeKey = 'm_client_grid_composite';
 
     /** Grid target identity. Absent means Auto. Worker IDs change when a spoke restarts. */
@@ -78,7 +78,8 @@ class MGrid {
      * all of them, and so Grid mode's Generate button has something to run after a reload. */
     constructor() {
         this.sharedControls = new Set();
-        this.selected = MGrid.loadSelected(this.sharedControls);
+        this.config = {};
+        this.selected = MGrid.loadSelected(this.sharedControls, this.config);
         this.backend = MGrid.loadBackend();
         /** Grid mode: the Create tab's Generate button runs the saved axes instead of one batch. */
         this.active = MGrid.loadActive();
@@ -104,9 +105,12 @@ class MGrid {
     }
 
     /** Saved axis values, keeping only known axes and text values. Empty on a missing or damaged entry. */
-    static loadSelected(sharedControls = new Set()) {
+    static loadSelected(sharedControls = new Set(), config = {}) {
         try {
             let data = JSON.parse(localStorage.getItem(MGrid.SelectedKey) || '{}');
+            if (data.config) {
+                MGrid.readOutput(data.config, config);
+            }
             let selected = {};
             for (let axis of MGrid.Axes) {
                 if (Array.isArray(data[axis.key])) {
@@ -150,7 +154,7 @@ class MGrid {
             for (let key of this.sharedControls) {
                 delete saved[key + '2'];
             }
-            localStorage.setItem(MGrid.SelectedKey, JSON.stringify(saved));
+            localStorage.setItem(MGrid.SelectedKey, JSON.stringify({ ...saved, config: this.config }));
         }
         catch (e) {
             /* private mode / quota */
@@ -179,10 +183,10 @@ class MGrid {
         mCreate.renderGenTarget();
     }
 
-    /** Whether this session may run grids. */
-    static permitted() {
+    /** Whether this session may use the given grid operation. */
+    static permitted(permission = 'gridgen_generate_grids') {
         return typeof permissions == 'undefined' || !permissions.hasPermission
-            || permissions.hasPermission('gridgen_generate_grids');
+            || permissions.hasPermission(permission);
     }
 
     /** Whether Generate should run the grid: Grid mode is on and the session may use it. */
@@ -287,6 +291,121 @@ class MGrid {
         }
     }
 
+    /** Classic saves virtual second-picker IDs. GridGenRun uses the real mode for both pickers. */
+    static configMode(axis) {
+        return axis.key.endsWith('2') ? axis.mode + '2' : axis.mode;
+    }
+
+    /** Keep Classic-only settings for Save without enabling publishing or overwrites on a Simple run. */
+    static readOutput(data, config) {
+        config.output_folder_name = typeof data.output_folder_name == 'string' ? data.output_folder_name : 'm-grid';
+        config.output_type = ['Grid Image', 'Web Page'].includes(data.output_type) ? data.output_type : 'Just Images';
+        config.checkboxes = {};
+        for (let [key, value] of Object.entries(data.checkboxes || {})) {
+            if (key.startsWith('grid-gen-opt-') && typeof value == 'boolean') {
+                config.checkboxes[key] = value;
+            }
+        }
+    }
+
+    /** Replace the picks only after parsing the full config. Report axes this sheet cannot represent. */
+    applyConfig(data) {
+        if (!Array.isArray(data?.axes)) {
+            return null;
+        }
+        let selected = {};
+        let skipped = [];
+        for (let item of data.axes) {
+            if (typeof item?.mode != 'string' || typeof item.values != 'string') {
+                return null;
+            }
+            let mode = item.mode.toLowerCase().replace(/\s/g, '');
+            if (mode == 'loras2strength') {
+                mode = 'loraweights2';
+            }
+            // Older Classic configs used two plain LoRAs axes.
+            if (mode == 'loras' && selected.loras) {
+                mode = 'loras2';
+            }
+            let axis = MGrid.Axes.find(a => MGrid.configMode(a) == mode || a.label.toLowerCase().replaceAll(' ', '') == mode);
+            if (!axis || selected[axis.key]) {
+                skipped.push(item.mode);
+                continue;
+            }
+            let values = item.values.split(item.values.includes('||') ? '||' : ',').map(v => v.trim()).filter(Boolean);
+            if (axis.kind == 'text' && values[0]?.includes('=')) {
+                // Undo Simple's explicit find=find||find=value form. Keep other Classic pairs intact.
+                let find = values[0].split('=')[0];
+                if (values[0] == `${find}=${find}` && values.every(v => v.startsWith(find + '=') && v.length > find.length + 1)) {
+                    values = values.map(v => v.slice(find.length + 1));
+                }
+            }
+            selected[axis.key] = values;
+        }
+        this.sharedControls.clear();
+        this.selected = selected;
+        MGrid.readOutput(data, this.config);
+        this.randomSeedPerGen = this.config.checkboxes['grid-gen-opt-random-seed-per-gen'] == true;
+        MGrid.saveRandomSeed(this.randomSeedPerGen);
+        this.saveSelected();
+        return skipped;
+    }
+
+    /** Include pinned values too. Classic stores them as one-cell axes. */
+    getSaveConfig() {
+        let axes = [];
+        for (let axis of MGrid.Axes) {
+            let cells = this.cellsFor(axis);
+            if (!cells.length) {
+                continue;
+            }
+            let values = MGrid.axisValues(axis, cells);
+            if (values == null) {
+                return null;
+            }
+            axes.push({ mode: MGrid.configMode(axis), values });
+        }
+        if (!axes.length) {
+            mUI.warn('Fill in at least one axis first.');
+            return null;
+        }
+        return {
+            output_folder_name: this.config.output_folder_name ?? 'm-grid',
+            output_type: this.config.output_type || 'Just Images',
+            checkboxes: {
+                'grid-gen-opt-do-overwrite': false,
+                'grid-gen-opt-fast-skip': false,
+                'grid-gen-opt-generate-page': false,
+                'grid-gen-opt-publish-metadata': false,
+                'grid-gen-opt-dry-run': false,
+                'grid-gen-opt-weight-order': true,
+                'grid-gen-opt-continue-on-error': true,
+                'grid-gen-opt-show-outputs': true,
+                ...this.config.checkboxes,
+                'grid-gen-opt-random-seed-per-gen': this.randomSeedPerGen
+            },
+            axes
+        };
+    }
+
+    /** Encode cells the same way for saved configs and runs. A trailing || protects a single comma stack. */
+    static axisValues(axis, values) {
+        if (axis.kind == 'text' && values.length > 1) {
+            if (values[0].includes('=')) {
+                if (!values.every(v => v.indexOf('=') > 0)) {
+                    mUI.warn(`${axis.label}: the first value cannot contain "=".`);
+                    return null;
+                }
+            }
+            else {
+                // The server needs explicit pairs if any replacement contains '='.
+                values = values.map(v => `${values[0]}=${v}`);
+            }
+        }
+        let vals = values.join(values.some(v => v.includes(',')) ? '||' : axis.separator);
+        return values.length == 1 && vals.includes(',') ? vals + '||' : vals;
+    }
+
     /** The axes to send, or null after warning why they cannot be sent.
      * Group tags survive socket sorting. A single picker keeps the original untagged format. */
     buildAxes() {
@@ -301,28 +420,15 @@ class MGrid {
             if (!this.isGridAxis(axis)) {
                 continue;
             }
-            let values = this.cellsFor(axis);
-            if (axis.kind == 'text') {
-                // The server splits each cell on its first '=', so find text cannot contain one.
-                if (values[0].includes('=')) {
-                    mUI.warn(`${axis.label}: the first value cannot contain "=".`);
-                    return null;
-                }
-                // Always the explicit find=value form: the server only builds it itself when no value
-                // contains '=', so one replacement with an '=' in it would break the implicit form.
-                axes.push({ 'mode': axis.mode, 'vals': values.map(v => `${values[0]}=${v}`).join(axis.separator) });
+            let vals = MGrid.axisValues(axis, this.cellsFor(axis));
+            if (vals == null) {
+                return null;
             }
-            else {
-                let vals = values.join(axis.separator);
-                if (axis.kind == 'lora' && values.length == 1 && vals.includes(',')) {
-                    vals += '||'; // Keep a single comma stack as one cell.
-                }
-                let sent = { mode: axis.mode, vals };
-                if (dual && (axis.kind == 'lora' || axis.needsLora)) {
-                    sent.loraGroup = this.sharedControls.has(axis.key) ? 'both' : axis.needsLora || axis.key;
-                }
-                axes.push(sent);
+            let sent = { mode: axis.mode, vals };
+            if (dual && (axis.kind == 'lora' || axis.needsLora)) {
+                sent.loraGroup = this.sharedControls.has(axis.key) ? 'both' : axis.needsLora || axis.key;
             }
+            axes.push(sent);
         }
         if (axes.length == 0) {
             mUI.warn('Fill in at least one axis first.');
@@ -438,6 +544,7 @@ class MGrid {
                 this.randomSeedPerGen = MGrid.loadRandomSeed();
                 let outputType = this.outputType();
                 mGen.runGrid(base, axes, {
+                    'outputFolderName': this.config.output_folder_name,
                     'outputType': outputType,
                     'randomSeedPerGen': this.randomSeedPerGen,
                     'pinnedGridLoras': this.pinnedGridLoras()
@@ -537,6 +644,7 @@ class MGrid {
      * Other client prefs are left alone. Does not turn a merged grid image back on. */
     reset() {
         this.selected = {};
+        this.config = {};
         this.sharedControls.clear();
         this.backend = { kind: 'auto' };
         this.active = false;
@@ -632,9 +740,122 @@ class MGrid {
         return total;
     }
 
+    /** Each sheet rebuild replaces these controls, so callbacks only act on the current pair. */
+    addConfigControls(settings, content, close) {
+        let canRead = MGrid.permitted('gridgen_read_grids');
+        let canSave = MGrid.permitted('gridgen_save_grids');
+        if (!canRead && !canSave) {
+            return;
+        }
+        let load = mUI.el('select', 'm-choice-select m-grid-load');
+        load.setAttribute('aria-label', 'Load grid configuration');
+        load.add(new Option('Load', ''));
+        let save = mUI.el('button', 'm-grid-save', 'Save');
+        save.type = 'button';
+        settings.append(load, save);
+        let current = () => this.sheetContent == content && content.contains(load);
+        let busy = pending => {
+            load.disabled = pending || !canRead;
+            save.disabled = pending || !canSave;
+        };
+        let fail = message => {
+            if (current()) {
+                busy(false);
+                mUI.warn(message);
+            }
+        };
+        let names;
+        let refresh = () => {
+            names = null;
+            busy(canRead);
+            if (!canRead) {
+                return;
+            }
+            genericRequest('GridGenListData', {}, data => {
+                if (!current()) {
+                    return;
+                }
+                names = new Set(data.data || []);
+                load.length = 1;
+                for (let name of names) {
+                    load.add(new Option(name, name));
+                }
+                for (let name of data.history || []) {
+                    load.add(new Option(`History - ${name}`, `history/${name}`));
+                }
+                if (load.length == 1) {
+                    load.add(new Option('No saved grids', ''));
+                    load.options[1].disabled = true;
+                }
+                busy(false);
+            }, 0, () => fail('Could not list grids.'));
+        };
+        load.addEventListener('change', () => {
+            let gridName = load.value;
+            if (!gridName || load.disabled || !current()) {
+                return;
+            }
+            load.value = '';
+            busy(true);
+            let apply = data => {
+                if (!current()) {
+                    return;
+                }
+                let skipped = this.applyConfig(data);
+                if (skipped == null) {
+                    fail('Invalid grid configuration.');
+                    return;
+                }
+                this.fillSheet(content, close, skipped);
+                mCreate.renderGenTarget();
+            };
+            let failed = () => fail('Could not load grid.');
+            if (gridName.startsWith('history/')) {
+                let folder = gridName.slice('history/'.length);
+                if (!folder || folder == '.' || folder == '..' || /[\\/]/.test(folder)) {
+                    failed();
+                    return;
+                }
+                let url = `${getImageOutPrefix()}/Grids/${encodeURIComponent(folder)}/swarm_save_config.json`;
+                getJsonDirect(url, (status, data) => status == 200 ? apply(data) : failed(), failed);
+            }
+            else {
+                genericRequest('GridGenGetData', { gridName }, data => apply(data.data), 0, failed);
+            }
+        });
+        save.addEventListener('click', () => {
+            if (save.disabled || !current()) {
+                return;
+            }
+            let data = this.getSaveConfig();
+            if (!data) {
+                return;
+            }
+            let gridName = window.prompt('Grid name')?.trim();
+            if (!gridName) {
+                return;
+            }
+            if (gridName.startsWith('history/')) {
+                mUI.warn('Grid names cannot start with history/.');
+                return;
+            }
+            if ((!names || names.has(gridName)) && !window.confirm(`Replace grid "${gridName}" if it exists?`)) {
+                return;
+            }
+            busy(true);
+            genericRequest('GridGenSaveData', { gridName, data, isPublic: false }, () => {
+                if (current()) {
+                    mUI.note('Grid saved.');
+                    refresh();
+                }
+            }, 0, () => fail('Could not save grid.'));
+        });
+        refresh();
+    }
+
     /** Fills a grid sheet element. `close` dismisses that sheet. Reset calls this again on the open element
      * so the summaries and which sections are open match the cleared defaults without a second sheet. */
-    fillSheet(content, close) {
+    fillSheet(content, close, skipped = []) {
         let previousTitle = content.querySelector('.m-sheet-title');
         let titleId = previousTitle && previousTitle.id ? previousTitle.id : '';
         content.innerHTML = '';
@@ -682,6 +903,7 @@ class MGrid {
         }
         let footer = mUI.el('div', 'm-grid-footer');
         let count = mUI.el('div', 'm-grid-count');
+        count.setAttribute('aria-live', 'polite');
         footer.appendChild(count);
         let settings = mUI.el('div', 'm-grid-settings');
         settings.appendChild(this.backendPicker());
@@ -701,6 +923,7 @@ class MGrid {
         let runButton = mUI.el('button', 'm-generate-button m-grid-run', 'Run Grid');
         footer.appendChild(runButton);
         content.appendChild(footer);
+        this.addConfigControls(settings, content, close);
         let renderSummaries = () => {
             for (let axis of MGrid.Axes) {
                 let values = this.cellsFor(axis);
@@ -720,6 +943,15 @@ class MGrid {
             runButton.disabled = !this.isReady();
         };
         renderSummaries();
+        if (skipped.length) {
+            let message = `Unsupported axes: ${skipped.join(', ')}`;
+            count.textContent = message;
+            setTimeout(() => {
+                if (count.isConnected && count.textContent == message) {
+                    renderSummaries();
+                }
+            }, 4000);
+        }
         runButton.type = 'button';
         runButton.addEventListener('click', () => this.run(() => close()));
     }
@@ -733,6 +965,7 @@ class MGrid {
         this.randomSeedPerGen = MGrid.loadRandomSeed();
         let content = mUI.el('div', 'm-grid-sheet');
         let close = () => {};
+        this.sheetContent = content;
         this.fillSheet(content, () => close());
         close = mUI.openSheet(content, () => {
             if (this.sheetContent == content) {
@@ -740,7 +973,6 @@ class MGrid {
                 this.sheetClose = null;
             }
         });
-        this.sheetContent = content;
         this.sheetClose = close;
         return close;
     }

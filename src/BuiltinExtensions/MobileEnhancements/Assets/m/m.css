@@ -117,7 +117,7 @@ html:has(.m-body) {
 .m-coach-undo-button, .m-coach-lora-insert, .m-coach-role-choice, .m-coach-custom-save,
 .m-enhance-pill, .m-enhance-apply, .m-enhance-secondary, .m-interrupt-button,
 .m-edit-tool-button, .m-edit-angle-button, .m-edit-pad-button, .m-edit-cancel-button,
-.m-edit-save-button, .m-grid-quick-button, .m-grid-option, .m-grid-add-button, .m-grid-seed-chip,
+.m-edit-save-button, .m-grid-quick-button, .m-grid-option, .m-grid-add-button, .m-grid-seed-chip, .m-grid-save,
 .m-folder-chip, .m-preset-new-button, .m-preset-param-remove, .m-preset-small-button,
 .m-preset-star-toggle, .m-imgbrowser-close, .m-imgbrowser-tool, .m-imgbrowser-up,
 .m-imgbrowser-source, .m-imgbrowser-chooser-btn, .m-viewer-action {
@@ -2303,6 +2303,7 @@ details[open] > summary > .m-caret,
     padding-top: var(--m-gap);
 }
 .m-grid-count {
+    overflow-wrap: anywhere;
     color: var(--text-soft);
     font-size: var(--m-body-size);
     text-align: center;
@@ -2314,8 +2315,12 @@ details[open] > summary > .m-caret,
     gap: var(--m-gap);
     margin-bottom: var(--m-gap);
 }
-.m-grid-backend {
+.m-grid-backend, .m-grid-load {
     width: 100%;
+}
+.m-grid-load, .m-grid-save {
+    color: var(--emphasis);
+    font-size: 16px;
 }
 .m-grid-seed-chip {
     white-space: nowrap;

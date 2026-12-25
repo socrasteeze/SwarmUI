@@ -501,8 +501,7 @@ class MGenSocket {
      * opts.rows: preferred contact-sheet row count (0/omitted = Auto). Auto places the axis with the most
      * values first so the sheet is horizontal or square, never vertical (fork owner's rule). A positive
      * rows value prefers that many values on Y when two+ axes are set, and is forwarded as gridRows so a
-     * single-axis run can still reshape the contact sheet. Output lands in normal history under the fixed
-     * `m-grid` folder - there is no per-run timestamp in the name. */
+     * single-axis run can still reshape the contact sheet. A loaded grid can supply its folder name. */
     runGrid(baseParams, axes, opts = {}, onSettled, canSend) {
         let rows = opts && opts.rows ? parseInt(opts.rows, 10) || 0 : 0;
         let sorted;
@@ -529,7 +528,7 @@ class MGenSocket {
         let input = {
             'baseParams': baseParams,
             'gridAxes': sorted.map(({ mode, vals, loraGroup }) => loraGroup ? { mode, vals, loraGroup } : { mode, vals }),
-            'outputFolderName': 'm-grid',
+            'outputFolderName': opts.outputFolderName || 'm-grid',
             'outputType': opts.outputType == 'Just Images' ? 'Just Images' : 'Grid Image',
             'doOverwrite': false,
             'fastSkip': false,

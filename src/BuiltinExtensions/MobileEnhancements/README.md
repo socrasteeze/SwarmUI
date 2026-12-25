@@ -24,6 +24,12 @@ A Models card trigger shows two whole lines, then an ellipsis. **more** opens th
 
 Genpage applies the saved mobile/desktop layout choice before first paint.
 
+## /simple saved grids
+
+Open **More > Grid Generate**. **Load** lists saved Classic grids and grid history. The count briefly shows any skipped axes. **Save** stores the current axes as a private grid that either interface can load.
+
+Simple always runs grids with **Just Images**. Saving preserves the loaded output type and checkbox settings for Classic.
+
 ## /simple generation reconnect
 
 Each Simple tab opens a fresh session. The queue chip counts remaining images from the signed-in user's generation and Grid Gen requests across all sessions, including images already running. The Create canvas shows the job phase and the latest workflow percent or step when available. Simple checks status when it opens or regains focus. Status polling pauses while the page is hidden and resumes on return, even if the old socket appears open. After a disconnect, saved outputs appear in Images when the job completes.
