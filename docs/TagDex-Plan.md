@@ -232,9 +232,11 @@ Favorites are per-user generic data: one deterministic JSON array under
 `tagdex/favorites`, with `source:name` keys. The slug is the identity; no
 filename normalization enters this path.
 
-- `TagDexToggleFavorite` toggles for browser clients, or accepts an explicit
-  `favorited` value for idempotent peer retries. `syncBack=false` breaks the
-  relay loop.
+- `TagDexToggleFavorite` toggles a favorite or sets an explicit `favorited`
+  value. By default, TagDex forwards additions to AnimaDex. Removing
+  a favorite in TagDex affects only the caller's local list. AnimaDex sends
+  `syncBack=false` with an explicit value to add or remove a favorite locally
+  without an echo. The explicit value makes retries idempotent.
 - `TagDexListFavorites` returns one source's slugs. `TagDexSearchEntries`
   filters before paging when `favoritesOnly=true` and marks every returned
   favorite for card rendering.
@@ -243,10 +245,10 @@ filename normalization enters this path.
   Both phone layouts use 44px targets. On genpage the star occupies its own
   slot beside the browser menu; the first live layout put it underneath the
   menu hitbox, which intercepted every tap.
-- `PushFavoriteAsync` posts `{mode, slug, favorited}` using the same dev-key
-  header as image sync. `ReconcileFavoritesAsync` unions both sides and
-  writes only missing values. Unknown peer slugs are not inserted into the
-  local store. Deletes reconcile through live relays, not union.
+- `PushFavoriteAsync` posts `{mode, slug, favorited: true}` using the same
+  dev-key header as image sync. `ReconcileFavoritesAsync` takes the union of
+  both lists and adds only missing favorites. It skips unknown peer slugs.
+  It can restore a locally removed favorite if AnimaDex still has it.
 - Only `danbooru_character` and `danbooru_artist` map. e621 and
   `anima_styles` remain local-only. Toggle/list stay `tagdex_use`; outbound
   reconcile is `tagdex_manage`. No unauthenticated or sessionless route was
@@ -261,10 +263,10 @@ also green.
 
 The configured AnimaDex server now serves both favorite endpoints. Live API
 tests covered dev-key rejection, invalid state, unknown slugs, idempotent set,
-list, and exact restoration of the probe state. Cross-app validation then set
-one AnimaDex favorite, pulled it into an isolated TagDex user through union
-reconcile, cleared it from TagDex, and observed the outbound relay clear the
-live AnimaDex row. Both sides finished in their original state.
+list, and exact restoration of the probe state. The 2026-08-31 check pulled
+one AnimaDex favorite into an isolated TagDex account through reconciliation.
+At that time, removing it in TagDex also cleared it in AnimaDex. Both sides
+finished in their original state.
 
 ### Thumbnail format: WebP, plus an optional lossless archive (2026-08-30)
 

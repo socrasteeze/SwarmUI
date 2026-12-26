@@ -104,15 +104,14 @@ fallback for an entry with no override.
 
 ## Favorites and the AnimaDex sync
 
-Favorites are per-user, stored as `source:name` keys in one generic-data blob (`tagdex/favorites`), and are
-independent of any external service — TagDex works standalone. When an AnimaDex instance is configured
-(`TagDexLocal.AnimaDex()`, server-side only, never exposed through the prefs API), favoriting or unfavoriting an
-entry through `TagDexToggleFavorite` also relays that state to AnimaDex, and generating or setting a thumbnail
-pushes the image there too. The relay carries a `syncBack` flag specifically to prevent an echo: an image or
-favorite state that arrived *from* AnimaDex is written locally with `syncBack=false` so it is never pushed straight
-back to the peer it came from. `TagDexReconcileFavorites` does a one-time union of local and remote favorites for
-a dataset, repairing anything a dropped fire-and-forget push may have lost — only `danbooru_character` and
-`danbooru_artist` have an AnimaDex counterpart to reconcile against.
+TagDex stores each user's favorites as `source:name` keys in one generic-data blob (`tagdex/favorites`).
+Favorites work without AnimaDex. If the server has AnimaDex configured in `TagDexLocal.AnimaDex()`,
+`TagDexToggleFavorite` forwards additions for `danbooru_character` and `danbooru_artist` to AnimaDex.
+Removing a favorite in TagDex affects only your local list. `TagDexReconcileFavorites` takes the union of
+both lists, so it can restore a favorite you removed locally if AnimaDex still has it.
+
+TagDex also sends generated or manually set thumbnails to AnimaDex. AnimaDex uses `syncBack=false` to
+apply favorite additions, removals and thumbnails in TagDex without sending them back.
 
 ## Danbooru character tags
 
@@ -156,7 +155,7 @@ Registered in `TagDexExtension.cs` via `API.RegisterAPICall`:
 | `TagDexGetFacets` | Returns the facet vocabularies and the copyright rollup for one dataset. |
 | `TagDexGetPrefs` | Reads the caller's TagDex preferences. |
 | `TagDexSetPrefs` | Saves the caller's TagDex preferences. |
-| `TagDexToggleFavorite` | Toggles (or sets) one favorite for the caller, optionally relaying it to AnimaDex. |
+| `TagDexToggleFavorite` | Toggles or sets a favorite for the caller. Only additions can go to AnimaDex. |
 | `TagDexListFavorites` | Lists the caller's favorited slugs for one dataset. |
 | `TagDexDownloadSource` | Downloads one dataset CSV from HuggingFace, with websocket progress updates. |
 | `TagDexReloadSource` | Re-parses one dataset from disk. |

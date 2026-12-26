@@ -102,10 +102,13 @@ public static class TagDexAnimaDex
         }, "tagdex-animadex-push");
     }
 
-    /// <summary>Pushes one favorite state to AnimaDex. Fire-and-forget, matching image sync: the local favorite is
-    /// already durable, so an unavailable peer must not roll it back.</summary>
+    /// <summary>Pushes a favorite addition to AnimaDex in the background. Ignores removals.</summary>
     public static void PushFavoriteAsync(string sourceId, string name, bool favorited)
     {
+        if (!favorited)
+        {
+            return;
+        }
         TagDexLocal.AnimaDexConfig cfg = TagDexLocal.AnimaDex();
         string mode = ModeFor(sourceId);
         if (!cfg.Enabled || string.IsNullOrWhiteSpace(cfg.Url) || mode is null)
@@ -140,9 +143,8 @@ public static class TagDexAnimaDex
     }
 
     /// <summary>Unions one user's local favorites with AnimaDex and writes each missing side once.
-    /// <para>Union is deliberate. A fire-and-forget outage can lose an add, which union repairs. Deletes reconcile
-    /// only through live two-way relay because a missing value alone cannot reveal which side intentionally removed
-    /// it.</para></summary>
+    /// <para>Reconciliation repairs missed additions. It can restore a removed favorite if the other side still
+    /// holds it.</para></summary>
     public static async Task<JObject> ReconcileFavoritesAsync(Session session, string sourceId)
     {
         TagDexLocal.AnimaDexConfig cfg = TagDexLocal.AnimaDex();
