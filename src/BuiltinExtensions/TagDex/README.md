@@ -106,12 +106,15 @@ fallback for an entry with no override.
 
 TagDex stores each user's favorites as `source:name` keys in one generic-data blob (`tagdex/favorites`).
 Favorites work without AnimaDex. If the server has AnimaDex configured in `TagDexLocal.AnimaDex()`,
-`TagDexToggleFavorite` forwards additions for `danbooru_character` and `danbooru_artist` to AnimaDex.
-Removing a favorite in TagDex affects only your local list. `TagDexReconcileFavorites` takes the union of
-both lists, so it can restore a favorite you removed locally if AnimaDex still has it.
+both apps relay live additions and removals for `danbooru_character` and `danbooru_artist`.
+`TagDexReconcileFavorites` adds missing favorites to both lists. If either app misses a live removal,
+this union can restore the favorite.
+
+The AnimaDex desktop app calls `TagDexToggleFavorite` with an explicit `favorited` value and `syncBack=false`.
+`TagDexSetFavorite` also accepts this request. Both routes apply the state without sending it back to AnimaDex.
 
 TagDex also sends generated or manually set thumbnails to AnimaDex. AnimaDex uses `syncBack=false` to
-apply favorite additions, removals and thumbnails in TagDex without sending them back.
+apply thumbnails in TagDex without sending them back.
 
 ## Danbooru character tags
 
@@ -155,7 +158,8 @@ Registered in `TagDexExtension.cs` via `API.RegisterAPICall`:
 | `TagDexGetFacets` | Returns the facet vocabularies and the copyright rollup for one dataset. |
 | `TagDexGetPrefs` | Reads the caller's TagDex preferences. |
 | `TagDexSetPrefs` | Saves the caller's TagDex preferences. |
-| `TagDexToggleFavorite` | Toggles or sets a favorite for the caller. Only additions can go to AnimaDex. |
+| `TagDexToggleFavorite` | Toggles or sets a favorite for the caller. Relays additions and removals by default. |
+| `TagDexSetFavorite` | Sets a favorite using an explicit `favorited` value. Uses the same relay rules. |
 | `TagDexListFavorites` | Lists the caller's favorited slugs for one dataset. |
 | `TagDexDownloadSource` | Downloads one dataset CSV from HuggingFace, with websocket progress updates. |
 | `TagDexReloadSource` | Re-parses one dataset from disk. |

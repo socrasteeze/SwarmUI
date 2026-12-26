@@ -50,6 +50,7 @@ public partial class TagDexExtension : Extension
         API.RegisterAPICall(TagDexGetPrefs, false, PermUseTagDex);
         API.RegisterAPICall(TagDexSetPrefs, true, PermUseTagDex);
         API.RegisterAPICall(TagDexToggleFavorite, true, PermUseTagDex);
+        API.RegisterAPICall(TagDexSetFavorite, true, PermUseTagDex);
         API.RegisterAPICall(TagDexListFavorites, false, PermUseTagDex);
         API.RegisterAPICall(TagDexDownloadSource, true, PermManageTagDex);
         API.RegisterAPICall(TagDexReloadSource, true, PermManageTagDex);

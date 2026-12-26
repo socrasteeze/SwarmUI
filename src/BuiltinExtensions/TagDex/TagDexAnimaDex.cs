@@ -102,13 +102,9 @@ public static class TagDexAnimaDex
         }, "tagdex-animadex-push");
     }
 
-    /// <summary>Pushes a favorite addition to AnimaDex in the background. Ignores removals.</summary>
+    /// <summary>Pushes a favorite addition or removal to AnimaDex in the background.</summary>
     public static void PushFavoriteAsync(string sourceId, string name, bool favorited)
     {
-        if (!favorited)
-        {
-            return;
-        }
         TagDexLocal.AnimaDexConfig cfg = TagDexLocal.AnimaDex();
         string mode = ModeFor(sourceId);
         if (!cfg.Enabled || string.IsNullOrWhiteSpace(cfg.Url) || mode is null)

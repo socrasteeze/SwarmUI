@@ -81,12 +81,6 @@ public static class TagDexFavorites
         return favorites.Contains(Key(source, name));
     }
 
-    /// <summary>Only relay favorites to AnimaDex when sync is enabled. Removals stay local.</summary>
-    internal static bool ShouldPushFavorite(bool syncBack, bool favorited)
-    {
-        return syncBack && favorited;
-    }
-
     /// <summary>Atomically toggles one favorite for a user and returns the new state.</summary>
     public static bool Toggle(Session session, string source, string name)
     {
@@ -128,13 +122,24 @@ public static class TagDexFavorites
 
 public partial class TagDexExtension
 {
-    /// <summary>API route: sets or toggles one per-user favorite and optionally relays additions to AnimaDex.</summary>
-    [API.APIDescription("Sets or toggles one TagDex favorite for the caller.", "\"success\": true, \"favorited\": true")]
+    /// <summary>API route: sets one per-user favorite to an explicit state.</summary>
+    [API.APIDescription("Sets one TagDex favorite for the caller and relays the state to AnimaDex by default.", "\"success\": true, \"favorited\": true")]
+    public Task<JObject> TagDexSetFavorite(Session session,
+        [API.APIParameter("Dataset ID.")] string source,
+        [API.APIParameter("Canonical booru entry slug.")] string name,
+        [API.APIParameter("True to add the favorite, false to remove it.")] bool favorited,
+        [API.APIParameter("Set false for inbound updates to prevent echoing the state to AnimaDex.")] bool syncBack = true)
+    {
+        return TagDexToggleFavorite(session, source, name, favorited.ToString(), syncBack);
+    }
+
+    /// <summary>API route: sets or toggles one per-user favorite and optionally relays the new state to AnimaDex.</summary>
+    [API.APIDescription("Sets or toggles one TagDex favorite for the caller and relays the state to AnimaDex by default.", "\"success\": true, \"favorited\": true")]
     public async Task<JObject> TagDexToggleFavorite(Session session,
         [API.APIParameter("Dataset ID.")] string source,
         [API.APIParameter("Canonical booru entry slug.")] string name,
         [API.APIParameter("Desired state for an idempotent relay, or empty to toggle interactively.")] string favorited = "",
-        [API.APIParameter("Relay additions to AnimaDex by default. Set false for inbound updates. Removals stay local.")] bool syncBack = true)
+        [API.APIParameter("Set false for inbound updates to prevent echoing the state to AnimaDex.")] bool syncBack = true)
     {
         TagDexList list = TagDexData.EnsureLoaded(source);
         name = name?.Trim();
@@ -169,7 +174,7 @@ public partial class TagDexExtension
         {
             finalState = TagDexFavorites.Toggle(session, source, name);
         }
-        if (TagDexFavorites.ShouldPushFavorite(syncBack, finalState))
+        if (syncBack)
         {
             TagDexAnimaDex.PushFavoriteAsync(source, name, finalState);
         }

@@ -233,10 +233,10 @@ Favorites are per-user generic data: one deterministic JSON array under
 filename normalization enters this path.
 
 - `TagDexToggleFavorite` toggles a favorite or sets an explicit `favorited`
-  value. By default, TagDex forwards additions to AnimaDex. Removing
-  a favorite in TagDex affects only the caller's local list. AnimaDex sends
-  `syncBack=false` with an explicit value to add or remove a favorite locally
-  without an echo. The explicit value makes retries idempotent.
+  value. `TagDexSetFavorite` requires an explicit state. Both routes relay
+  additions and removals to AnimaDex by default. The AnimaDex desktop app
+  calls `TagDexToggleFavorite` with an explicit `favorited` value so retries
+  are idempotent. On either route, `syncBack=false` prevents an echo.
 - `TagDexListFavorites` returns one source's slugs. `TagDexSearchEntries`
   filters before paging when `favoritesOnly=true` and marks every returned
   favorite for card rendering.
@@ -245,12 +245,12 @@ filename normalization enters this path.
   Both phone layouts use 44px targets. On genpage the star occupies its own
   slot beside the browser menu; the first live layout put it underneath the
   menu hitbox, which intercepted every tap.
-- `PushFavoriteAsync` posts `{mode, slug, favorited: true}` using the same
+- `PushFavoriteAsync` posts `{mode, slug, favorited}` using the same
   dev-key header as image sync. `ReconcileFavoritesAsync` takes the union of
   both lists and adds only missing favorites. It skips unknown peer slugs.
-  It can restore a locally removed favorite if AnimaDex still has it.
+  If either app misses a live removal, reconciliation can restore the favorite.
 - Only `danbooru_character` and `danbooru_artist` map. e621 and
-  `anima_styles` remain local-only. Toggle/list stay `tagdex_use`; outbound
+  `anima_styles` remain local-only. Toggle/set/list stay `tagdex_use`; outbound
   reconcile is `tagdex_manage`. No unauthenticated or sessionless route was
   added.
 
