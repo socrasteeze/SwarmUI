@@ -17,7 +17,7 @@ My Characters below). All of it is under `Program.DataDir/TagDex`:
 
 | ID | Kind | Source | Downloadable |
 | --- | --- | --- | --- |
-| `danbooru_character` | Character | [`Laxhar/noob-wiki`](https://huggingface.co/datasets/Laxhar/noob-wiki) on HuggingFace | Yes |
+| `danbooru_character` | Character | [Danbooru API](https://danbooru.donmai.us/wiki_pages/help:api) | Yes, merge only |
 | `danbooru_artist` | Artist | `Laxhar/noob-wiki` | Yes |
 | `e621_character` | Character | `Laxhar/noob-wiki` | Yes |
 | `e621_artist` | Artist | `Laxhar/noob-wiki` | Yes |
@@ -35,6 +35,43 @@ count-sorted artist list.
 copying a gallery export's `app/data.js` verbatim to `Data/TagDex/anima_styles.js`, and it ships a 512x768 style
 reference image for every single entry, plus uniqueness and average-quality scores no other dataset carries. There
 is no in-app downloader for it — see Gotchas below.
+
+## Refresh Danbooru characters
+
+Download, Re-download and the CLI keep all installed rows unchanged, including counts and edited tags.
+They list tags with at least 20 posts for cache compatibility. Only missing characters with at least 100 posts
+qualify for sampling. TagDex inserts accepted rows in descending post count order. A fresh install starts empty.
+TagDex reloads the result and applies any shared overrides at load time.
+
+To inspect a separate output, run this from the repository root with an existing CSV and a destination path.
+
+```sh
+dotnet run --project tools/TagDexRefresh -c Release -- input.csv output.csv
+```
+
+Using the same path replaces the input atomically. Keep the WebSocket open for an in-app refresh. If interrupted,
+repeat the operation to resume. The two entry points share compressed responses under `tmp/sb168/cache/`.
+Tag pages are cached for the local calendar day. Post metadata can also be reused from the previous day.
+Allow at least one second per 1,000 tags and one second per sampled character.
+
+TagDex checks up to 200 recent posts for the exact character. If at least five matching posts have `solo`,
+it uses those posts to calculate shares. Otherwise it uses all matches. The female share counts posts with
+`1girl` only and the male share counts posts with `1boy` only. Posts with both or neither count only in the
+denominator. With zero matches, TagDex uses the related general tag frequencies for `1girl` and `1boy`.
+Missing frequencies count as zero.
+
+The CLI reports counts for each decision. TagDex applies these rules in order.
+
+1. Keep the character if the female share is at least 60% and the male share is at most 15%.
+2. Drop as male if the male share is at least 50% and exceeds the female share.
+3. Drop as unclear in all other cases, including when both shares are zero.
+
+For each addition, TagDex selects the most frequent copyright and scales the solo fraction to the API post count.
+If no posts match the exact character, it uses related-tag frequencies instead.
+The trigger joins the character and copyright with underscores converted to spaces.
+At 10 or more estimated solo posts, general tags present on at least 30% of sampled solo posts qualify. Lists with
+at least 1,000 distinct core tags supply the allowed vocabulary. New rows exclude duplicates and tags containing
+`gun`, `helmet`, `weapon` or `headwear`, and keep the smallest size per feature.
 
 ## Where you use it
 
@@ -141,7 +178,7 @@ Defined in `TagDexExtension.cs`:
 | ID | Default | Covers |
 | --- | --- | --- |
 | `tagdex_use` | USER | Searching and reading the datasets — a read-only local lookup. |
-| `tagdex_manage` | POWERUSERS | Downloading datasets (up to ~113 MB of bandwidth), reloading them, unloading them, importing thumbnails, generating or setting a reference thumbnail, reconciling AnimaDex favorites, and adding, editing or deleting your own characters. |
+| `tagdex_manage` | POWERUSERS | Downloading and refreshing datasets, reloading them, unloading them, importing thumbnails, generating or setting a reference thumbnail, reconciling AnimaDex favorites, and adding, editing or deleting your own characters. |
 
 `TagDexDeleteThumbnail`, `TagDexSaveCustomCharacter`, `TagDexDeleteCustomCharacter`,
 `TagDexGetTagOverride` and `TagDexSetTagOverride` are registered under
@@ -161,7 +198,7 @@ Registered in `TagDexExtension.cs` via `API.RegisterAPICall`:
 | `TagDexToggleFavorite` | Toggles or sets a favorite for the caller. Relays additions and removals by default. |
 | `TagDexSetFavorite` | Sets a favorite using an explicit `favorited` value. Uses the same relay rules. |
 | `TagDexListFavorites` | Lists the caller's favorited slugs for one dataset. |
-| `TagDexDownloadSource` | Downloads one dataset CSV from HuggingFace, with websocket progress updates. |
+| `TagDexDownloadSource` | Merges Danbooru characters or downloads another CSV from Hugging Face. Reports progress over the WebSocket. |
 | `TagDexReloadSource` | Re-parses one dataset from disk. |
 | `TagDexGetTagOverride` | Returns the source tags, effective tags and saved edits for one Danbooru character. |
 | `TagDexSetTagOverride` | Saves or resets one character's edits and reloads the dataset. |

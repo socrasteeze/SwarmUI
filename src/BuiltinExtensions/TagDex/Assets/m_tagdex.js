@@ -909,6 +909,11 @@ class MTagDexClass {
                         let totalMb = Math.round((data.total || 0) / (1024 * 1024));
                         status.textContent = `Downloading ${percent}% (${mb} / ${totalMb} MB)`;
                     }
+                    else if (data.status == 'refreshing') {
+                        status.textContent = data.total > 0
+                            ? `Checking candidates: ${data.done.toLocaleString()} / ${data.total.toLocaleString()}`
+                            : `Scanning tags: ${data.done.toLocaleString()}`;
+                    }
                     else if (data.status == 'parsing') {
                         status.textContent = 'Parsing...';
                     }

@@ -515,6 +515,11 @@ class TagDexTabClass {
                 let totalMb = Math.round((data.total || 0) / (1024 * 1024));
                 status.innerText = `Downloading ${percent}% (${mb} / ${totalMb} MB)`;
             }
+            else if (data.status == 'refreshing') {
+                status.innerText = data.total > 0
+                    ? `Checking candidates: ${data.done.toLocaleString()} / ${data.total.toLocaleString()}`
+                    : `Scanning tags: ${data.done.toLocaleString()}`;
+            }
             else if (data.status == 'parsing') {
                 status.innerText = 'Parsing...';
             }

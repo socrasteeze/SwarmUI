@@ -249,8 +249,11 @@ public partial class TagDexExtension
         return new JObject() { ["success"] = true };
     }
 
-    /// <summary>API route: downloads one dataset CSV from HuggingFace, streaming progress over the socket.</summary>
-    [API.APIDescription("Downloads a TagDex dataset CSV, with websocket progress updates.", "\"success\": true, \"rows\": 15034")]
+    /// <summary>Local response cache shared with the standalone refresh tool.</summary>
+    internal string RefreshCache = TagDexRefresh.DefaultCache;
+
+    /// <summary>API route: downloads or refreshes one dataset CSV, streaming progress over the socket.</summary>
+    [API.APIDescription("Downloads or refreshes a TagDex dataset CSV, with websocket progress updates.", "\"success\": true, \"rows\": 15034")]
     public async Task<JObject> TagDexDownloadSource(Session session, WebSocket ws,
         [API.APIParameter("Dataset ID to download.")] string source)
     {
@@ -267,25 +270,42 @@ public partial class TagDexExtension
         }
         string outPath = TagDexData.PathFor(src);
         string tempPath = $"{outPath}.download.tmp";
+        bool refresh = src.ID == TagDexOverrides.SourceId;
         try
         {
-            if (File.Exists(tempPath))
+            using CancellationTokenSource canceller = refresh ? CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel) : new();
+            Task downloading;
+            if (refresh)
             {
-                File.Delete(tempPath);
-            }
-            Logs.Info($"[TagDex] Downloading dataset '{src.ID}' from {src.Url}");
-            using CancellationTokenSource canceller = new();
-            Task downloading = Utilities.DownloadFile(src.Url, tempPath, (progress, total, perSec) =>
-            {
-                ws.SendJson(new JObject()
+                downloading = TagDexRefresh.DownloadAsync(outPath, outPath, RefreshCache, null, (done, total) =>
                 {
-                    ["status"] = "downloading",
-                    ["current_percent"] = total <= 0 ? 0 : progress / (double)total,
-                    ["downloaded"] = progress,
-                    ["total"] = total,
-                    ["per_second"] = perSec
-                }, API.WebsocketTimeout).Wait();
-            }, canceller);
+                    ws.SendJson(new JObject()
+                    {
+                        ["status"] = "refreshing",
+                        ["done"] = done,
+                        ["total"] = total
+                    }, API.WebsocketTimeout).GetAwaiter().GetResult();
+                }, canceller.Token);
+            }
+            else
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+                Logs.Info($"[TagDex] Downloading dataset '{src.ID}' from {src.Url}");
+                downloading = Utilities.DownloadFile(src.Url, tempPath, (progress, total, perSec) =>
+                {
+                    ws.SendJson(new JObject()
+                    {
+                        ["status"] = "downloading",
+                        ["current_percent"] = total <= 0 ? 0 : progress / (double)total,
+                        ["downloaded"] = progress,
+                        ["total"] = total,
+                        ["per_second"] = perSec
+                    }, API.WebsocketTimeout).Wait();
+                }, canceller);
+            }
             Task listenForSignal = Utilities.RunCheckedTask(async () =>
             {
                 while (true)
@@ -306,14 +326,16 @@ public partial class TagDexExtension
                 }
             });
             await downloading;
-            if (File.Exists(outPath))
+            if (!refresh)
             {
-                File.Delete(outPath);
+                if (File.Exists(outPath))
+                {
+                    File.Delete(outPath);
+                }
+                File.Move(tempPath, outPath);
             }
-            File.Move(tempPath, outPath);
             await ws.SendJson(new JObject() { ["status"] = "parsing" }, API.WebsocketTimeout);
-            TagDexData.Unload(src.ID);
-            TagDexList list = TagDexData.EnsureLoaded(src.ID);
+            TagDexList list = TagDexData.Reload(src.ID);
             if (list is null)
             {
                 await ws.SendJson(new JObject() { ["error"] = "Downloaded, but the file could not be parsed. See server logs." }, API.WebsocketTimeout);
@@ -328,17 +350,23 @@ public partial class TagDexExtension
             }, API.WebsocketTimeout);
             return null;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
-            CleanupTemp(tempPath);
+            if (!refresh)
+            {
+                CleanupTemp(tempPath);
+            }
             await ws.SendJson(new JObject() { ["error"] = "Download cancelled." }, API.WebsocketTimeout);
             return null;
         }
         catch (Exception ex)
         {
-            CleanupTemp(tempPath);
-            Logs.Error($"[TagDex] Download of '{source}' failed: {ex.ReadableString()}");
-            await ws.SendJson(new JObject() { ["error"] = $"Download failed: {ex.Message}" }, API.WebsocketTimeout);
+            if (!refresh)
+            {
+                CleanupTemp(tempPath);
+                Logs.Error($"[TagDex] Download of '{source}' failed: {ex.ReadableString()}");
+            }
+            await ws.SendJson(new JObject() { ["error"] = refresh ? "Refresh failed. Retry to resume from the saved progress." : $"Download failed: {ex.Message}" }, API.WebsocketTimeout);
             return null;
         }
     }

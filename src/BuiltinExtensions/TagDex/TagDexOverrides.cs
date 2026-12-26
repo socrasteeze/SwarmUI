@@ -141,7 +141,7 @@ internal class TagDexOverrides
     }
 
     /// <summary>Keep the first minimum for each feature at its original position.</summary>
-    private static void KeepSmallestSizes(List<string> tags)
+    internal static void KeepSmallestSizes(List<string> tags)
     {
         Dictionary<string, (int Rank, int Index)> winners = new(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < tags.Count; i++)

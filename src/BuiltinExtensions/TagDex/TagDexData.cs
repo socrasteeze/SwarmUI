@@ -105,7 +105,7 @@ public static class TagDexData
     public static readonly TagDexSource[] Sources =
     [
         new("danbooru_character", TagDexKind.Character, "Danbooru Characters",
-            "https://huggingface.co/datasets/Laxhar/noob-wiki/resolve/main/danbooru_character.csv",
+            "https://danbooru.donmai.us/tags.json",
             "https://danbooru.donmai.us/posts?tags="),
         new("danbooru_artist", TagDexKind.Artist, "Danbooru Artists",
             "https://huggingface.co/datasets/Laxhar/noob-wiki/resolve/main/danbooru_artist.csv",
