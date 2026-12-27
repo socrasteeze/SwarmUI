@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 using ImageMagick;
 using SwarmUI.Accounts;
 using SwarmUI.Builtin_MobileEnhancementsExtension;
+using SwarmUI.Builtin_TagDexExtension;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Text2Image;
@@ -374,6 +375,7 @@ public static class T2IAPI
         }
         user_input.ApplySpecialLogic();
         long tagDexBatchSeed = user_input.GetTagDexBatchSeed();
+        user_input.TagDexNamedView = TagDexPromptTags.NamedPicks.Pin(user_input);
         images = user_input.Get(T2IParamTypes.Images, 1);
         (int runs, int batchSizeExpected) = PlanAspectBatch(user_input, images);
         if (runs != images)

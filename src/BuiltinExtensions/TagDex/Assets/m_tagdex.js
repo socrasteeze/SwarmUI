@@ -49,6 +49,7 @@ class MTagDexClass {
             MAutoComplete.prototype.enableFor = function (box, paramId, host = null) {
                 originalEnable.call(this, box, paramId, host);
                 box.addEventListener('focus', () => tagDexCore.ensureLoaded(), { once: true });
+                box.addEventListener('focus', () => tagDexCharacterLists.refresh());
             };
         }
         this.registerPrefix();
@@ -87,17 +88,8 @@ class MTagDexClass {
             return results;
         });
         mAutoComplete.registerAltPrefix('char', 'character');
-        let modes = (prefix) => {
-            let out = [];
-            for (let mode of ['favorite', 'random']) {
-                if (mode.startsWith((prefix || '').toLowerCase())) {
-                    out.push(mode);
-                }
-            }
-            return out;
-        };
-        mAutoComplete.registerPrefix('characters', 'Random female character with all her tags', modes);
-        mAutoComplete.registerPrefix('artists', 'Random artist tag', modes);
+        mAutoComplete.registerPrefix('characters', 'Pick a female character with all her tags', prefix => tagDexCharacterLists.modes(prefix, true, true));
+        mAutoComplete.registerPrefix('artists', 'Random artist tag', prefix => tagDexCharacterLists.modes(prefix, false, true));
     }
 
     /** Adds the dataset row to the More tab. Separate from install(): that one bails when MAutoComplete is absent,
@@ -160,7 +152,7 @@ class MTagDexClass {
         if (typeof mUI == 'undefined' || !mUI.registerNavTab) {
             return;
         }
-        mUI.registerNavTab('characters', 'Characters', '\u2726', panel => this.buildTab(panel), null);
+        mUI.registerNavTab('characters', 'Characters', '\u2726', panel => this.buildTab(panel), () => tagDexCharacterLists.refresh());
     }
 
     /** Builds the Characters tab: dataset + search + favorites controls, one page of cards, Prev/Next.
@@ -168,7 +160,7 @@ class MTagDexClass {
      * Deliberately paged rather than infinite-scrolled. A page is one bounded request (pageSize rows) and one
      * bounded DOM (pageSize cards), so the tab costs the same whether the dataset has 500 rows or 50,000 -
      * there is no way to scroll it into holding thousands of img elements. The panel DOM persists across tab
-     * switches (tabs build once), so returning to the tab re-shows the last page with zero requests. */
+     * switches (tabs build once). Returning to the tab checks for named-list changes. */
     buildTab(panel) {
         let wrap = mUI.el('div', 'm-tagdex-tab');
         let controls = mUI.el('div', 'm-tagdex-browse-controls');
@@ -201,6 +193,8 @@ class MTagDexClass {
         let results = mUI.el('div', 'm-tagdex-browse-results');
         filterRow.appendChild(this.buildViewToggle(results));
         wrap.appendChild(filterRow);
+        let listControls = mUI.el('div', 'tagdex-list-picker');
+        wrap.appendChild(listControls);
         wrap.appendChild(status);
         wrap.appendChild(results);
         let pager = mUI.el('div', 'm-tagdex-pager');
@@ -215,10 +209,9 @@ class MTagDexClass {
         pager.style.display = 'none';
         wrap.appendChild(pager);
         panel.appendChild(wrap);
-        let ctx = { 'sources': [], 'source': '', 'characterSource': '', 'customPresent': false, 'offset': 0, 'pageSize': 100, 'total': 0, 'token': 0, 'timer': null, 'favoritesOnly': true, 'sortBy': this.sortMode() };
+        let ctx = { 'sources': [], 'source': '', 'characterSource': '', 'customPresent': false, 'offset': 0, 'pageSize': 100, 'total': 0, 'token': 0, 'timer': null, 'favoritesOnly': true, 'listId': '', 'sortBy': this.sortMode() };
         let runSearch;
-        // The dataset a search actually runs against: All Characters searches the character dataset.
-        let datasetFor = () => ctx.source == MTagDexClass.AllSource ? ctx.characterSource : ctx.source;
+        let datasetFor = () => ctx.listId ? TagDexCharacterListsClass.Source : (ctx.source == MTagDexClass.AllSource ? ctx.characterSource : ctx.source);
         let render = (records, pinned) => {
             results.innerHTML = '';
             for (let i = 0; i < pinned.length; i++) {
@@ -226,7 +219,7 @@ class MTagDexClass {
             }
             let dataset = datasetFor();
             for (let i = 0; i < records.length; i++) {
-                results.appendChild(this.buildBrowseRow(records[i], dataset, () => runSearch()));
+                results.appendChild(this.buildBrowseRow(records[i], dataset, () => runSearch(), false, ctx.listId));
             }
             if (records.length == 0 && pinned.length == 0) {
                 results.appendChild(mUI.el('div', 'm-strip-empty', ctx.favoritesOnly ? 'No favorites.' : 'No matches.'));
@@ -244,17 +237,17 @@ class MTagDexClass {
             next.disabled = ctx.offset + ctx.pageSize >= ctx.total;
         };
         runSearch = () => {
-            let isAll = ctx.source == MTagDexClass.AllSource;
+            let token = ++ctx.token;
+            let isAll = ctx.source == MTagDexClass.AllSource && !ctx.listId;
             let dataset = datasetFor();
             // All Characters with no character dataset downloaded still lists your own characters.
             let customOnly = isAll && !dataset && ctx.customPresent;
-            if (!dataset && !customOnly) {
+            if ((!dataset && !customOnly) || (ctx.listId && !ctx.sources.some(item => item.id == dataset))) {
                 results.innerHTML = '';
-                status.textContent = 'No datasets.';
+                status.textContent = ctx.listId ? 'Danbooru characters are unavailable.' : 'No datasets.';
                 pager.style.display = 'none';
                 return;
             }
-            let token = ++ctx.token;
             status.textContent = 'Searching...';
             // All Characters pins your own characters above page one of the dataset. With the favorites filter
             // on, only the favorited ones - and new characters are favorited when they are created.
@@ -299,7 +292,8 @@ class MTagDexClass {
                 'offset': ctx.offset,
                 'limit': ctx.pageSize,
                 'withFolders': false,
-                'favoritesOnly': ctx.favoritesOnly
+                'favoritesOnly': ctx.favoritesOnly,
+                ...(ctx.listId ? { 'listId': ctx.listId } : {})
             }, response => {
                 data = response;
                 finish();
@@ -342,10 +336,20 @@ class MTagDexClass {
             clearTimeout(ctx.timer);
             ctx.timer = setTimeout(restart, 180);
         });
-        favorites.addEventListener('click', () => {
-            ctx.favoritesOnly = !ctx.favoritesOnly;
-            favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
-            restart();
+        tagDexCharacterLists.mount(listControls, favorites, {
+            simple: true,
+            favorites: ctx.favoritesOnly,
+            change: value => {
+                ctx.favoritesOnly = value == 'favorite';
+                ctx.listId = ctx.favoritesOnly ? '' : value;
+                favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
+                source.disabled = !!ctx.listId;
+                source.value = ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
+                syncSort();
+                restart();
+            },
+            insert: tag => this.insertListTag(tag),
+            edit: list => this.ensureCharacterEditor(() => tagDexCharacterEditor.editList(list, true))
         });
         let flip = (delta) => {
             ctx.offset = Math.max(0, ctx.offset + delta * ctx.pageSize);
@@ -378,7 +382,7 @@ class MTagDexClass {
                 }
                 let stillThere = keep && (ctx.source == MTagDexClass.AllSource || ctx.sources.some(item => item.id == ctx.source));
                 ctx.source = stillThere ? ctx.source : MTagDexClass.AllSource;
-                source.value = ctx.source;
+                source.value = ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
                 syncSort();
                 if (afterLoad) {
                     afterLoad();
@@ -455,40 +459,54 @@ class MTagDexClass {
         let results = mUI.el('div', 'm-tagdex-browse-results');
         filterRow.appendChild(this.buildViewToggle(results));
         content.appendChild(filterRow);
+        let listControls = mUI.el('div', 'tagdex-list-picker');
+        content.appendChild(listControls);
         content.appendChild(status);
         content.appendChild(results);
         let more = mUI.el('button', 'm-wide-button m-tagdex-more', 'Load More');
         more.style.display = 'none';
         content.appendChild(more);
-        mUI.openSheet(content);
+        let lifetime = new AbortController();
+        mUI.openSheet(content, () => lifetime.abort());
         // `shown` is how many rows are already on screen, and it is the offset the next request asks for.
         // Load More used to instead re-ask from offset 0 with a bigger limit, which the server caps at 250 - so
         // the sheet ran out after five taps and looked like the end of a 45,000-row dataset.
-        let ctx = { 'sources': [], 'source': '', 'pageSize': 100, 'shown': 0, 'token': 0, 'timer': null, 'total': 0, 'favoritesOnly': false, 'sortBy': this.sortMode() };
+        let ctx = { 'sources': [], 'source': '', 'pageSize': 100, 'shown': 0, 'token': 0, 'timer': null, 'total': 0, 'favoritesOnly': false, 'listId': '', 'sortBy': this.sortMode() };
+        let datasetFor = () => ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
+        let syncSort = () => {
+            let view = { 'sources': ctx.sources, 'source': datasetFor(), 'sortBy': ctx.sortBy };
+            this.syncSortOptions(sortSelect, view);
+            ctx.sortBy = view.sortBy;
+        };
         let runSearch = (append) => {
-            if (!ctx.source) {
+            if (lifetime.signal.aborted) {
+                return;
+            }
+            let token = ++ctx.token;
+            let dataset = datasetFor();
+            if (!dataset || (ctx.listId && !ctx.sources.some(item => item.id == dataset))) {
                 results.innerHTML = '';
-                status.textContent = 'No datasets.';
+                status.textContent = ctx.listId ? 'Danbooru characters are unavailable.' : 'No datasets.';
                 more.style.display = 'none';
                 return;
             }
             if (!append) {
                 ctx.shown = 0;
             }
-            let token = ++ctx.token;
             let offset = ctx.shown;
             status.textContent = 'Searching...';
             more.disabled = true;
             genericRequest('TagDexSearchEntries', {
-                'source': ctx.source,
+                'source': dataset,
                 'search': search.value.trim(),
                 'sortBy': ctx.sortBy || 'relevance',
                 'offset': offset,
                 'limit': ctx.pageSize,
                 'withFolders': false,
-                'favoritesOnly': ctx.favoritesOnly
+                'favoritesOnly': ctx.favoritesOnly,
+                ...(ctx.listId ? { 'listId': ctx.listId } : {})
             }, data => {
-                if (token != ctx.token) {
+                if (token != ctx.token || lifetime.signal.aborted) {
                     return;
                 }
                 more.disabled = false;
@@ -506,7 +524,7 @@ class MTagDexClass {
                 for (let i = 0; i < records.length; i++) {
                     // A favorite change reloads from the top rather than appending: the row that changed may no
                     // longer belong in the list at all, and appending onto a stale page would duplicate rows.
-                    results.appendChild(this.buildBrowseRow(records[i], ctx.source, () => runSearch(false), true));
+                    results.appendChild(this.buildBrowseRow(records[i], dataset, () => runSearch(false), true, ctx.listId));
                 }
                 ctx.shown = offset + records.length;
                 if (ctx.shown == 0) {
@@ -519,7 +537,7 @@ class MTagDexClass {
                 // ends it too, so a total that shrank under the sheet cannot leave a button that fetches nothing.
                 more.style.display = ctx.shown < ctx.total && records.length > 0 ? '' : 'none';
             }, 0, error => {
-                if (token != ctx.token) {
+                if (token != ctx.token || lifetime.signal.aborted) {
                     return;
                 }
                 more.disabled = false;
@@ -533,7 +551,7 @@ class MTagDexClass {
         };
         source.addEventListener('change', () => {
             ctx.source = source.value;
-            this.syncSortOptions(sortSelect, ctx);
+            syncSort();
             runSearch(false);
         });
         sortSelect.addEventListener('change', () => {
@@ -545,13 +563,28 @@ class MTagDexClass {
             clearTimeout(ctx.timer);
             ctx.timer = setTimeout(() => runSearch(false), 180);
         });
-        favorites.addEventListener('click', () => {
-            ctx.favoritesOnly = !ctx.favoritesOnly;
-            favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
-            runSearch(false);
+        tagDexCharacterLists.mount(listControls, favorites, {
+            simple: true,
+            favorites: ctx.favoritesOnly,
+            change: value => {
+                ctx.favoritesOnly = value == 'favorite';
+                ctx.listId = ctx.favoritesOnly ? '' : value;
+                favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
+                source.disabled = !!ctx.listId;
+                source.value = datasetFor();
+                syncSort();
+                runSearch(false);
+            },
+            insert: tag => this.insertListTag(tag),
+            edit: list => this.ensureCharacterEditor(() => tagDexCharacterEditor.editList(list, true)),
+            signal: lifetime.signal
         });
+        tagDexCharacterLists.refresh();
         more.addEventListener('click', () => runSearch(true));
         this.fetchSources((sources, prefs) => {
+            if (lifetime.signal.aborted) {
+                return;
+            }
             ctx.sources = sources.filter(item => item.present);
             source.innerHTML = '';
             for (let i = 0; i < ctx.sources.length; i++) {
@@ -562,10 +595,16 @@ class MTagDexClass {
             }
             let preferred = prefs && prefs.active_sources ? prefs.active_sources.find(id => ctx.sources.some(item => item.id == id)) : '';
             ctx.source = preferred || (ctx.sources.length > 0 ? ctx.sources[0].id : '');
-            source.value = ctx.source;
-            this.syncSortOptions(sortSelect, ctx);
+            source.value = datasetFor();
+            syncSort();
             runSearch(false);
         });
+    }
+
+    /** Inserts the selected list token at the Create prompt's remembered caret. */
+    insertListTag(tag) {
+        mCreate.insertIntoPrompt(tag);
+        mUI.note('Added character list to the prompt.');
     }
 
     /** Sort modes offered on the compact surfaces, mirroring the genpage tab's dropdown so the same dataset
@@ -712,7 +751,7 @@ class MTagDexClass {
 
     /** Builds one browse result. The main action inserts the trigger plus every core tag at the Create prompt's
      * remembered caret; the separate star keeps favorite changes from also modifying the prompt. */
-    buildBrowseRow(record, source, onChanged, inSheet = false) {
+    buildBrowseRow(record, source, onChanged, inSheet = false, listId = '') {
         let row = mUI.el('div', record.custom ? 'm-tagdex-card m-tagdex-custom-card' : 'm-tagdex-card');
         let main = mUI.el('button', 'm-tagdex-card-main');
         main.setAttribute('aria-label', `Add ${record.display || record.name}`);
@@ -731,6 +770,10 @@ class MTagDexClass {
             textWrap.appendChild(mUI.el('span', 'm-tagdex-card-sub', record.copyright_display));
         }
         textWrap.appendChild(mUI.el('span', 'm-tagdex-card-count', record.custom ? 'Your character' : `${largeCountStringify(record.count)} posts`));
+        let named = source == TagDexCharacterListsClass.Source ? tagDexCharacterLists.current() : null;
+        if (listId && named?.lists.find(list => list.id == listId)?.ineligible?.includes(record.name)) {
+            textWrap.appendChild(mUI.el('span', 'm-tagdex-card-count', 'Ineligible for list prompts'));
+        }
         main.appendChild(textWrap);
         let insert = (text, note) => {
             if (typeof mCreate == 'undefined' || typeof mCreate.insertIntoPrompt != 'function') {
@@ -816,6 +859,13 @@ class MTagDexClass {
             });
         });
         row.appendChild(favorite);
+        if (named?.canEdit && named.lists.length) {
+            row.classList.add('m-tagdex-card-with-lists');
+            let lists = mUI.el('button', 'm-tagdex-action m-tagdex-card-lists', 'Lists');
+            lists.setAttribute('aria-label', `Lists for ${name}`);
+            lists.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.characterLists(record, true)));
+            row.appendChild(lists);
+        }
         return row;
     }
 

@@ -4,6 +4,7 @@ using SwarmUI.Accounts;
 using SwarmUI.Core;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
+using System.Collections.Frozen;
 using System.IO;
 using System.Net.WebSockets;
 
@@ -153,8 +154,27 @@ public partial class TagDexExtension
         [API.APIParameter("How many results to skip.")] int offset = 0,
         [API.APIParameter("How many results to return, capped at 250.")] int limit = 100,
         [API.APIParameter("Whether to include the copyright folder list in the response.")] bool withFolders = false,
-        [API.APIParameter("Whether to return only the caller's favorites.")] bool favoritesOnly = false)
+        [API.APIParameter("Whether to return only the caller's favorites.")] bool favoritesOnly = false,
+        [API.APIParameter("Optional operator character-list ID. Requires Danbooru characters and excludes favorites-only.")] string listId = "")
     {
+        TagDexCharacterLists.CharacterList namedList = null;
+        if (!string.IsNullOrEmpty(listId))
+        {
+            if (favoritesOnly || source != TagDexCharacterLists.Source)
+            {
+                return TagDexCharacterLists.Error("invalid_list", "Character-list filtering requires Danbooru characters and cannot be combined with Favorites.");
+            }
+            if (!TagDexCharacterLists.IsOperator(session))
+            {
+                return TagDexCharacterLists.Error("read_only", "Character lists are available only to the local operator.");
+            }
+            (TagDexCharacterLists.Snapshot view, _) = TagDexCharacterLists.State(session.User, !Program.IsSpokeMode);
+            namedList = view?.Lists.FirstOrDefault(row => row.Id == listId);
+            if (namedList is null)
+            {
+                return TagDexCharacterLists.Error("unknown_list", "That character list is unavailable.");
+            }
+        }
         TagDexList list = TagDexData.EnsureLoaded(source);
         if (list is null)
         {
@@ -168,6 +188,11 @@ public partial class TagDexExtension
         TagDexQuery query = TagDexSearch.BuildQuery(search, copyright, hairColor, hairLength, eyeColor, gender, floor);
         query.FavoritesOnly = favoritesOnly;
         query.FavoriteNames = favoriteNames;
+        if (namedList is not null)
+        {
+            query.ListMembers = namedList.Members.ToFrozenSet(StringComparer.Ordinal);
+            query.MinCount = 0;
+        }
         long start = Environment.TickCount64;
         TagDexResults results = TagDexSearch.Run(list, query, sortBy, sortReverse, offset, limit);
         JArray array = [];

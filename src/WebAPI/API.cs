@@ -2,6 +2,7 @@ using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
@@ -78,6 +79,7 @@ public class API
         }
         try
         {
+            string path = context.Request.Path.ToString().ToLowerFast().After("/api/");
             JObject input;
             // TODO: Receive limits should be low for unaunthenticated sessions, higher for authenticated ones.
             if (context.WebSockets.IsWebSocketRequest)
@@ -100,7 +102,16 @@ public class API
                 }
                 byte[] rawData = new byte[(int)context.Request.ContentLength.Value];
                 await context.Request.Body.ReadExactlyAsync(rawData, 0, rawData.Length);
-                input = JObject.Parse(Encoding.UTF8.GetString(rawData));
+                string body = Encoding.UTF8.GetString(rawData);
+                if (path is "tagdexcreatecharacterlist" or "tagdexupdatecharacterlist" or "tagdexsetcharacterlistmember")
+                {
+                    // Named labels and member names are exact text, including strings that resemble ISO dates.
+                    input = JsonConvert.DeserializeObject<JObject>(body, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None });
+                }
+                else
+                {
+                    input = JObject.Parse(body);
+                }
             }
             else
             {
@@ -113,7 +124,6 @@ public class API
                 await Error("Request input parsed to null", "basic_api", "null input");
                 return;
             }
-            string path = context.Request.Path.ToString().ToLowerFast().After("/api/");
             if (!SessionlessRoutes.Contains(path))
             {
                 if (!input.TryGetValue("session_id", out JToken session_id))

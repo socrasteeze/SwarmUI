@@ -52,6 +52,7 @@ class TagDexPromptHookClass {
             PromptTabCompleteClass.prototype.enableFor = function (box) {
                 originalEnable.call(this, box);
                 box.addEventListener('focus', () => tagDexCore.ensureLoaded(), { once: true });
+                box.addEventListener('focus', () => tagDexCharacterLists.refresh());
             };
         }
         this.registerPrefix();
@@ -95,17 +96,12 @@ class TagDexPromptHookClass {
         };
         promptTabComplete.registerPrefix('character', 'Insert a booru character or artist trigger tag', completer);
         promptTabComplete.registerAltPrefix('char', 'character');
-        let modes = (prefix) => {
-            let out = [];
-            for (let mode of ['favorite', 'random']) {
-                if (mode.startsWith((prefix || '').toLowerCase())) {
-                    out.push(mode);
-                }
-            }
+        let modes = (prefix, characters) => {
+            let out = tagDexCharacterLists.modes(prefix, characters, false);
             return out.length ? out : ['\nUse "favorite" (your starred entries, random if none) or "random".'];
         };
-        promptTabComplete.registerPrefix('characters', 'Insert a random female character with all her tags', modes);
-        promptTabComplete.registerPrefix('artists', 'Insert a random artist tag', modes);
+        promptTabComplete.registerPrefix('characters', 'Pick a female character with all her tags', prefix => modes(prefix, true));
+        promptTabComplete.registerPrefix('artists', 'Insert a random artist tag', prefix => modes(prefix, false));
     }
 }
 

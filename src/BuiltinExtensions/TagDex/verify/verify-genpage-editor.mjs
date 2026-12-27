@@ -9,7 +9,7 @@
  *    switches to My Characters, clears the search and requeries.
  * 4. Delete asks first, calls the delete route, and requeries.
  *
- * Real tagdex_tab.js, tagdex_editor.js, util.js, Characters.html and tagdex.css; the server and the core browser are stubbed.
+ * Real TagDex assets, util.js and Characters.html. The server and core browser are stubbed.
  *
  * Run from the repo root:
  *     node src/BuiltinExtensions/TagDex/verify/verify-genpage-editor.mjs
@@ -43,7 +43,6 @@ try {
         window.largeCountStringify = value => `${value}`;
         window.showError = message => { window.__err = message; };
         window.permissions = { hasPermission: () => true };
-        window.tagDexCore = { prefs: {}, status: 'ready', shards: [], ensureLoaded: () => {} };
         window.coreModelMap = { 'LoRA': ['folder/ariarob.safetensors', 'Style/ARIA_style'] };
         window.__sources = [
             { id: 'danbooru_character', label: 'Danbooru Characters', kind: 'character', present: true, rows: 5, total_rows: 5 },
@@ -66,6 +65,7 @@ try {
             }
         };
     });
+    await page.addScriptTag({ path: `${TAGDEX}/Assets/tagdex_core.js` });
     await page.addScriptTag({ path: `${TAGDEX}/Assets/tagdex_editor.js` });
     await page.addScriptTag({ path: `${TAGDEX}/Assets/tagdex_tab.js` });
     await page.evaluate(() => {
@@ -107,8 +107,8 @@ try {
         described.customHtml.includes('Your character') && !described.customHtml.includes('posts') && described.customDisplay == 'Aria Two', described.customHtml);
     check('a custom card menu swaps Booru and Character Tag for Edit and Delete',
         described.customLabels.join('|') == 'Insert Trigger|Insert All Tags|Generate Reference|Use Current Image|Edit Character|Delete Character', described.customLabels.join('|'));
-    check('a dataset card menu is unchanged',
-        described.normalLabels.join('|') == 'Insert Trigger|Insert All Tags|Insert Character Tag|Generate Reference|Use Current Image|Open on Booru'
+    check('a dataset card keeps its edit and insert actions',
+        described.normalLabels.join('|') == 'Insert Trigger|Insert All Tags|Insert Character Tag|Generate Reference|Use Current Image|Edit tags|Open on Booru'
         && described.normalHtml.includes('103500 posts'), described.normalLabels.join('|'));
     check('a card click inserts my tags, the LoRA tag and the LoRA tags', described.allTags == '1girl, silver hair, <lora:folder/ariarob:0.8>, ariarobzzz', described.allTags);
 
@@ -186,12 +186,59 @@ try {
         tagDexTab.editCharacter({ name: 'Aria Two', series: 'Zenless', tags: '1girl', loras: [{ name: 'a/b', weight: 0.5, tags: 't' }] });
     });
     const edit = await page.evaluate(() => {
-        let d = document.querySelector('dialog.tagdex-editor-dialog');
+        let d = document.querySelector('dialog.tagdex-editor-dialog[open]');
         let row = d.querySelector('.tagdex-editor-lora');
         return { title: d.querySelector('h3').textContent, name: d.querySelector('.tagdex-editor-field input').value,
             weight: row.querySelector('.tagdex-editor-lora-weight').value, del: !!d.querySelector('.tagdex-editor-delete') };
     });
     check('Edit loads the record and offers Delete', edit.title == 'Edit Character' && edit.name == 'Aria Two' && edit.weight == '0.5' && edit.del, JSON.stringify(edit));
+
+    // ---- Named lists use the same filter, cards and editor on Genpage ----
+    let named = await page.evaluate(async () => {
+        document.querySelector('dialog.tagdex-editor-dialog[open]').close();
+        window.session_id = 'fixture-session';
+        let id = '00000000-0000-4000-8000-000000000001';
+        let request = null;
+        let list = { id, slug: 'rain', label: '<b>Rain</b>', members: [], eligibleCount: 0, unavailable: [], ineligible: [] };
+        let snapshot = { schema: 1, complete: true, revision: 'base', canEdit: true, stale: false, lists: [list] };
+        window.sendJsonToServer = (route, data, callback) => {
+            if (route == 'API/TagDexSetCharacterListMember') {
+                request = data;
+                snapshot = { ...snapshot, revision: 'saved', lists: [{ ...list, members: [data.name], eligibleCount: 1 }] };
+            }
+            callback(200, snapshot);
+        };
+        tagDexTab.browser.navigate = () => {};
+        await tagDexCharacterLists.refresh();
+        let filter = document.querySelector('.tagdex-list-filter');
+        let literalLabel = filter.options[2].textContent.includes('<b>Rain</b>');
+        filter.value = id;
+        filter.dispatchEvent(new Event('change'));
+        let query;
+        let original = window.genericRequest;
+        window.genericRequest = (route, data, callback, ...args) => {
+            if (route == 'TagDexSearchEntries') {
+                query = data;
+                callback({ results: [], total: 0, took_ms: 0 });
+            }
+            else {
+                original(route, data, callback, ...args);
+            }
+        };
+        await new Promise(resolve => tagDexTab.listEntries('', false, resolve, 0));
+        let record = { name: 'fixture_subject_(variant)', display: 'Fixture Subject', trigger: 'fixture subject', count: 9, kind: 'character' };
+        tagDexTab.describe({ data: record }).buttons.find(button => button.label == 'Lists').onclick();
+        document.querySelector('dialog[open] .tagdex-list-checklist input').click();
+        await Promise.resolve();
+        let completion = tagDexCharacterLists.modes('ra', true, false).find(option => option.raw);
+        return { id, literalLabel, query, request, completion };
+    });
+    check('a named filter keeps its label literal and searches Danbooru by ID', named.literalLabel && named.query?.listId == named.id
+        && named.query.source == 'danbooru_character' && named.query.favoritesOnly === false);
+    check('the Lists card checklist uses UUID, explicit Boolean and expected revision', named.request?.id == named.id
+        && named.request.name == 'fixture_subject_(variant)' && named.request.present === true && named.request.revision == 'base');
+    check('named autocomplete inserts the slug and escapes the display label', named.completion?.name == '<characters:rain>'
+        && named.completion.clean_html.includes('&lt;b&gt;Rain&lt;/b&gt;'));
 }
 finally {
     await browser.close();

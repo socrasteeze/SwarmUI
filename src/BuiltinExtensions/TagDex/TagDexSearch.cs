@@ -31,6 +31,9 @@ public struct TagDexQuery
 
     /// <summary>The caller's favorited names for the active source. Empty when no favorites exist.</summary>
     public HashSet<string> FavoriteNames;
+
+    /// <summary>Exact member names for an optional named-list filter.</summary>
+    public IReadOnlySet<string> ListMembers;
 }
 
 /// <summary>The result of one search: a page of entry indices plus the unpaged total.</summary>
@@ -76,6 +79,10 @@ public static class TagDexSearch
                 continue;
             }
             if (query.FavoritesOnly && (query.FavoriteNames is null || !query.FavoriteNames.Contains(entry.Name)))
+            {
+                continue;
+            }
+            if (query.ListMembers is not null && !query.ListMembers.Contains(entry.Name))
             {
                 continue;
             }

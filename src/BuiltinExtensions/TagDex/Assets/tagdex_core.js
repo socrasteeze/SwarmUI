@@ -466,3 +466,271 @@ class TagDexCoreClass {
 }
 
 tagDexCore = new TagDexCoreClass();
+
+/** Session-scoped named character lists shared by both pickers and prompt completers. */
+class TagDexCharacterListsClass {
+    /** The only dataset named lists accept. */
+    static Source = 'danbooru_character';
+
+    constructor() {
+        this.session = null;
+        this.snapshot = null;
+        this.pendingRead = null;
+        this.pendingWrite = null;
+        this.events = new EventTarget();
+    }
+
+    /** Drops cached data and in-flight work when the session changes or the page is left. */
+    reset(session) {
+        this.session = session;
+        this.pendingRead = null;
+        this.pendingWrite = null;
+        this.publish(null);
+    }
+
+    /** Guards lookups and responses against the current session, including reauthentication. */
+    scope() {
+        let session = typeof session_id == 'undefined' ? null : session_id;
+        if (this.session != session) {
+            this.reset(session);
+        }
+        return session;
+    }
+
+    /** Returns only the current session's snapshot. */
+    current() {
+        this.scope();
+        return this.snapshot;
+    }
+
+    /** Updates listeners only when the snapshot or the picker annotations change. */
+    publish(snapshot) {
+        let previous = this.snapshot;
+        this.snapshot = snapshot;
+        if (previous?.revision != snapshot?.revision || previous?.complete != snapshot?.complete
+            || previous?.canEdit != snapshot?.canEdit || previous?.stale != snapshot?.stale
+            || snapshot?.lists.some((list, i) => list.eligibleCount != previous?.lists[i]?.eligibleCount
+                || JSON.stringify(list.unavailable) != JSON.stringify(previous?.lists[i]?.unavailable)
+                || JSON.stringify(list.ineligible) != JSON.stringify(previous?.lists[i]?.ineligible))) {
+            this.events.dispatchEvent(new Event('change'));
+        }
+    }
+
+    /** Keeps typed API errors and prevents the generic wrapper from replaying edits after reauthentication. */
+    request(route, payload, session) {
+        return new Promise(resolve => {
+            sendJsonToServer(`API/${route}`, { ...payload, session_id: session }, (status, data) => resolve(data), () => resolve(null), 10000);
+        }).catch(() => null);
+    }
+
+    /** Checks the picker envelope before publishing it. */
+    isSnapshot(data) {
+        return data?.schema === 1 && typeof data.complete == 'boolean' && typeof data.canEdit == 'boolean'
+            && typeof data.stale == 'boolean' && Array.isArray(data.lists)
+            && (data.complete ? typeof data.revision == 'string' && data.revision.length > 0 : data.revision === null && data.lists.length == 0)
+            && data.lists.every(list => list && typeof list.id == 'string' && typeof list.label == 'string'
+                && typeof list.slug == 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(list.slug)
+                && Number.isSafeInteger(list.eligibleCount) && Array.isArray(list.members)
+                && Array.isArray(list.unavailable) && Array.isArray(list.ineligible));
+    }
+
+    /** Refreshes at most once in flight, and retains the last successful read during a network failure. */
+    refresh() {
+        let session = this.scope();
+        if (!session || this.pendingWrite) {
+            return Promise.resolve(this.snapshot);
+        }
+        if (this.pendingRead) {
+            return this.pendingRead;
+        }
+        let read = this.request('TagDexGetCharacterLists', {}, session).then(data => {
+            if (session != this.scope() || this.pendingRead != read) {
+                return null;
+            }
+            this.pendingRead = null;
+            if (this.isSnapshot(data)) {
+                this.publish(data);
+                return data;
+            }
+            if (data?.error_id == 'invalid_session_id') {
+                this.reset(session);
+                getSession();
+            }
+            else if (this.snapshot) {
+                this.publish({ ...this.snapshot, stale: true });
+            }
+            return null;
+        });
+        this.pendingRead = read;
+        return read;
+    }
+
+    /** Commits one desired state. After an uncertain result, reads back once and only reports success if applied. */
+    async write(route, payload, expected, applied) {
+        let session = this.scope();
+        if (!session || !this.snapshot?.canEdit) {
+            return 'Character lists are read-only.';
+        }
+        if (this.pendingWrite) {
+            return 'Another list edit is in progress.';
+        }
+        this.pendingRead = null;
+        let write = this.request(route, { ...payload, revision: expected }, session);
+        this.pendingWrite = write;
+        let data = await write;
+        if (session != this.scope() || this.pendingWrite != write) {
+            return 'Session changed. Reopen the list.';
+        }
+        this.pendingWrite = null;
+        if (data?.complete && this.isSnapshot(data)) {
+            this.publish(data);
+            this.refresh();
+            return '';
+        }
+        if (data?.error_id == 'invalid_session_id') {
+            this.reset(session);
+            getSession();
+            return 'Session changed. Reopen the list.';
+        }
+        if (!data?.error || data.error_id == 'stale_revision' || data.error_id == 'offline') {
+            let latest = await this.refresh();
+            if (latest?.complete && applied(latest.lists.find(list => list.id == payload.id))) {
+                return '';
+            }
+            if (latest?.revision != null && latest.revision != expected) {
+                return 'The lists changed. Reopen the editor to review the latest state.';
+            }
+            return data?.error || 'Could not confirm the list edit.';
+        }
+        return data.error || 'Could not save the list edit.';
+    }
+
+    /** Autocomplete stays local. Named options carry display labels and insert only the prompt token. */
+    modes(prefix, characters, simple) {
+        let query = (prefix || '').toLowerCase();
+        let modes = characters ? ['favorite', 'random', 'favorites'] : ['favorite', 'random'];
+        let matches = modes.filter(mode => mode.startsWith(query));
+        if (characters) {
+            for (let list of this.current()?.lists || []) {
+                if (!list.slug.startsWith(query)) {
+                    continue;
+                }
+                let label = `${list.slug} · ${list.label}`;
+                let option = { raw: true, name: `<characters:${list.slug}>` };
+                if (simple) {
+                    option.clean = label;
+                }
+                else {
+                    option.clean_html = escapeHtmlNoBr(label);
+                }
+                matches.push(option);
+                if (matches.length >= 25) {
+                    break;
+                }
+            }
+        }
+        return matches;
+    }
+
+    /** Shows the exact prompt slug and the number of members eligible for generation. */
+    listLabel(list) {
+        return `${list.label} (${list.slug}) · ${list.eligibleCount}/${list.members.length}`;
+    }
+
+    /** Builds the list filter and actions. An older server or a non-operator keeps the existing Favorites toggle. */
+    mount(host, fallback, { simple, favorites, change, insert, edit, signal }) {
+        let makeButton = (label, action) => {
+            let button = document.createElement('button');
+            button.type = 'button';
+            button.className = simple ? 'm-tagdex-action' : 'basic-button';
+            button.textContent = label;
+            button.addEventListener('click', action);
+            return button;
+        };
+        let row = document.createElement('div');
+        row.className = 'tagdex-list-controls';
+        let select = document.createElement('select');
+        select.className = simple ? 'tagdex-list-filter' : 'tagdex-list-filter tagdex-select auto-dropdown';
+        select.setAttribute('aria-label', 'Character List');
+        let note = document.createElement('div');
+        note.className = 'tagdex-list-notice';
+        note.setAttribute('role', 'status');
+        let value = favorites ? 'favorite' : '';
+        let displayedRevision;
+        let displayedIneligible;
+        let displayedCardEditing = false;
+        let list = () => this.current()?.lists.find(item => item.id == value);
+        let add = makeButton('New', () => edit(null));
+        add.setAttribute('aria-label', 'New Character List');
+        let manage = makeButton('Manage', () => edit(list()));
+        manage.setAttribute('aria-label', 'Manage Character List');
+        let prompt = makeButton('Insert', () => {
+            let active = list();
+            if (active) {
+                insert(`<characters:${active.slug}>`);
+            }
+        });
+        prompt.setAttribute('aria-label', 'Insert Character List Prompt Tag');
+        let choose = valueToSelect => {
+            value = select.value = valueToSelect;
+            prompt.disabled = manage.disabled = !list();
+            change(value);
+        };
+        let render = () => {
+            let data = this.current();
+            let editing = data?.canEdit == true;
+            let cardEditing = editing && data.lists.length > 0;
+            let visible = editing || data?.complete || data?.stale;
+            host.hidden = !visible;
+            fallback.hidden = !!visible;
+            host.classList.toggle('tagdex-list-read-only', !editing);
+            add.hidden = manage.hidden = !editing;
+            note.textContent = data?.stale ? (data.complete ? 'Showing the last available lists.' : 'Character lists have not synced.') : '';
+            let options = [new Option('All', ''), new Option('Favorites', 'favorite')];
+            for (let item of data?.lists || []) {
+                options.push(new Option(this.listLabel(item), item.id));
+            }
+            select.replaceChildren(...options);
+            let active = list();
+            let ineligible = active?.ineligible?.join('\n');
+            if (value && value != 'favorite' && !active) {
+                choose('');
+            }
+            else {
+                select.value = value;
+                prompt.disabled = manage.disabled = !active;
+                if ((active && (displayedRevision != data.revision || displayedIneligible != ineligible)) || displayedCardEditing != cardEditing) {
+                    change(value);
+                }
+            }
+            displayedRevision = data?.revision;
+            displayedIneligible = ineligible;
+            displayedCardEditing = cardEditing;
+        };
+        row.append(select, add, manage, prompt);
+        host.append(row, note);
+        select.addEventListener('change', () => choose(select.value));
+        fallback.addEventListener('click', () => choose(value == 'favorite' ? '' : 'favorite'));
+        this.events.addEventListener('change', render, { signal });
+        render();
+        return { choose };
+    }
+}
+
+let tagDexCharacterLists = new TagDexCharacterListsClass();
+if (typeof getSession == 'function') {
+    let getSwarmSession = getSession;
+    getSession = callback => getSwarmSession(() => {
+        if (tagDexCharacterLists.session != session_id) {
+            tagDexCharacterLists.refresh();
+        }
+        callback?.();
+    });
+}
+window.addEventListener('focus', () => tagDexCharacterLists.refresh());
+window.addEventListener('pagehide', () => tagDexCharacterLists.reset(null));
+window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+        tagDexCharacterLists.refresh();
+    }
+});

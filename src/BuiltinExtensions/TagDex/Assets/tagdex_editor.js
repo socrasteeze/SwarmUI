@@ -17,20 +17,25 @@ class TagDexCharacterEditorClass {
     }
 
     /** Opens content as a Genpage modal or /simple sheet. */
-    open(title, content, simple) {
+    open(title, content, simple, onClose = null) {
         let root = document.createElement('div');
         root.className = 'tagdex-editor';
         let heading = document.createElement('h3');
         heading.textContent = title;
         root.append(heading, content);
         if (simple && typeof mUI != 'undefined') {
-            return { root: root, close: mUI.openSheet(root) };
+            root.setAttribute('aria-label', title);
+            return { root: root, close: mUI.openSheet(root, onClose) };
         }
         let dialog = document.createElement('dialog');
         dialog.className = 'tagdex-editor-dialog';
+        dialog.setAttribute('aria-label', title);
         dialog.appendChild(root);
         document.body.appendChild(dialog);
-        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            onClose?.();
+        }, { once: true });
         dialog.showModal();
         return { root: root, close: () => dialog.close() };
     }
@@ -42,6 +47,201 @@ class TagDexCharacterEditorClass {
         button.textContent = label;
         button.addEventListener('click', callback);
         return button;
+    }
+
+    /** Opens a named-list editor scoped to the session that opened it. */
+    openListEditor(title, form, simple) {
+        let session = tagDexCharacterLists.scope();
+        let closeOnSessionChange = () => {
+            if (session != tagDexCharacterLists.session || !tagDexCharacterLists.snapshot?.canEdit) {
+                opened.close();
+            }
+        };
+        let opened = this.open(title, form, simple, () => tagDexCharacterLists.events.removeEventListener('change', closeOnSessionChange));
+        tagDexCharacterLists.events.addEventListener('change', closeOnSessionChange);
+        return opened;
+    }
+
+    /** Creates a UUIDv4. getRandomValues also works on an HTTP hub origin. */
+    newListId() {
+        let bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        let hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+
+    /** Creates a list, or changes its prompt slug and label and removes unavailable members. */
+    editList(selected, simple) {
+        let snapshot = tagDexCharacterLists.current();
+        if (!snapshot?.canEdit) {
+            return;
+        }
+        let list = snapshot.lists.find(item => item.id == selected?.id);
+        if (selected && !list) {
+            return;
+        }
+        let id = list?.id || this.newListId();
+        let revision = snapshot.revision;
+        let form = document.createElement('form');
+        form.className = 'tagdex-editor-form tagdex-list-editor';
+        let label = document.createElement('input');
+        label.required = true;
+        label.value = list?.label || '';
+        let slug = document.createElement('input');
+        slug.required = true;
+        slug.autocapitalize = 'none';
+        slug.spellcheck = false;
+        slug.value = list?.slug || '';
+        form.append(this.field('List label', label), this.field('Prompt slug', slug));
+
+        let preview = document.createElement('div');
+        preview.className = 'tagdex-list-preview';
+        preview.setAttribute('aria-live', 'polite');
+        let normalizeSlug = () => slug.value.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '').replace(/[A-Z]/g, ch => ch.toLowerCase());
+        let refreshPreview = () => {
+            let next = normalizeSlug();
+            if (!/^[a-z][a-z0-9_-]{0,31}$/.test(next)) {
+                preview.textContent = 'Use 1–32 letters, digits, underscores or hyphens. Start with a letter.';
+            }
+            else if (list && next != list.slug) {
+                preview.textContent = `Rename <characters:${list.slug}> to <characters:${next}>. Reusing the old slug can redirect saved prompts.`;
+            }
+            else {
+                preview.textContent = `<characters:${next}>`;
+            }
+        };
+        slug.addEventListener('input', refreshPreview);
+        refreshPreview();
+        form.appendChild(preview);
+
+        let issues = document.createElement('div');
+        issues.className = 'tagdex-editor-stack';
+        let error = document.createElement('div');
+        error.className = 'tagdex-editor-error';
+        error.setAttribute('role', 'alert');
+        let actions = document.createElement('div');
+        actions.className = 'tagdex-editor-actions';
+        let save = document.createElement('button');
+        save.type = 'submit';
+        save.className = 'basic-button';
+        save.textContent = 'Save';
+        let close = this.action('Close', () => opened.close());
+        close.className = 'basic-button';
+        actions.append(close, save);
+        form.append(issues, error, actions);
+
+        let renderIssues = () => {
+            issues.replaceChildren();
+            if (!list) {
+                return;
+            }
+            let counts = document.createElement('div');
+            counts.textContent = `${list.eligibleCount} of ${list.members.length} eligible`;
+            issues.appendChild(counts);
+            for (let [names, state] of [[list.unavailable || [], 'Unavailable'], [list.ineligible || [], 'Ineligible']]) {
+                for (let name of names) {
+                    let row = document.createElement('div');
+                    row.className = 'tagdex-list-member';
+                    let text = document.createElement('span');
+                    text.textContent = `${name} · ${state}`;
+                    let remove = this.action('Remove', async () => {
+                        if (save.disabled) {
+                            return;
+                        }
+                        remove.disabled = save.disabled = true;
+                        error.textContent = await tagDexCharacterLists.write('TagDexSetCharacterListMember', { id, name, present: false }, revision,
+                            current => current && !current.members.includes(name));
+                        remove.disabled = save.disabled = false;
+                        if (!error.textContent) {
+                            let latest = tagDexCharacterLists.current();
+                            let updated = latest?.lists.find(item => item.id == id);
+                            if (!updated || updated.label != list.label || updated.slug != list.slug) {
+                                error.textContent = 'The list changed. Reopen the editor to review the latest state.';
+                                save.disabled = true;
+                                return;
+                            }
+                            revision = latest.revision;
+                            list = updated;
+                            renderIssues();
+                            close.focus();
+                        }
+                    });
+                    remove.className = 'basic-button';
+                    remove.setAttribute('aria-label', `Remove ${name}`);
+                    row.append(text, remove);
+                    issues.appendChild(row);
+                }
+            }
+        };
+        renderIssues();
+        let opened = this.openListEditor(list ? `Manage ${list.label}` : 'New Character List', form, simple);
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (save.disabled) {
+                return;
+            }
+            save.disabled = true;
+            let body = { id, slug: normalizeSlug(), label: label.value.trim() };
+            let route = list ? 'TagDexUpdateCharacterList' : 'TagDexCreateCharacterList';
+            error.textContent = await tagDexCharacterLists.write(route, body, revision,
+                current => current?.slug == body.slug && current.label == body.label);
+            if (!error.textContent) {
+                opened.close();
+            }
+            save.disabled = false;
+        });
+    }
+
+    /** Toggles one character's membership with explicit state for each list. */
+    characterLists(record, simple) {
+        let snapshot = tagDexCharacterLists.current();
+        if (!snapshot?.canEdit || !snapshot.lists.length) {
+            return;
+        }
+        let name = record.name;
+        let form = document.createElement('div');
+        form.className = 'tagdex-editor-form tagdex-list-editor';
+        let fieldset = document.createElement('fieldset');
+        fieldset.className = 'tagdex-list-checklist';
+        let checks = new Map();
+        let error = document.createElement('div');
+        error.className = 'tagdex-editor-error';
+        error.setAttribute('role', 'alert');
+        for (let list of snapshot.lists) {
+            let row = document.createElement('label');
+            row.className = 'tagdex-list-member';
+            let check = document.createElement('input');
+            check.type = 'checkbox';
+            check.checked = list.members.includes(name);
+            let label = document.createElement('span');
+            label.textContent = tagDexCharacterLists.listLabel(list);
+            checks.set(list.id, { check, label });
+            let handleChange = async () => {
+                let present = check.checked;
+                fieldset.disabled = true;
+                error.textContent = await tagDexCharacterLists.write('TagDexSetCharacterListMember', { id: list.id, name, present }, snapshot.revision,
+                    current => current && current.members.includes(name) == present);
+                snapshot = tagDexCharacterLists.current();
+                for (let [id, control] of checks) {
+                    let current = snapshot?.lists.find(item => item.id == id);
+                    control.check.disabled = !current;
+                    control.check.checked = current?.members.includes(name) == true;
+                    if (current) {
+                        control.label.textContent = tagDexCharacterLists.listLabel(current);
+                    }
+                }
+                fieldset.disabled = false;
+                check.focus();
+            };
+            check.addEventListener('change', handleChange);
+            row.append(check, label);
+            fieldset.appendChild(row);
+        }
+        let close = this.action('Close', () => opened.close());
+        close.className = 'basic-button';
+        form.append(fieldset, error, close);
+        let opened = this.openListEditor(`Lists for ${record.display || name}`, form, simple);
     }
 
     /** Edits a character's core tags. An empty replacement is distinct from using the source tags. */

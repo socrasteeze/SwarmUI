@@ -108,6 +108,20 @@ Both surfaces also register an explicit `<character:name>` prompt prefix (with `
 `registerPrefix`/`registerAltPrefix`, and both defer loading the typeahead index until the first time a prompt box
 is focused, so a user who never touches the feature pays no request and no memory for it.
 
+## Named character lists
+
+The local operator can create, rename, relabel and fill named lists from the Danbooru Characters pickers on Genpage
+and `/simple`, including the Create sheet. Select a list to browse its members or enter `<characters:list-slug>`
+to pick from its eligible characters. Each list has its own seeded cycle. Empty and unavailable lists expand to
+empty text with a warning. A rename changes the prompt token. Relabeling keeps it. Favorites keep their existing
+star controls and `<characters:favorite>` / `<characters:favorites>` tokens. Membership is independent of stars.
+
+The hub stores a separate `tagdex/character_lists_v1` operator item. AnimaDex integration can use the normal
+Swarm session with `TagDexGetCharacterLists`, `TagDexCreateCharacterList`, `TagDexUpdateCharacterList` and
+`TagDexSetCharacterListMember`. Edits require the current opaque revision. Spokes pull the complete snapshot
+from `/TagDexSpokeCharacterLists` on the existing favorites timer and keep their last valid copy on failure.
+Spoke list edits are rejected. AnimaDex and NAS list replication need the companion AnimaDex build.
+
 ## Thumbnails
 
 Reference images live under `Data/TagDex/thumbs/<source>/`, stored as WebP at a configured height (default

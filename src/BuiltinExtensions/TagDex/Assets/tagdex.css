@@ -27,6 +27,38 @@
     margin-bottom: 0.2rem;
 }
 
+.tagdex-list-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.35rem;
+}
+
+.tagdex-list-read-only .tagdex-list-controls {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.tagdex-list-filter {
+    max-width: none;
+    min-width: 0;
+    font-size: 16px;
+    text-overflow: ellipsis;
+}
+
+.tagdex-list-controls > *, .tagdex-list-page {
+    min-height: 44px;
+    white-space: nowrap;
+}
+
+.tagdex-favorite-filter[hidden], .tagdex-list-controls > button[hidden], .tagdex-list-notice:empty {
+    display: none;
+}
+
+.tagdex-list-notice, .tagdex-list-preview {
+    color: var(--text-soft);
+    overflow-wrap: anywhere;
+}
+
 /* Second row: the facet selects, then the batch controls, then the count pushed to the right edge. */
 .tagdex-facet-selects {
     display: flex;
@@ -459,4 +491,32 @@ body.small-window .tagdex-favorite-button {
     order: -1;
     margin-right: auto;
     color: var(--danger, #d55);
+}
+
+.tagdex-list-editor :is(button, input:not([type="checkbox"])) {
+    min-height: 44px;
+    font-size: 16px;
+}
+
+.tagdex-list-editor .tagdex-editor-actions > button {
+    flex: 1 1 0;
+}
+
+.tagdex-list-checklist {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.tagdex-list-member {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+}
+
+.tagdex-list-member > button {
+    margin-left: auto;
 }

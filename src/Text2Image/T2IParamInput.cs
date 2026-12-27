@@ -221,6 +221,12 @@ public class T2IParamInput
     /// <summary>TagDex selection occurrences per kind and mode, allocated on first use.</summary>
     internal Dictionary<(TagDexKind Kind, bool Favorites), int> TagDexOccurrences;
 
+    /// <summary>Named character-list snapshot and pools shared by all clones in this request.</summary>
+    internal TagDexPromptTags.NamedPicks TagDexNamedView;
+
+    /// <summary>Named-list occurrences local to this image, keyed by immutable list ID.</summary>
+    internal Dictionary<string, int> TagDexListOccurrences;
+
     /// <summary>Gets the explicit wildcard seed or the locked image seed, falling back to a supplied locked seed if needed.</summary>
     internal long GetTagDexBatchSeed(long fallbackSeed = -1)
     {
@@ -377,6 +383,10 @@ public class T2IParamInput
         if (TagDexOccurrences is not null)
         {
             toret.TagDexOccurrences = new(TagDexOccurrences);
+        }
+        if (TagDexListOccurrences is not null)
+        {
+            toret.TagDexListOccurrences = new(TagDexListOccurrences);
         }
         toret.SectionParamOverrides = [];
         foreach ((int key, T2IParamSet val) in SectionParamOverrides)

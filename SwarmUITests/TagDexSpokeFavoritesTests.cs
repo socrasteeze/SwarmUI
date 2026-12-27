@@ -1,5 +1,6 @@
 using LiteDB;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using SwarmUI.Accounts;
@@ -27,6 +28,11 @@ public class TagDexSpokeFavoritesTests
     /// <summary>Invented HTTP authorization used by the test hub and spoke.</summary>
     private const string TestAuthorization = "Bearer fixture-controller";
 
+    /// <summary>A complete public snapshot with a test list and a raw character slug.</summary>
+    private const string TestCharacterLists = """
+        {"schema":1,"complete":true,"revision":"fixture-list-revision","lists":[{"id":"62adfaf4-1fed-4d68-8bfa-306051e2c35c","slug":"fixture-list","label":"Fixture List","members":["sample_subject_(winter)"]}]}
+        """;
+
     /// <summary>Fake remote transport that also captures any attempt to push.</summary>
     private sealed class HubHandler : HttpMessageHandler
     {
@@ -39,11 +45,75 @@ public class TagDexSpokeFavoritesTests
         /// <summary>HTTP status returned to the caller.</summary>
         public HttpStatusCode Status = HttpStatusCode.OK;
 
+        /// <summary>Named list response body, independent of the favorites route.</summary>
+        public string CharacterListsBody = TestCharacterLists;
+
+        /// <summary>Named list response status, independent of the favorites route.</summary>
+        public HttpStatusCode CharacterListsStatus = HttpStatusCode.OK;
+
         /// <inheritdoc/>
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Enqueue((request.Method, request.RequestUri.AbsolutePath, request.Headers.Authorization?.ToString()));
+            if (request.RequestUri.AbsolutePath == TagDexSpokeFavorites.CharacterListsRoute)
+            {
+                return Task.FromResult(new HttpResponseMessage(CharacterListsStatus) { Content = new StringContent(CharacterListsBody) });
+            }
             return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body) });
+        }
+    }
+
+    /// <summary>Either pull can fail while the other commits, and an invalid named snapshot keeps the stored copy.</summary>
+    [Test]
+    public async Task SpokePullsNamedListsIndependentlyOfFavorites()
+    {
+        using MemoryStream store = new();
+        using LiteDatabase database = new(store);
+        SessionHandler savedSessions = Program.Sessions;
+        bool savedSpoke = Program.IsSpokeMode;
+        try
+        {
+            SetSpokeMode(true);
+            User user = UseLocalUser(database);
+            TagDexFavorites.Save(user, ["danbooru_character:old_subject"]);
+            HubHandler handler = new() { Status = HttpStatusCode.ServiceUnavailable };
+            using HttpClient client = new(handler);
+            Assert.That(TagDexCharacterLists.Read(user), Is.Null);
+
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+            Assert.That(JToken.DeepEquals(TagDexCharacterLists.Wire(TagDexCharacterLists.Read(user)), JObject.Parse(TestCharacterLists)), Is.True);
+            Assert.That(TagDexFavorites.Read(user), Is.EquivalentTo(new[] { "danbooru_character:old_subject" }));
+            Assert.That(TagDexCharacterLists.State(user, false).Stale, Is.False);
+
+            handler.Status = HttpStatusCode.OK;
+            handler.Body = "[\"danbooru_character:new_subject\"]";
+            handler.CharacterListsStatus = HttpStatusCode.NotFound;
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+            Assert.That(TagDexFavorites.Read(user), Is.EquivalentTo(new[] { "danbooru_character:new_subject" }));
+            Assert.That(JToken.DeepEquals(TagDexCharacterLists.Wire(TagDexCharacterLists.Read(user)), JObject.Parse(TestCharacterLists)), Is.True);
+            Assert.That(TagDexCharacterLists.State(user, false).Stale, Is.True);
+
+            handler.CharacterListsStatus = HttpStatusCode.OK;
+            handler.CharacterListsBody = """{"schema":1,"complete":false,"revision":"fixture-partial","lists":[]}""";
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+            handler.CharacterListsBody = new string(' ', TagDexCharacterLists.MaxSnapshotBytes + 1);
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+
+            // A new in-memory session handler has to load the last good copy from the shared test database.
+            user = UseLocalUser(database);
+            Assert.That(JToken.DeepEquals(TagDexCharacterLists.Wire(TagDexCharacterLists.Read(user)), JObject.Parse(TestCharacterLists)), Is.True);
+            handler.CharacterListsBody = """{"schema":1,"complete":true,"revision":"fixture-empty","lists":[]}""";
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+            Assert.That(TagDexCharacterLists.Wire(TagDexCharacterLists.Read(user))["lists"], Is.Empty);
+            Assert.That(TagDexFavorites.Read(user), Is.EquivalentTo(new[] { "danbooru_character:new_subject" }));
+            Assert.That(handler.Requests, Has.Count.EqualTo(10));
+            Assert.That(handler.Requests, Has.Exactly(5).EqualTo((HttpMethod.Get, TagDexSpokeFavorites.Route, TestAuthorization)));
+            Assert.That(handler.Requests, Has.Exactly(5).EqualTo((HttpMethod.Get, TagDexSpokeFavorites.CharacterListsRoute, TestAuthorization)));
+        }
+        finally
+        {
+            Program.Sessions = savedSessions;
+            SetSpokeMode(savedSpoke);
         }
     }
 
@@ -145,7 +215,7 @@ public class TagDexSpokeFavoritesTests
             TagDexFavorites.Save(user, ["danbooru_character:local_subject"]);
             HubHandler handler = new();
             using HttpClient client = new(handler);
-            await TagDexSpokeFavorites.PullAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
+            await TagDexSpokeFavorites.PullBothAsync(client, "https://fixture.invalid", TestAuthorization, CancellationToken.None);
             Assert.That(handler.Requests, Is.Empty);
             Assert.That(TagDexFavorites.Read(user), Is.EquivalentTo(new[] { "danbooru_character:local_subject" }));
         }
@@ -176,13 +246,27 @@ public class TagDexSpokeFavoritesTests
             Program.Backends.AllBackends[1] = new() { AbstractBackend = new SwarmSwarmBackend { SettingsRaw = settings } };
             DefaultHttpContext context = new();
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
             context.Request.Headers.Authorization = "Bearer fixture-unpaired";
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
             context.Request.Headers.Authorization = TestAuthorization;
             Assert.That(((IValueHttpResult)TagDexSpokeFavorites.Serve(context)).Value,
                 Is.EquivalentTo(new[] { "danbooru_character:shared_subject", "danbooru_artist:shared_artist" }));
+            user.SaveGenericData("tagdex", TagDexCharacterLists.Item, TestCharacterLists);
+            context.Response.Headers.CacheControl = "";
+            ContentHttpResult lists = (ContentHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context);
+            Assert.That(JToken.DeepEquals(JObject.Parse(lists.ResponseContent), JObject.Parse(TestCharacterLists)), Is.True);
+            Assert.That(context.Response.Headers.CacheControl.ToString(), Is.EqualTo("no-store"));
+            user.SaveGenericData("tagdex", TagDexCharacterLists.Item, "{}");
+            UseLocalUser(database);
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(503));
             settings.RequireSpokeMode = false;
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
+            settings.RequireSpokeMode = true;
+            SetSpokeMode(true);
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
         }
         finally
         {

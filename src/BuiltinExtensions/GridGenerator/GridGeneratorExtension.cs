@@ -6,6 +6,7 @@ using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Builtin_TagDexExtension;
 using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Media;
@@ -168,7 +169,7 @@ public class GridGeneratorExtension : Extension
         };
         GridRunnerPreRunHook = (runner) =>
         {
-            // TODO: Progress update
+            runner.Params.TagDexNamedView = TagDexPromptTags.NamedPicks.Pin(runner.Params);
         };
         GridRunnerPreDryHook = (runner) =>
         {

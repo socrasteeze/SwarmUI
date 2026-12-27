@@ -5,18 +5,26 @@ using SwarmUI.Accounts;
 using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Utils;
+using System.IO;
 using System.Net.Http;
+using System.Text;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
-/// <summary>Pulls the hub's Danbooru favorites into the spoke's local user.</summary>
+/// <summary>Pulls the hub's Danbooru favorites and named character lists into the spoke's local user.</summary>
 internal static class TagDexSpokeFavorites
 {
-    /// <summary>Hub-only snapshot endpoint.</summary>
+    /// <summary>Hub-only favorites snapshot endpoint.</summary>
     internal const string Route = "/TagDexSpokeFavorites";
 
-    /// <summary>Serves the local user's snapshot using the existing controller credential for a paired spoke.</summary>
-    internal static IResult Serve(HttpContext context)
+    /// <summary>Hub-only named character lists snapshot endpoint.</summary>
+    internal const string CharacterListsRoute = "/TagDexSpokeCharacterLists";
+
+    /// <summary>Rejects invalid UTF-8 before validating the snapshot.</summary>
+    private static readonly UTF8Encoding SnapshotEncoding = new(false, true);
+
+    /// <summary>Authorizes the existing controller credential for a paired spoke.</summary>
+    private static bool Authorize(HttpContext context)
     {
         string authorization = context.Request.Headers.Authorization.FirstOrDefault();
         if (Program.IsSpokeMode || string.IsNullOrWhiteSpace(authorization)
@@ -24,9 +32,19 @@ internal static class TagDexSpokeFavorites
             { IsReal: true, IsEnabled: true, Settings.RequireSpokeMode: true } backend
                 && string.Equals(authorization, backend.Settings.AuthorizationHeader, StringComparison.Ordinal)) != true)
         {
-            return Results.Unauthorized();
+            return false;
         }
         context.Response.Headers.CacheControl = "no-store";
+        return true;
+    }
+
+    /// <summary>Serves the local user's mirrored favorites array to a paired spoke.</summary>
+    internal static IResult Serve(HttpContext context)
+    {
+        if (!Authorize(context))
+        {
+            return Results.Unauthorized();
+        }
         try
         {
             User user = Program.Sessions.GetUser(SessionHandler.LocalUserID, makeNew: false);
@@ -39,7 +57,30 @@ internal static class TagDexSpokeFavorites
         }
     }
 
-    /// <summary>Pulls at startup and every three minutes until the spoke shuts down.</summary>
+    /// <summary>Serves the local user's complete named snapshot to a paired spoke, or 503 if unavailable.</summary>
+    internal static IResult ServeCharacterLists(HttpContext context)
+    {
+        if (!Authorize(context))
+        {
+            return Results.Unauthorized();
+        }
+        try
+        {
+            User user = Program.Sessions.GetUser(SessionHandler.LocalUserID, makeNew: false);
+            TagDexCharacterLists.Snapshot snapshot = TagDexCharacterLists.ReadHub(user);
+            if (snapshot is not null)
+            {
+                return Results.Text(TagDexCharacterLists.Wire(snapshot).ToString(Formatting.None), "application/json", Encoding.UTF8);
+            }
+        }
+        catch (Exception)
+        {
+            Logs.Warning("[TagDex] Could not read the hub named character lists snapshot.");
+        }
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    /// <summary>Pulls both snapshots at startup and every three minutes until the spoke shuts down.</summary>
     internal static async Task RunAsync()
     {
         CancellationToken cancel = Program.GlobalProgramCancel;
@@ -52,13 +93,33 @@ internal static class TagDexSpokeFavorites
         {
             do
             {
-                await PullAsync(client, TagDexLocal.SpokeFavoritesHubUrl(), Program.ServerSettings.Network.RequiredAuthorization, cancel);
+                await PullBothAsync(client, TagDexLocal.SpokeFavoritesHubUrl(), Program.ServerSettings.Network.RequiredAuthorization, cancel);
             }
             while (await timer.WaitForNextTickAsync(cancel));
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
         }
+    }
+
+    /// <summary>Pulls both snapshots independently so one failed request does not prevent the other from landing.</summary>
+    internal static Task PullBothAsync(HttpClient client, string hubUrl, string authorization, CancellationToken cancel)
+    {
+        return Task.WhenAll(PullAsync(client, hubUrl, authorization, cancel), PullCharacterListsAsync(client, hubUrl, authorization, cancel));
+    }
+
+    /// <summary>Builds an authenticated GET for a validated hub origin.</summary>
+    private static HttpRequestMessage CreatePullRequest(string hubUrl, string authorization, string route)
+    {
+        if (!Uri.TryCreate(hubUrl, UriKind.Absolute, out Uri hub) || (hub.Scheme != "http" && hub.Scheme != "https")
+            || hub.UserInfo.Length != 0 || hub.PathAndQuery != "/" || hub.Fragment.Length != 0
+            || string.IsNullOrWhiteSpace(authorization) || authorization.Contains('\r') || authorization.Contains('\n'))
+        {
+            return null;
+        }
+        HttpRequestMessage request = new(HttpMethod.Get, new Uri(hub, route));
+        request.Headers.TryAddWithoutValidation("Authorization", authorization);
+        return request;
     }
 
     /// <summary>Fetches and validates a complete snapshot before replacing the mirrored favorites.</summary>
@@ -70,15 +131,12 @@ internal static class TagDexSpokeFavorites
         }
         try
         {
-            if (!Uri.TryCreate(hubUrl, UriKind.Absolute, out Uri hub) || (hub.Scheme != "http" && hub.Scheme != "https")
-                || hub.UserInfo.Length != 0 || hub.PathAndQuery != "/" || hub.Fragment.Length != 0
-                || string.IsNullOrWhiteSpace(authorization) || authorization.Contains('\r') || authorization.Contains('\n'))
+            using HttpRequestMessage request = CreatePullRequest(hubUrl, authorization, Route);
+            if (request is null)
             {
                 Logs.Warning("[TagDex] Invalid spoke favorites hub URL or authorization. Keeping local favorites.");
                 return;
             }
-            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(hub, Route));
-            request.Headers.TryAddWithoutValidation("Authorization", authorization);
             using HttpResponseMessage response = await client.SendAsync(request, cancel);
             if (!response.IsSuccessStatusCode)
             {
@@ -114,6 +172,66 @@ internal static class TagDexSpokeFavorites
         catch (Exception)
         {
             Logs.Warning("[TagDex] Hub favorites pull failed. Keeping local favorites.");
+        }
+    }
+
+    /// <summary>Validates the entire bounded response before replacing the spoke's named lists.</summary>
+    private static async Task PullCharacterListsAsync(HttpClient client, string hubUrl, string authorization, CancellationToken cancel)
+    {
+        if (!Program.IsSpokeMode || string.IsNullOrWhiteSpace(hubUrl))
+        {
+            return;
+        }
+        User user = null;
+        try
+        {
+            user = Program.Sessions.GetUser(SessionHandler.LocalUserID, makeNew: false);
+            using HttpRequestMessage request = CreatePullRequest(hubUrl, authorization, CharacterListsRoute);
+            if (request is null)
+            {
+                throw new InvalidOperationException("Invalid spoke hub URL or authorization.");
+            }
+            // Headers-only completion avoids buffering unbounded responses. The timeout still covers the body.
+            using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            timeout.CancelAfter(client.Timeout);
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            int maxBytes = TagDexCharacterLists.MaxSnapshotBytes;
+            if (response.Content.Headers.ContentLength > maxBytes)
+            {
+                throw new JsonException("Named character lists snapshot is too large.");
+            }
+            using Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            using MemoryStream body = new();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), timeout.Token)) != 0)
+            {
+                if (body.Length + read > maxBytes)
+                {
+                    throw new JsonException("Named character lists snapshot is too large.");
+                }
+                body.Write(buffer, 0, read);
+            }
+            TagDexCharacterLists.Snapshot snapshot = TagDexCharacterLists.TryParse(SnapshotEncoding.GetString(body.GetBuffer(), 0, (int)body.Length));
+            if (snapshot is null)
+            {
+                throw new JsonException("Invalid named character lists snapshot.");
+            }
+            timeout.Token.ThrowIfCancellationRequested();
+            TagDexCharacterLists.Replace(user ?? Program.Sessions.GetUser(SessionHandler.LocalUserID), snapshot);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            if (user is not null)
+            {
+                TagDexCharacterLists.SetPullStale(user, true);
+            }
+            Logs.Warning("[TagDex] Hub named character lists pull failed. Keeping local lists.");
         }
     }
 

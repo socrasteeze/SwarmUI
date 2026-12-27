@@ -135,6 +135,36 @@
     color: var(--emphasis);
 }
 
+.tagdex-list-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+}
+
+.tagdex-list-read-only .tagdex-list-controls {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.tagdex-list-filter {
+    min-width: 0;
+}
+
+.tagdex-list-controls > button {
+    min-width: 0;
+    padding-inline: 0.2rem;
+    white-space: nowrap;
+}
+
+.m-tagdex-favorite-filter[hidden], .tagdex-list-controls > button[hidden], .tagdex-list-notice:empty {
+    display: none;
+}
+
+.tagdex-list-notice, .tagdex-list-preview {
+    color: var(--text-soft);
+    overflow-wrap: anywhere;
+}
+
 .m-tagdex-browse-status {
     color: var(--text-soft);
     min-height: 1.5rem;
@@ -211,6 +241,12 @@
 
 .m-tagdex-favorite-button:disabled {
     opacity: 0.5;
+}
+
+.m-tagdex-card-lists {
+    flex: 0 0 44px;
+    padding: 0 0.2rem;
+    font-size: 12px;
 }
 
 .m-tagdex-card-image {
@@ -360,6 +396,15 @@
 .m-tagdex-grid .m-tagdex-card-name {
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+.m-tagdex-grid .m-tagdex-card-with-lists {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.m-tagdex-grid .m-tagdex-card-lists {
+    margin-inline: 0.4rem;
 }
 
 .tagdex-editor-dialog {
@@ -562,6 +607,25 @@
    at the top-left, where a card with LoRA tags also has its trigger-only button, so the edit button drops below it. */
 .m-tagdex-grid .m-tagdex-edit-button {
     top: calc(0.5rem + 48px);
+}
+
+.tagdex-list-checklist {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.tagdex-list-member {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+}
+
+.tagdex-list-member > button {
+    margin-left: auto;
 }
 
 /* The "+ Add" button beside the Favorites filter. */

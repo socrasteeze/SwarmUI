@@ -1183,6 +1183,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 - **TagDex batch picks (SB-144).** `T2IAPI.cs` and `GridGeneratorExtension.cs` stamp each prompt run on `T2IParamInput.cs` with a zero-based position and a shared seed. Grid positions follow dispatch order and include split runs. `TagDexPromptTags.cs` shuffles each character or artist pool per cycle. Repeated tags rotate the selected entry by occurrence across both prompts. Unstamped callers retain wildcard selection.
 
+- **TagDex named character lists (SB-194).** `T2IAPI.cs` and `GridGeneratorExtension.cs` pin the local operator's list view before dispatch. `T2IParamInput.cs` preserves the view across clones and copies each image's list occurrence counters. `API.cs` keeps named-list mutation strings literal when parsing JSON. List storage and synchronization live in TagDex.
+
 - **Random prompt aspect.** `T2IPromptHandling.cs` uses the image position for random aspect choices. `T2IParamInput.cs` uses the configured side length, or the grid's source pixel area when the aspect axis supplied the dimensions. `T2IAPI.cs` and `GridGeneratorExtension.cs` dispatch direct random aspect batches as single-image graphs at the original image count.
 
 - **Grid preset LoRAs.** `GridGeneratorExtension.cs` enables grid-only merging. `T2IPreset.cs` appends preset LoRAs and their aligned controls to the cell. An existing model wins a duplicate across extensions. `T2IParamInput.cs` retains the loader snapshot used by `<trigger>`.

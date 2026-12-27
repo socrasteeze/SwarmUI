@@ -1,12 +1,15 @@
 using FreneticUtilities.FreneticExtensions;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
-/// <summary>Server-side <c>&lt;characters:favorite|random&gt;</c> and <c>&lt;artists:favorite|random&gt;</c> prompt tags.
+/// <summary>Server-side <c>&lt;characters:favorite|random|list-slug&gt;</c> and <c>&lt;artists:favorite|random&gt;</c> prompt tags.
 /// <para>Generation requests shuffle each pool once per cycle. Other callers use the input's wildcard random.
 /// <c>favorite</c> draws from the requesting user's TagDex stars and falls back to <c>random</c> when there are none.</para>
 /// <para>Character picks are female-only: an entry must carry <c>1girl</c> and must not carry <c>1boy</c>. Entries
@@ -164,14 +167,14 @@ public static class TagDexPromptTags
 
     /// <summary>Builds the candidate pool. Favorites come from every loaded source of the kind; random uses the
     /// post-count floor. Order is deterministic (source order, then the list's count-descending order).</summary>
-    public static List<TagDexEntry> BuildPool(TagDexKind kind, HashSet<string> favorites)
+    public static List<TagDexEntry> BuildPool(TagDexKind kind, HashSet<string> favorites, string sourceId = null)
     {
         List<TagDexEntry> pool = [];
         foreach (TagDexSource source in TagDexData.Sources)
         {
             // Custom characters are picked by hand from their card, never at random: they carry no post count and
             // their tag line lives in Trigger, which Format does not use.
-            if (source.Kind != kind || source.Format == TagDexFormat.Custom || !TagDexData.IsPresent(source))
+            if (source.Kind != kind || source.Format == TagDexFormat.Custom || (sourceId is not null && source.ID != sourceId) || !TagDexData.IsPresent(source))
             {
                 continue;
             }
@@ -258,13 +261,79 @@ public static class TagDexPromptTags
         return BatchPickIndex(count, input.TagDexBatchIndex, input.TagDexBatchSeed, kind, favorites, occurrence);
     }
 
+    /// <summary>One request's immutable named-list snapshot and lazily built character pools.</summary>
+    internal sealed class NamedPicks(TagDexCharacterLists.Snapshot view)
+    {
+        /// <summary>A request without access to any named lists.</summary>
+        private static readonly NamedPicks Empty = new(null);
+
+        /// <summary>Eligible entries and a stable cycle seed salt, keyed by list UUID.</summary>
+        private readonly Dictionary<string, (List<TagDexEntry> Entries, long Salt)> Pools = [];
+
+        /// <summary>Pin the operator's view before cloning an input for a batch or grid.</summary>
+        internal static NamedPicks Pin(T2IParamInput input)
+        {
+            if (!TagDexCharacterLists.IsOperator(input.SourceSession) || !input.SourceSession.User.HasPermission(TagDexExtension.PermUseTagDex))
+            {
+                return Empty;
+            }
+            TagDexCharacterLists.Snapshot snapshot = TagDexCharacterLists.Read(input.SourceSession.User);
+            return snapshot is null || snapshot.Lists.IsEmpty ? Empty : new(snapshot);
+        }
+
+        /// <summary>Returns the chosen entry or null for a missing or ineligible list.</summary>
+        internal TagDexEntry? Pick(T2IParamInput input, string slug)
+        {
+            TagDexCharacterLists.CharacterList list = view?.Lists.FirstOrDefault(row => row.Slug == slug);
+            if (list is null)
+            {
+                return null;
+            }
+            (List<TagDexEntry> entries, long salt) pool;
+            lock (Pools)
+            {
+                if (!Pools.TryGetValue(list.Id, out pool))
+                {
+                    HashSet<string> keys = list.Members.Select(name => TagDexFavorites.Key(TagDexCharacterLists.Source, name)).ToHashSet(StringComparer.Ordinal);
+                    pool = (BuildPool(TagDexKind.Character, keys, TagDexCharacterLists.Source), BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.ASCII.GetBytes(list.Id))));
+                    Pools.Add(list.Id, pool);
+                }
+            }
+            if (pool.entries.Count == 0)
+            {
+                return null;
+            }
+            int index = input.GetWildcardRandom().Next(pool.entries.Count);
+            if (input.TagDexBatchIndex >= 0)
+            {
+                input.TagDexListOccurrences ??= [];
+                int occurrence = input.TagDexListOccurrences.GetValueOrDefault(list.Id);
+                input.TagDexListOccurrences[list.Id] = occurrence + 1;
+                index = BatchPickIndex(pool.entries.Count, input.TagDexBatchIndex, input.TagDexBatchSeed ^ pool.salt, TagDexKind.Character, true, occurrence);
+            }
+            return pool.entries[index];
+        }
+    }
+
     /// <summary>Handles one <c>&lt;characters:...&gt;</c> or <c>&lt;artists:...&gt;</c> tag.</summary>
     public static string Resolve(string data, T2IPromptHandling.PromptTagContext context, TagDexKind kind)
     {
         string tagName = kind == TagDexKind.Character ? "characters" : "artists";
-        string mode = context.Parse(data).Trim().ToLowerFast();
-        if (mode != "favorite" && mode != "favorites" && mode != "random")
+        string parsed = context.Parse(data);
+        string mode = parsed.Trim().ToLowerFast();
+        if (!TagDexCharacterLists.IsBuiltIn(mode))
         {
+            if (kind == TagDexKind.Character)
+            {
+                context.Input.TagDexNamedView ??= NamedPicks.Pin(context.Input);
+                TagDexEntry? named = context.Input.TagDexNamedView.Pick(context.Input, TagDexCharacterLists.NormalizeSlug(parsed));
+                if (named is TagDexEntry entry)
+                {
+                    return Format(entry, kind, context, T2IPromptHandling.InsertedParenEscape);
+                }
+                context.TrackWarning("A named character list was unavailable or contained no eligible characters.");
+                return "";
+            }
             context.TrackWarning($"<{tagName}:{data}> is not valid. Use <{tagName}:favorite> or <{tagName}:random>.");
             return null;
         }

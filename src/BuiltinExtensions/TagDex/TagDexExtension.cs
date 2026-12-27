@@ -52,6 +52,10 @@ public partial class TagDexExtension : Extension
         API.RegisterAPICall(TagDexToggleFavorite, true, PermUseTagDex);
         API.RegisterAPICall(TagDexSetFavorite, true, PermUseTagDex);
         API.RegisterAPICall(TagDexListFavorites, false, PermUseTagDex);
+        API.RegisterAPICall(TagDexGetCharacterLists, false, PermUseTagDex);
+        API.RegisterAPICall(TagDexCreateCharacterList, true, PermUseTagDex);
+        API.RegisterAPICall(TagDexUpdateCharacterList, true, PermUseTagDex);
+        API.RegisterAPICall(TagDexSetCharacterListMember, true, PermUseTagDex);
         API.RegisterAPICall(TagDexDownloadSource, true, PermManageTagDex);
         API.RegisterAPICall(TagDexReloadSource, true, PermManageTagDex);
         API.RegisterAPICall(TagDexUnloadSource, true, PermManageTagDex);
@@ -81,6 +85,7 @@ public partial class TagDexExtension : Extension
         else
         {
             WebServer.WebApp.MapGet(TagDexSpokeFavorites.Route, TagDexSpokeFavorites.Serve);
+            WebServer.WebApp.MapGet(TagDexSpokeFavorites.CharacterListsRoute, TagDexSpokeFavorites.ServeCharacterLists);
         }
         // Warm any already-present dataset off the launch-critical path. Parsing the largest file takes roughly a
         // second, which must not be paid during startup, but should be done before anyone opens the tab.

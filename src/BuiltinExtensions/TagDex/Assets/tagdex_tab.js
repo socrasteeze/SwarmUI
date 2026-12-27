@@ -28,6 +28,9 @@ class TagDexTabClass {
         this.sortReverse = false;
         /** Whether the result list is restricted to the caller's favorites. */
         this.favoritesOnly = false;
+        /** Selected named list and its page offset. */
+        this.listId = '';
+        this.listOffset = 0;
         /** Selected facet values, keyed by facet name. */
         this.facets = { copyright: '', hairColor: '', hairLength: '', eyeColor: '', gender: '' };
         /** Server-reported dataset list. */
@@ -96,6 +99,7 @@ class TagDexTabClass {
      * pane is ever moved to a Bootstrap-driven tab bar) would otherwise re-run `buildControls` and attach a
      * duplicate set of listeners to every control. */
     onShown() {
+        tagDexCharacterLists.refresh();
         if (this.openHandled) {
             return;
         }
@@ -149,7 +153,7 @@ class TagDexTabClass {
                 return;
             }
             let previousSource = this.source;
-            if (!present.some(s => s.id == this.source)) {
+            if (!this.listId && !present.some(s => s.id == this.source)) {
                 this.source = present[0].id;
             }
             sourceSelect.value = this.source;
@@ -463,6 +467,9 @@ class TagDexTabClass {
                 getRequiredElementById('tagdex_source').value = this.source;
                 this.facets.copyright = '';
                 this.syncSortOptions();
+                if (this.listId) {
+                    this.listFilter.choose('');
+                }
             }
             this.loadFacets();
             if (this.browser) {
@@ -576,7 +583,12 @@ class TagDexTabClass {
             this.facets.copyright = '';
             this.syncSortOptions();
             this.loadFacets();
-            this.requery();
+            if (this.listId) {
+                this.listFilter.choose('');
+            }
+            else {
+                this.requery();
+            }
         });
         getRequiredElementById('tagdex_sort').addEventListener('change', event => {
             this.sort = event.target.value;
@@ -586,10 +598,38 @@ class TagDexTabClass {
             this.sortReverse = event.target.checked;
             this.requery();
         });
-        getRequiredElementById('tagdex_favorites').addEventListener('click', event => {
-            this.favoritesOnly = !this.favoritesOnly;
-            event.currentTarget.setAttribute('aria-pressed', `${this.favoritesOnly}`);
-            this.requery();
+        let favorites = getRequiredElementById('tagdex_favorites');
+        let listControls = document.createElement('div');
+        listControls.className = 'tagdex-list-picker';
+        favorites.parentElement.after(listControls);
+        this.listFilter = tagDexCharacterLists.mount(listControls, favorites, {
+            simple: false,
+            favorites: this.favoritesOnly,
+            change: value => {
+                let previous = this.listId;
+                this.favoritesOnly = value == 'favorite';
+                this.listId = this.favoritesOnly ? '' : value;
+                favorites.setAttribute('aria-pressed', `${this.favoritesOnly}`);
+                if (this.listId && this.source != TagDexCharacterListsClass.Source) {
+                    this.source = TagDexCharacterListsClass.Source;
+                    getRequiredElementById('tagdex_source').value = this.source;
+                    this.facets.copyright = '';
+                    this.syncSortOptions();
+                    if (this.sources?.some(item => item.id == this.source && item.present)) {
+                        this.loadFacets();
+                    }
+                }
+                this.listOffset = 0;
+                if (this.browser && previous != this.listId) {
+                    this.browser.lastListCache = null;
+                    this.browser.navigate('');
+                }
+                else {
+                    this.requery();
+                }
+            },
+            insert: tag => this.insertTag(tag),
+            edit: list => tagDexCharacterEditor.editList(list, false)
         });
         getRequiredElementById('tagdex_refresh').addEventListener('click', () => this.requery());
         getRequiredElementById('tagdex_manage_toggle').addEventListener('click', () => this.onManageToggle());
@@ -736,7 +776,10 @@ class TagDexTabClass {
     }
 
     /** Re-runs the current query. Always lightRefresh, never update - see the class comment. */
-    requery() {
+    requery(resetListPage = true) {
+        if (resetListPage) {
+            this.listOffset = 0;
+        }
         if (!this.browser) {
             return;
         }
@@ -746,6 +789,14 @@ class TagDexTabClass {
     /** GenPageBrowserClass listFoldersAndFiles contract. */
     listEntries(path, isRefresh, callback, depth) {
         let copyright = this.facets.copyright;
+        let listId = this.listId;
+        let offset = listId ? this.listOffset : 0;
+        let limit = listId ? 100 : this.pageSize;
+        if (listId && !this.sources?.some(item => item.id == TagDexCharacterListsClass.Source && item.present)) {
+            this.setStatus('Danbooru characters are unavailable.');
+            callback([], []);
+            return;
+        }
         if (path) {
             // The browser hands folder paths with a trailing slash, and nests by '/' segment - see
             // buildTreeElements in browsers.js, which builds each child as `${path}${name}/`. Our folders are one
@@ -765,11 +816,16 @@ class TagDexTabClass {
             gender: this.facets.gender,
             sortBy: this.sort,
             sortReverse: this.sortReverse,
-            offset: 0,
-            limit: this.pageSize,
-            withFolders: !path,
-            favoritesOnly: this.favoritesOnly
+            offset: offset,
+            limit: limit,
+            withFolders: !path && !listId,
+            favoritesOnly: this.favoritesOnly,
+            ...(listId ? { listId } : {})
         }, data => {
+            if (listId != this.listId || (listId && offset != this.listOffset)) {
+                callback([], []);
+                return;
+            }
             if (data.missing_data) {
                 callback([], []);
                 this.setStatus('No data downloaded for this dataset yet.');
@@ -796,7 +852,10 @@ class TagDexTabClass {
                 record.src = record.thumb || '';
                 files.push({ name: record.name, data: record });
             }
-            this.setStatus(this.statusText(data.results.length, data.total), this.statusTitle(data.results.length, data.total, data.took_ms));
+            let shown = data.results.length;
+            let text = listId && shown ? `${(offset + 1).toLocaleString()}–${(offset + shown).toLocaleString()} of ${data.total.toLocaleString()}`
+                : this.statusText(shown, data.total);
+            this.setStatus(text, this.statusTitle(shown, data.total, data.took_ms), listId ? { offset, limit, total: data.total } : null);
             callback(folders, files);
         }, 0, error => {
             this.setStatus(`Search failed: ${error}`);
@@ -829,14 +888,27 @@ class TagDexTabClass {
     }
 
     /** Writes the status line, appending a Load More button when the result set is capped. */
-    setStatus(text, title = '') {
+    setStatus(text, title = '', page = null) {
         let status = getRequiredElementById('tagdex_status');
         status.innerHTML = '';
         let span = document.createElement('span');
         span.innerText = text;
         span.title = title;
         status.appendChild(span);
-        if (this.lastTotal > this.pageSize) {
+        if (page && page.total > page.limit) {
+            for (let [label, disabled, delta] of [['Prev', page.offset == 0, -1], ['Next', page.offset + page.limit >= page.total, 1]]) {
+                let button = document.createElement('button');
+                button.className = 'basic-button tagdex-list-page';
+                button.textContent = label;
+                button.disabled = disabled;
+                button.addEventListener('click', () => {
+                    this.listOffset = page.offset + delta * page.limit;
+                    this.requery(false);
+                });
+                status.appendChild(button);
+            }
+        }
+        else if (!this.listId && this.lastTotal > this.pageSize) {
             let more = document.createElement('button');
             more.className = 'basic-button tagdex-button tagdex-more';
             more.innerText = 'Load More';
@@ -854,6 +926,10 @@ class TagDexTabClass {
         let primary = escapeHtmlNoBr(record.display || record.name);
         let favoriteLabel = record.favorited ? 'Remove Favorite' : 'Add Favorite';
         let html = `<button type="button" class="tagdex-favorite-button${record.favorited ? ' tagdex-favorite-active' : ''}" data-tagdexfavorite="${escapeHtmlNoBr(record.name)}" aria-label="${favoriteLabel}" aria-pressed="${record.favorited == true}" title="${record.favorited ? 'Remove from favorites' : 'Add to favorites'}">${record.favorited ? '&#9733;' : '&#9734;'}</button>`;
+        let named = tagDexCharacterLists.current();
+        if (this.listId && named?.lists.find(list => list.id == this.listId)?.ineligible?.includes(record.name)) {
+            html += '<span class="tagdex-card-count">Ineligible for list prompts</span>';
+        }
         html += `<span class="tagdex-card-name tag-text tag-type-${record.kind == 'artist' ? 1 : 4}">${primary}</span>`;
         if (record.copyright_display) {
             html += `<span class="tagdex-card-sub">${escapeHtmlNoBr(record.copyright_display)}</span>`;
@@ -909,6 +985,9 @@ class TagDexTabClass {
         }
         else {
             buttons.splice(2, 0, { label: 'Insert Character Tag', onclick: () => this.insertTag(`<character:${record.name}>`) });
+            if (this.source == TagDexCharacterListsClass.Source && named?.canEdit && named.lists.length) {
+                buttons.push({ label: 'Lists', onclick: () => tagDexCharacterEditor.characterLists(record, false) });
+            }
             if (this.source == 'danbooru_character' && typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage')) {
                 buttons.push({ label: 'Edit tags', onclick: () => tagDexCharacterEditor.editTags(record, false, () => this.requery()) });
             }
