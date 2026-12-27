@@ -399,13 +399,6 @@ body.small-window .tagdex-favorite-button {
     font-size: 16px;
 }
 
-.tagdex-editor-tags .tagdex-editor-toggle {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 44px;
-}
-
 .tagdex-editor-tags .tagdex-editor-actions {
     display: grid;
     grid-template-columns: repeat(3, 1fr);

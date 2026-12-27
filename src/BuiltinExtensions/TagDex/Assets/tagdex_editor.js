@@ -259,22 +259,8 @@ class TagDexCharacterEditorClass {
                 return control;
             };
             field('Source tags', data.source_tags, true);
-            field('Effective tags', data.effective_tags, true);
-            let toggle = document.createElement('label');
-            toggle.className = 'tagdex-editor-toggle';
-            let useReplace = document.createElement('input');
-            useReplace.type = 'checkbox';
-            useReplace.checked = data.replace != null;
-            toggle.append(useReplace, ' Replace source tags');
-            form.appendChild(toggle);
-            let replace = field('Replacement', data.replace || data.source_tags);
-            let syncReplacement = () => {
-                replace.parentElement.hidden = replace.disabled = !useReplace.checked;
-            };
-            useReplace.addEventListener('change', syncReplacement);
-            syncReplacement();
-            let add = field('Add', data.add);
-            let remove = field('Remove', data.remove);
+            let effective = field('Effective tags', data.effective_tags);
+            let initialEffective = effective.value;
             let error = document.createElement('div');
             error.className = 'tagdex-editor-error';
             error.setAttribute('role', 'alert');
@@ -307,13 +293,11 @@ class TagDexCharacterEditorClass {
             };
             form.addEventListener('submit', event => {
                 event.preventDefault();
-                write({
-                    name,
-                    useReplace: useReplace.checked,
-                    replace: useReplace.checked ? replace.value : '',
-                    add: add.value,
-                    remove: remove.value
-                });
+                if (effective.value == initialEffective) {
+                    opened.close();
+                    return;
+                }
+                write({ name, useReplace: true, replace: effective.value, add: '', remove: '' });
             });
         });
     }
