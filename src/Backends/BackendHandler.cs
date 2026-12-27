@@ -352,7 +352,7 @@ public class BackendHandler
             lock (held.Locker)
             {
                 if (Environment.TickCount64 < ModelLoadHoldUntil && Backend.CurrentModelName == held.Model.Name
-                    && held.Requests.Any(r => r.IsPending && (r.Filter is null || r.Filter(this))))
+                    && held.Requests.Any(r => r.IsPending && r.MatchesBackend(this)))
                 {
                     return true;
                 }
@@ -961,6 +961,13 @@ public class BackendHandler
 
         public Func<T2IBackendData, bool> Filter;
 
+        /// <summary>Job routing shared by the pending workflows for this generation.</summary>
+        internal Session.GenClaim JobClaim;
+
+        /// <summary>Workflow-level exact pin, used when the job does not supply one.</summary>
+        internal int? ExactBackendId;
+
+
         public Action NotifyWillLoad;
 
         public long StartTime = Environment.TickCount64;
@@ -982,17 +989,24 @@ public class BackendHandler
         public Task<bool> WaitingOnScalingAttempt = null;
 
         /// <summary>Serializes assignment of a backend claim with request completion.</summary>
-        private readonly LockObject ClaimLock = new();
+        private readonly LockObject RequestLock = new();
+
+        /// <summary>Tracked assignments also serialize with changes to the job's routing.</summary>
+        private object ClaimLock => JobClaim?.LifetimeLock ?? (object)RequestLock;
 
         /// <summary>Whether this request is still queued and has not been interrupted.</summary>
         internal bool IsPending => !Cancel.IsCancellationRequested && Handler.T2IBackendRequests.ContainsKey(ID);
+
+        /// <summary>Checks job routing and the workflow's backend requirements.</summary>
+        internal bool MatchesBackend(T2IBackendData backend)
+            => (JobClaim?.AllowsJobBackend(backend, ExactBackendId) ?? true) && (Filter is null || Filter(backend));
 
         /// <summary>Assigns a claim only while the request can still receive it.</summary>
         private void ClaimBackend(T2IBackendData backend)
         {
             lock (ClaimLock)
             {
-                if (!IsPending)
+                if (!IsPending || JobClaim?.AllowsJobBackend(backend, ExactBackendId) == false)
                 {
                     return;
                 }
@@ -1076,9 +1090,13 @@ public class BackendHandler
                 }
                 return;
             }
-            possible = Filter is null ? possible : [.. possible.Where(Filter)];
+            possible = [.. possible.Where(MatchesBackend)];
             if (!possible.Any())
             {
+                if (JobClaim?.JobMachines?.WasUpdated == true)
+                {
+                    return;
+                }
                 string reason = "";
                 if (UserInput is not null && UserInput.RefusalReasons.Any())
                 {
@@ -1174,9 +1192,11 @@ public class BackendHandler
     /// <param name="session">The session responsible for this request, if any.</param>
     /// <param name="notifyWillLoad">Optional callback for when this request will trigger a model load.</param>
     /// <param name="cancel">Optional request cancellation.</param>
+    /// <param name="jobClaim">Optional job routing shared with other workflows in the request.</param>
+    /// <param name="exactBackendId">Optional workflow pin when job routing does not override it.</param>
     /// <exception cref="TimeoutException">Thrown if <paramref name="maxWait"/> is reached.</exception>
     /// <exception cref="SwarmReadableErrorException">Thrown if no backends are available.</exception>
-    public async Task<T2IBackendAccess> GetNextT2IBackend(TimeSpan maxWait, T2IModel model = null, T2IParamInput input = null, Func<T2IBackendData, bool> filter = null, Session session = null, Action notifyWillLoad = null, CancellationToken cancel = default)
+    public async Task<T2IBackendAccess> GetNextT2IBackend(TimeSpan maxWait, T2IModel model = null, T2IParamInput input = null, Func<T2IBackendData, bool> filter = null, Session session = null, Action notifyWillLoad = null, CancellationToken cancel = default, Session.GenClaim jobClaim = null, int? exactBackendId = null)
     {
         if (HasShutdown)
         {
@@ -1188,6 +1208,8 @@ public class BackendHandler
             Model = model,
             UserInput = input,
             Filter = filter,
+            JobClaim = jobClaim,
+            ExactBackendId = exactBackendId,
             Session = session,
             NotifyWillLoad = notifyWillLoad,
             Cancel = cancel
@@ -1407,7 +1429,7 @@ public class BackendHandler
                     continue;
                 }
                 T2IBackendRequest[] waiting = [.. pressure.Requests.Where(r => r.IsPending)];
-                int matching = waiting.Count(r => r.Filter is null || availableLoaders.Any(b => r.Filter(b)));
+                int matching = waiting.Count(r => availableLoaders.Any(r.MatchesBackend));
                 if (matching > 0)
                 {
                     pressures.Add((pressure, pressure.Heuristic(timeRel), matching == waiting.Length));
@@ -1428,7 +1450,7 @@ public class BackendHandler
                 {
                     Logs.Verbose($"Selecting backends outside of refusal set: {highestPressure.BadBackends.JoinString(", ")}");
                     List<T2IBackendData> valid = [.. availableLoaders.Where(b => !highestPressure.BadBackends.Contains(b.ID)
-                        && waiting.Any(r => r.Filter is null || r.Filter(b)))];
+                        && waiting.Any(r => r.MatchesBackend(b)))];
                     if (valid.IsEmpty())
                     {
                         if (highestPressure != request.Pressure || !request.IsPending
@@ -1475,7 +1497,7 @@ public class BackendHandler
                     {
                         throw new SwarmReadableErrorException($"Invalid server setting for ModelLoadOrderPreference: '{orderMode}' unrecognized");
                     }
-                    T2IBackendRequest[] loadRequests = [.. waiting.Where(r => r.Filter is null || r.Filter(availableBackend))];
+                    T2IBackendRequest[] loadRequests = [.. waiting.Where(r => r.MatchesBackend(availableBackend))];
                     Logs.Debug($"[BackendHandler] backend #{availableBackend.ID} will load a model: {highestPressure.Model.RawFilePath}, with {highestPressure.Count} requests waiting for {timeWait / 1000f:0.#} seconds");
                     List<Session.GenClaim> claims = [];
                     foreach (Session sess in highestPressure.Sessions)

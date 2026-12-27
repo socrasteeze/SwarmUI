@@ -111,7 +111,7 @@ html:has(.m-body) {
 
 /* Shared buttons. Keep text overflow and row sizing in the individual layouts. */
 .m-seed-random, .m-seg-button, .m-ratio-button, .m-picker-button, .m-wide-button,
-.m-prompt-image-add, .m-frame-paste, .m-refresh-button, .m-lora-sort-reverse,
+.m-job-machines, .m-prompt-image-add, .m-frame-paste, .m-refresh-button, .m-lora-sort-reverse,
 .m-models-sort-reverse, .m-model-favorite, .m-model-quick-add, .m-model-civitai-btn, .m-pagination-button,
 .m-coach-pill, .m-coach-profile-choice, .m-coach-mode-choice, .m-coach-apply-button,
 .m-coach-undo-button, .m-coach-lora-insert, .m-coach-role-choice, .m-coach-custom-save,
@@ -1004,6 +1004,13 @@ details[open] > summary > .m-caret,
     --m-preview-h: 45dvh;
     background: var(--background);
     padding-bottom: var(--m-gap);
+}
+.m-job-machines {
+    min-height: var(--m-touch);
+    margin-bottom: var(--m-gap);
+}
+.m-job-machines[hidden] {
+    display: none;
 }
 /* --m-preview-cell-h is set by renderPreviewState. One tile fills the canvas. Two or more rows share it,
    at most two rows visible, so the block height never changes. Column count follows the box width and the

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
+using SwarmUI.Backends;
 using SwarmUI.Builtin_GridGeneratorExtension;
 using SwarmUI.Core;
 using SwarmUI.Utils;
@@ -94,6 +95,8 @@ public class MobileEnhancementsExtension : Extension
         API.RegisterAPICall(GetMyGenerationStatus, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(WatchMyGenerationWS, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(InterruptMyGeneration, true, Permissions.BasicImageGeneration);
+        API.RegisterAPICall(GetGenerationJobMachines, false, Permissions.BasicImageGeneration);
+        API.RegisterAPICall(SetGenerationJobMachines, true, Permissions.BasicImageGeneration);
         API.RegisterAPICall(GetSimpleAutocompletions, false, Permissions.FundamentalGenerateTabAccess);
         API.RegisterAPICall(SimpleImageBrowserAPI.ListSimpleImageFolder, false, SimpleImageBrowserAPI.BrowsePermission);
         API.RegisterAPICall(SimpleImageBrowserAPI.ReadSimpleImage, false, SimpleImageBrowserAPI.BrowsePermission);
@@ -115,6 +118,7 @@ public class MobileEnhancementsExtension : Extension
         JArray jobs = [];
         long remaining = 0;
         bool planning = false;
+        string[] available = null;
         foreach (Session ownedSession in sessions)
         {
             foreach (Session.GenClaim claim in ownedSession.Claims.Values)
@@ -123,7 +127,12 @@ public class MobileEnhancementsExtension : Extension
                 {
                     continue;
                 }
-                jobs.Add(DescribeGeneration(claim));
+                if (available is null && claim.JobMachines is not null && string.IsNullOrEmpty(forwarded_request_id)
+                    && session.User.HasPermission(Permissions.BasicImageGeneration))
+                {
+                    available = GenerationJobMachines.Machines(Program.Backends.EnumerateT2IBackends, availableOnly: true);
+                }
+                jobs.Add(DescribeGeneration(claim, available));
                 // WaitingGenerations includes LiveGens, and both count workflows. The image tally
                 // includes queued and running outputs once, even when a workflow produces several images.
                 long pending = Interlocked.Read(ref claim.RemainingImages);
@@ -141,14 +150,14 @@ public class MobileEnhancementsExtension : Extension
     }
 
     /// <summary>Serializes the job phase and scalar progress used by status polling and watch snapshots.</summary>
-    private static JObject DescribeGeneration(Session.GenClaim claim)
+    private static JObject DescribeGeneration(Session.GenClaim claim, string[] availableMachines = null)
     {
         bool running = Volatile.Read(ref claim.LiveGens) > 0;
         Session.GenClaim.JobProgress progress = running ? claim.Progress : null;
         string phase = claim.ShouldCancel ? "canceling" : claim.IsFinalizing ? "finalizing"
             : progress?.IsLoading == true ? "loading" : running ? "running" : "queued";
         long requestId = Interlocked.Read(ref claim.RequestId);
-        return new JObject()
+        JObject job = new()
         {
             ["job_id"] = claim.JobId,
             ["request_id"] = requestId == 0 ? null : $"{requestId}",
@@ -159,6 +168,86 @@ public class MobileEnhancementsExtension : Extension
             ["step"] = progress?.Step,
             ["total_steps"] = progress?.TotalSteps
         };
+        if (availableMachines is not null && claim.JobMachines is GenerationJobMachines selection)
+        {
+            AddMachineFields(job, selection, availableMachines);
+        }
+        return job;
+    }
+
+    /// <summary>Writes routing for queued work. A null allowed set means Automatic.</summary>
+    private static void AddMachineFields(JObject job, GenerationJobMachines selection, string[] available)
+    {
+        job["allowed_machines"] = selection.Allowed is null ? JValue.CreateNull() : new JArray(selection.Allowed.Order(StringComparer.Ordinal));
+        job["available_machines"] = new JArray(available);
+    }
+
+    /// <summary>Lists this user's tracked generation jobs that can still be routed.</summary>
+    private static IEnumerable<Session.GenClaim> ActiveMachineJobs(Session session)
+        => session.User.CurrentSessions.Values.SelectMany(owned => owned.Claims.Values)
+            .Where(claim => claim.JobMachines is not null && !claim.ShouldCancel && !claim.IsFinalizing);
+
+    /// <summary>Serializes the machine settings for one job.</summary>
+    private static JObject DescribeJobMachines(Session.GenClaim claim, GenerationJobMachines selection, string[] available)
+    {
+        JObject job = new() { ["job_id"] = claim.JobId, ["kind"] = claim.JobKind };
+        AddMachineFields(job, selection, available);
+        return job;
+    }
+
+    /// <summary>Returns the allowed and available generation machines for the caller's active jobs.</summary>
+    [API.APIDescription("List routing for the caller's active jobs. A null allowed_machines set means Automatic. Available machines have enabled, running workers.",
+        """
+            "jobs": [{ "job_id": "<id>", "kind": "grid", "allowed_machines": ["spoke:7"], "available_machines": ["hub", "spoke:7"] }]
+        """)]
+    public Task<JObject> GetGenerationJobMachines(Session session,
+        [API.APIParameter("An active job ID. Omit it to list jobs across your sessions.")] string job_id = "")
+    {
+        string[] available = GenerationJobMachines.Machines(Program.Backends.EnumerateT2IBackends, availableOnly: true);
+        JArray jobs = new(ActiveMachineJobs(session).Where(claim => string.IsNullOrEmpty(job_id) || claim.JobId == job_id)
+            .Select(claim => DescribeJobMachines(claim, claim.JobMachines, available)));
+        if (!string.IsNullOrEmpty(job_id) && jobs.Count == 0)
+        {
+            return Task.FromResult(Utilities.ErrorObj("Generation job is unknown or finished.", "generation_job_unavailable"));
+        }
+        return Task.FromResult(new JObject() { ["jobs"] = jobs });
+    }
+
+    /// <summary>Changes which machines can receive this job's remaining workflows.</summary>
+    [API.APIDescription("Change queued routing for the caller's active job. Running workflows keep their assigned backend.",
+        """
+            "success": true, "job": { "job_id": "<id>", "kind": "grid", "allowed_machines": ["hub", "spoke:7"], "available_machines": ["hub", "spoke:7"] }
+        """)]
+    public Task<JObject> SetGenerationJobMachines(Session session,
+        [API.APIParameter("An active job ID from GetGenerationJobMachines.")] string job_id,
+        [API.APIParameter("Machine identities: hub, spoke:<parent backend ID>, or a numeric backend ID as a string.")] string[] machines,
+        [API.APIParameter("replace, add, or remove. Removing from Automatic starts with all configured machines.")] string mode = "replace")
+    {
+        Session.GenClaim claim = ActiveMachineJobs(session).FirstOrDefault(candidate => candidate.JobId == job_id);
+        if (claim is null)
+        {
+            return Task.FromResult(Utilities.ErrorObj("Generation job is unknown or finished.", "generation_job_unavailable"));
+        }
+        if (mode is not ("replace" or "add" or "remove") || machines is null || machines.Length == 0)
+        {
+            return Task.FromResult(Utilities.ErrorObj("Supply at least one machine and a mode of replace, add, or remove.", "invalid_machine_update"));
+        }
+        BackendHandler handler = Program.Backends;
+        BackendHandler.T2IBackendData[] backends = [.. handler.EnumerateT2IBackends];
+        string[] known = GenerationJobMachines.Machines(backends, availableOnly: false);
+        HashSet<string> valid = [.. known, .. backends.Select(backend => $"{backend.ID}")];
+        if (machines.Any(machine => !valid.Contains(machine)))
+        {
+            return Task.FromResult(Utilities.ErrorObj("One or more machine identities are unknown.", "unknown_generation_machine"));
+        }
+        string error = claim.UpdateJobMachines(mode, machines, known, out GenerationJobMachines selection);
+        if (error is not null)
+        {
+            return Task.FromResult(Utilities.ErrorObj(error, selection is null ? "generation_job_unavailable" : "invalid_machine_update"));
+        }
+        handler.CheckBackendsSignal.Set();
+        string[] available = GenerationJobMachines.Machines(backends, availableOnly: true);
+        return Task.FromResult(new JObject() { ["success"] = true, ["job"] = DescribeJobMachines(claim, selection, available) });
     }
 
     /// <summary>Observes a caller-owned generation claim without changing it or attaching to its original session.</summary>
@@ -200,7 +289,9 @@ public class MobileEnhancementsExtension : Extension
                 {
                     if (sequence < 0)
                     {
-                        frame["job"] = DescribeGeneration(claim);
+                        string[] available = claim.JobMachines is not null && session.User.HasPermission(Permissions.BasicImageGeneration)
+                            ? GenerationJobMachines.Machines(Program.Backends.EnumerateT2IBackends, availableOnly: true) : null;
+                        frame["job"] = DescribeGeneration(claim, available);
                     }
                     using CancellationTokenSource sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     sendTimeout.CancelAfter(TimeSpan.FromSeconds(10));

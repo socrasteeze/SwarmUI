@@ -89,6 +89,11 @@ class MCreate {
         this.previewCanvasBar = mUI.el('div', 'm-preview-canvas-bar');
         this.previewCanvas.appendChild(this.previewCanvasBar);
         this.previewWrap.appendChild(this.previewCanvas);
+        this.jobMachinesButton = mUI.el('button', 'm-job-machines', 'Job machines');
+        this.jobMachinesButton.type = 'button';
+        this.jobMachinesButton.setAttribute('aria-haspopup', 'dialog');
+        this.jobMachinesButton.setAttribute('aria-expanded', 'false');
+        this.jobMachinesButton.addEventListener('click', () => this.openJobMachines());
         this.pending = false;
         this.previewRendering = false;
         this.renderPreviewState();
@@ -258,6 +263,75 @@ class MCreate {
         this.renderPreviewState();
     }
 
+    /** Names a scheduler machine from the current backend snapshot. */
+    jobMachineName(id) {
+        if (id == 'hub') {
+            return 'Hub';
+        }
+        let row = mState.backendTargets.find(row => row.kind == 'remote' && `spoke:${row.parent}` == id);
+        return row?.label || id;
+    }
+
+    /** Shows and expands the allowed set for the job on display. */
+    openJobMachines() {
+        let jobId = this.trackedJob?.job_id;
+        if (this.jobMachinesButton.hidden || !jobId) {
+            return;
+        }
+        let content = mUI.el('div', 'm-lora-sheet');
+        content.appendChild(mUI.el('div', 'm-sheet-title', 'Job machines'));
+        let rows = mUI.el('div', 'm-model-results');
+        content.appendChild(rows);
+        let previous = '';
+        let sending = false;
+        let close = mUI.openSheet(content, () => {
+            this.renderJobMachineRows = null;
+            this.jobMachinesButton.setAttribute('aria-expanded', 'false');
+        });
+        this.jobMachinesButton.setAttribute('aria-expanded', 'true');
+        this.renderJobMachineRows = () => {
+            let job = this.trackedJob;
+            if (this.jobMachinesButton.hidden || job.job_id != jobId) {
+                close();
+                return;
+            }
+            let allowed = job.allowed_machines;
+            let available = allowed ? job.available_machines.filter(id => !allowed.includes(id)) : [];
+            let signature = JSON.stringify([allowed, available, sending]);
+            if (signature == previous) {
+                return;
+            }
+            previous = signature;
+            rows.replaceChildren();
+            for (let label of allowed ? allowed.map(id => this.jobMachineName(id)) : ['Automatic']) {
+                rows.appendChild(mUI.el('div', 'm-model-result', label));
+            }
+            for (let id of available) {
+                let button = mUI.el('button', 'm-job-machines', `Add ${this.jobMachineName(id)}`);
+                button.type = 'button';
+                button.disabled = sending;
+                button.addEventListener('click', () => {
+                    if (sending) {
+                        return;
+                    }
+                    sending = true;
+                    this.renderJobMachineRows();
+                    genericRequest('SetGenerationJobMachines', { job_id: jobId, machines: [id], mode: 'add' }, () => {
+                        close();
+                        mGen.pollStatus();
+                    }, 0, error => {
+                        sending = false;
+                        this.renderJobMachineRows?.();
+                        mGen.pollStatus();
+                        mUI.warn(`Could not add machine: ${error}`);
+                    });
+                });
+                rows.appendChild(button);
+            }
+        };
+        this.renderJobMachineRows();
+    }
+
     /** Syncs the preview's empty/pending classes and the canvas label.
      *
      * The block occupies the same height in every one of these states - idle, queued, generating, done - so
@@ -270,6 +344,11 @@ class MCreate {
         let count = Object.keys(this.liveTiles).length;
         this.previewWrap.classList.toggle('m-preview-empty', count == 0);
         let job = this.trackedJob;
+        if (this.jobMachinesButton) {
+            this.jobMachinesButton.hidden = this.reconnecting || !Array.isArray(job?.available_machines)
+                || !Object.hasOwn(job, 'allowed_machines') || job.phase == 'canceling' || job.phase == 'finalizing';
+            this.renderJobMachineRows?.();
+        }
         let percent = !this.reconnecting && Number.isFinite(job?.percent) ? Math.round(job.percent) : null;
         let phases = { queued: 'Queued', loading: 'Loading', running: 'Running', finalizing: 'Saving', canceling: 'Stopping' };
         let label = this.reconnecting ? 'Reconnecting' : job ? phases[job.phase] || 'Running' : this.pending ? 'Queued...' : 'No preview yet';
@@ -534,6 +613,7 @@ class MCreate {
         // Flex column so children keep their natural height rather than being shrunk to fit (see m.css).
         panel.classList.add('m-create-panel');
         panel.appendChild(this.previewWrap);
+        panel.appendChild(this.jobMachinesButton);
         panel.appendChild(this.resolvedWrap);
         this.presetRow = mUI.el('div', 'm-preset-row');
         this.archSelect = mUI.el('select', 'm-arch-select');
@@ -1021,9 +1101,15 @@ class MCreate {
         let results = mUI.el('div', 'm-model-results');
         content.appendChild(results);
         let close = null;
+        let selectedTarget = () => typeof mGrid != 'undefined' && mGrid.isOn() ? mGrid.backend : mState.genTarget;
         let pick = (target) => {
-            mState.genTarget = MState.normalizeGenTarget(target);
-            mState.changed();
+            if (typeof mGrid != 'undefined' && mGrid.isOn()) {
+                mGrid.setBackend(target);
+            }
+            else {
+                mState.genTarget = MState.normalizeGenTarget(target);
+                mState.changed();
+            }
             close();
         };
         let renderRows = () => {
@@ -1037,7 +1123,7 @@ class MCreate {
                     text.appendChild(mUI.el('div', 'm-model-sub', sub));
                 }
                 item.appendChild(text);
-                if (MState.sameGenTarget(mState.genTarget, target)) {
+                if (MState.sameGenTarget(selectedTarget(), target)) {
                     item.classList.add('m-selected');
                 }
                 if (usable) {
@@ -1074,13 +1160,17 @@ class MCreate {
             }
             add({ 'kind': 'auto' }, 'Automatic', '', true);
         };
+        this.renderGenTargetRows = renderRows;
         renderRows();
         mState.refreshBackendTargets(() => {
             renderRows();
             this.renderGenTarget();
         });
         this.genTargetButton.setAttribute('aria-expanded', 'true');
-        close = mUI.openSheet(content, () => this.genTargetButton.setAttribute('aria-expanded', 'false'));
+        close = mUI.openSheet(content, () => {
+            this.renderGenTargetRows = null;
+            this.genTargetButton.setAttribute('aria-expanded', 'false');
+        });
     }
 
     /** Re-renders every dynamic region from state. */

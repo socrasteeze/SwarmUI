@@ -2,6 +2,7 @@ using FreneticUtilities.FreneticExtensions;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Backends;
+using SwarmUI.Builtin_MobileEnhancementsExtension;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Utils;
@@ -75,10 +76,11 @@ namespace SwarmUI.Text2Image
         public static List<Func<T2IParamInput, BackendHandler.T2IBackendData, bool>> AltBackendValidators = [];
 
         /// <summary>Helper to create a function to match a backend to a user input request.</summary>
-        public static Func<BackendHandler.T2IBackendData, bool> BackendMatcherFor(T2IParamInput user_input)
+        public static Func<BackendHandler.T2IBackendData, bool> BackendMatcherFor(T2IParamInput user_input, bool matchExactBackend = true)
         {
             string type = user_input.Get(T2IParamTypes.BackendType, "any");
-            bool requireId = user_input.TryGet(T2IParamTypes.ExactBackendID, out string reqIdStr);
+            string reqIdStr = null;
+            bool requireId = matchExactBackend && user_input.TryGet(T2IParamTypes.ExactBackendID, out reqIdStr);
             int reqId = requireId ? int.Parse(reqIdStr) : -1;
             string typeLow = type.ToLowerFast();
             return backend =>
@@ -308,7 +310,10 @@ namespace SwarmUI.Text2Image
                 PreGenerateEvent?.Invoke(new(user_input));
                 claim.Extend(backendWaits: 1);
                 sendStatus();
-                backend = await Program.Backends.GetNextT2IBackend(TimeSpan.FromMinutes(backendTimeoutMin), user_input.Get(T2IParamTypes.Model), user_input, filter: BackendMatcherFor(user_input), session: user_input.SourceSession, notifyWillLoad: sendStatus, cancel: claim.InterruptToken);
+                bool useJobMachines = claim.JobMachines is not null;
+                backend = await Program.Backends.GetNextT2IBackend(TimeSpan.FromMinutes(backendTimeoutMin), user_input.Get(T2IParamTypes.Model), user_input,
+                    filter: BackendMatcherFor(user_input, !useJobMachines), session: user_input.SourceSession, notifyWillLoad: sendStatus, cancel: claim.InterruptToken,
+                    jobClaim: useJobMachines ? claim : null, exactBackendId: useJobMachines ? GenerationJobMachines.ReadExactBackend(user_input) : null);
             }
             catch (SwarmReadableErrorException ex)
             {

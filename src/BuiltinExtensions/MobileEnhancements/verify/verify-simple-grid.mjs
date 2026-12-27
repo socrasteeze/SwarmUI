@@ -1482,7 +1482,7 @@ const gridBackends = await page.evaluate(async () => {
         control.value = [...control.options].find(option => option.textContent == name).value;
         control.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    let run = async (doubleTap = false) => {
+    let run = async (doubleTap = false, afterStart = null) => {
         let before = { calls, runs };
         window.__grid = null;
         delay = 20;
@@ -1490,6 +1490,7 @@ const gridBackends = await page.evaluate(async () => {
         if (doubleTap) {
             mCreate.doGenerate();
         }
+        afterStart?.();
         await new Promise(resolve => setTimeout(resolve, 150));
         delay = 0;
         let base = window.__grid?.base;
@@ -1536,11 +1537,28 @@ const gridBackends = await page.evaluate(async () => {
         closeSheets();
         mGrid.open();
         remoteSelected.reopened = select().selectedOptions[0].textContent;
+        let targetRow = name => [...__sheet().querySelectorAll('.m-model-result')]
+            .find(row => row.querySelector('.m-model-name')?.textContent == name);
+        let selectedRow = () => __sheet().querySelector('.m-model-result.m-selected .m-model-name')?.textContent;
+        let mode = name => [...__sheet().querySelectorAll('.m-gen-mode .m-seg-button')]
+            .find(button => button.textContent == name).click();
         mCreate.openGenTargetSheet();
-        [...__sheet().querySelectorAll('.m-model-result')].find(row => row.querySelector('.m-model-name')?.textContent == 'Peer').click();
+        let gridHighlight = selectedRow();
+        mode('Single');
+        let singleHighlight = selectedRow();
+        targetRow('Peer').click();
+        await new Promise(resolve => requestAnimationFrame(resolve));
         let singleSelected = { target: mState.genTarget, grid: mGrid.backend, label: label() };
+        mCreate.openGenTargetSheet();
+        mode('Grid');
+        let restoredHighlight = selectedRow();
+        targetRow('Peer').click();
+        let gridCaret = { stored: MGrid.loadBackend(), footer: select().selectedOptions[0].textContent, label: label(),
+            single: mState.genTarget, gridHighlight, singleHighlight, restoredHighlight };
+        choose('Spoke');
         fixtures = inventory(17, -93);
-        let remote = await run();
+        let remote = await run(false, () => choose('Hub'));
+        choose('Spoke');
         fixtures = inventory(17, -93, false);
         let unavailable = await run();
         let preference = { backend: mGrid.backend, stored: JSON.parse(localStorage.getItem(MGrid.BackendKey)) };
@@ -1555,7 +1573,7 @@ const gridBackends = await page.evaluate(async () => {
         let singleInput;
         mGen.generate = (input, onSettled) => { singleInput = input; onSettled(); };
         mCreate.doGenerate();
-        return { opened, auto, hubSelected, hub, remoteSelected, singleSelected, remote, unavailable, preference,
+        return { opened, auto, hubSelected, hub, remoteSelected, singleSelected, gridCaret, remote, unavailable, preference,
             controlPinned, singleLabel, singlePin: singleInput?.exactbackendid };
     }
     finally {
@@ -1584,16 +1602,21 @@ check('Auto refreshes the backend list at send and omits exactbackendid even on 
 check('a double tap runs one Hub grid using the refreshed local ID',
     isBackend(gridBackends.hubSelected.backend, 'local') && gridBackends.hubSelected.label == 'Grid Hub'
     && gridBackends.hub.calls == 1 && gridBackends.hub.runs == 1 && `${gridBackends.hub.pin}` == '17', JSON.stringify(gridBackends.hub));
-check('the selected remote persists its parent ID and resolves the new worker ID at send',
+check('the selected remote persists its parent ID and resolves the worker for the target at tap time',
     isBackend(gridBackends.remoteSelected.backend, 'remote', '9') && gridBackends.remoteSelected.label == 'Grid Spoke'
     && isBackend(gridBackends.remoteSelected.stored, 'remote', '9') && isBackend(gridBackends.remoteSelected.restored, 'remote', '9')
     && gridBackends.remoteSelected.reopened == 'Spoke'
     && gridBackends.remote.calls == 1 && gridBackends.remote.runs == 1 && `${gridBackends.remote.pin}` == '-93',
     JSON.stringify({ selected: gridBackends.remoteSelected, remote: gridBackends.remote }));
-check('Generate on still selects the single-generation backend independently, including while in Grid mode',
+check('Generate on selects the Single backend independently',
     isBackend(gridBackends.singleSelected.target, 'remote', '10') && isBackend(gridBackends.singleSelected.grid, 'remote', '9')
-    && gridBackends.singleSelected.label == 'Grid Spoke' && gridBackends.singleLabel == 'Peer' && `${gridBackends.singlePin}` == '-101',
+    && gridBackends.singleSelected.label == 'Peer' && gridBackends.singleLabel == 'Peer' && `${gridBackends.singlePin}` == '-101',
     JSON.stringify(gridBackends.singleSelected));
+check('the caret highlights the active mode target and shares the Grid setting with the footer',
+    gridBackends.gridCaret.gridHighlight == 'Spoke' && gridBackends.gridCaret.singleHighlight?.endsWith('(hub)')
+    && gridBackends.gridCaret.restoredHighlight == 'Spoke' && isBackend(gridBackends.gridCaret.stored, 'remote', '10')
+    && gridBackends.gridCaret.footer == 'Peer' && gridBackends.gridCaret.label == 'Grid Peer'
+    && isBackend(gridBackends.gridCaret.single, 'remote', '10'), JSON.stringify(gridBackends.gridCaret));
 check('an unavailable grid backend falls back to Auto with a warning and keeps its saved preference',
     gridBackends.unavailable.sent && !gridBackends.unavailable.pinned && gridBackends.unavailable.warning
     && gridBackends.unavailable.toast.includes('Auto') && isBackend(gridBackends.preference.backend, 'remote', '9')

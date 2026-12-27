@@ -161,6 +161,52 @@ fresh.requests.at(-1).success({ count: 1, remaining: 7, jobs: [{ job_id: 'new-re
 check('focus recovers work started elsewhere while idle', chip.textContent == '7' && chip.style.display == '' && fresh.intervals.size == 1);
 
 
+let machines = makeTestSocket();
+let machineSheet;
+function machineElement(tag, classes, textContent) {
+    return {
+        textContent, children: [], events: {},
+        appendChild(child) { this.children.push(child); },
+        replaceChildren() { this.children = []; },
+        setAttribute() {},
+        addEventListener(name, callback) { this.events[name] = callback; }
+    };
+}
+Object.assign(machines.context, {
+    mGen: machines.socket,
+    mState: { backendTargets: [{ kind: 'remote', parent: '12', label: 'Fixture peer' }] }
+});
+Object.assign(machines.context.mUI, {
+    el: machineElement,
+    openSheet(content, onClose) {
+        machineSheet = content;
+        return () => { machineSheet = null; onClose(); };
+    }
+});
+vm.runInContext(readClient('m_create').split('\nmCreate = new MCreate();')[0] + `
+    this.create = Object.create(MCreate.prototype);
+    create.jobMachinesButton = mUI.el('button');
+    create.trackedJob = { job_id: 'fixture-job', allowed_machines: ['hub'], available_machines: ['hub', 'spoke:12'] };
+`, machines.context);
+machines.context.create.openJobMachines();
+let machineRows = machineSheet.children[1];
+check('a pinned job displays the allowed machine and only offers other available machines',
+    machineRows.children.map(row => row.textContent).join() == 'Hub,Add Fixture peer');
+let addFixturePeer = machineRows.children[1].events.click;
+addFixturePeer();
+addFixturePeer();
+check('adding a machine sends one job-scoped request',
+    machines.requests.length == 1 && machines.requests[0].route == 'SetGenerationJobMachines'
+    && machines.requests[0].data.job_id == 'fixture-job' && machines.requests[0].data.machines.join() == 'spoke:12'
+    && machines.requests[0].data.mode == 'add');
+machines.requests[0].success({});
+check('the machine sheet closes and refreshes status after adding',
+    machineSheet == null && machines.requests[1]?.route == 'GetMyGenerationStatus');
+machines.context.create.trackedJob.allowed_machines = null;
+machines.context.create.openJobMachines();
+check('an unrestricted job displays Automatic without narrowing the set',
+    machineSheet.children[1].children.map(row => row.textContent).join() == 'Automatic');
+
 // The fake transport never connects to a server. All jobs, tiles and previews are synthetic.
 let recovered = makeTestSocket();
 recovered.context.mGen = recovered.socket;

@@ -1176,6 +1176,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- `src/Accounts/Session.cs`, `src/Backends/BackendHandler.cs`, `src/Text2Image/T2IEngine.cs`, `src/WebAPI/T2IAPI.cs`, and the GridGenerator and MobileEnhancements extensions. **Generation job machine routing.** A claim captures the request's backend pin. The scheduler checks job routing during queue selection and backend assignment. The job owner can update routing through `SetGenerationJobMachines`. Assigned workflows keep their backend.
+
 - **Spoke cache and ComfyUI worker recovery.** `SpokeModelCache.cs` times out stalled transfers after two minutes of active I/O and applies the five-minute retry delay. `NetworkBackendUtils.cs` forwards child stderr. `ComfyUIAPIAbstractBackend.cs` and `ComfyUISelfStartBackend.cs` route managed prompt submissions through `ComfyPromptWorkerHealth.cs`. Recovery honors AutoRestart and the shutdown state in `Program.cs`, with at most three worker restarts per backend in ten minutes.
 
 - **Literal parentheses in prompt expansions.** `T2IPromptHandling` and TagDex protect inserted aliases with `LegacyPromptParser.EscapeLiteralParens` when `T2IParamInput.UsesLegacyPromptParser` is true. Explicit numeric weights and embedded tags keep their syntax. Inline presets defer legacy conversion to the outer prompt. Retries and requests forwarded through `T2IAPI` skip a second legacy conversion.

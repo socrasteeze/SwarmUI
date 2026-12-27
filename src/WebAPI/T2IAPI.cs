@@ -351,6 +351,7 @@ public static class T2IAPI
         try
         {
             user_input = RequestToParams(session, rawInput);
+            claim.InitializeJobMachines(user_input);
             Interlocked.Exchange(ref claim.RequestId, user_input.UserRequestId);
             continueAfterErrors = user_input.Get(T2IParamTypes.ContinueAfterErrors, false);
         }

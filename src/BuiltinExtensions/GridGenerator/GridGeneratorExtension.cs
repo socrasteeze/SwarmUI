@@ -914,6 +914,7 @@ public class GridGeneratorExtension : Extension
         try
         {
             baseParams = T2IAPI.RequestToParams(session, raw["baseParams"] as JObject, false);
+            claim.InitializeJobMachines(baseParams);
             Interlocked.Exchange(ref claim.RequestId, baseParams.UserRequestId);
             outputFolderName = CleanFolderName(outputFolderName);
         }

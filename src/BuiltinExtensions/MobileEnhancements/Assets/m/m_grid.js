@@ -181,6 +181,7 @@ class MGrid {
             /* private mode / quota */
         }
         mCreate.renderGenTarget();
+        mCreate.renderGenTargetRows?.();
     }
 
     /** Whether this session may use the given grid operation. */
@@ -451,43 +452,56 @@ class MGrid {
         return { kind: 'auto' };
     }
 
+    /** Updates the shared Grid target from either machine picker. */
+    setBackend(target) {
+        this.backend = MState.normalizeGenTarget(target);
+        let value = JSON.stringify(this.backend);
+        try {
+            if (this.backend.kind == 'auto') {
+                localStorage.removeItem(MGrid.BackendKey);
+            }
+            else {
+                localStorage.setItem(MGrid.BackendKey, value);
+            }
+        }
+        catch (e) {
+            /* private mode / quota */
+        }
+        let select = this.sheetContent?.querySelector('.m-grid-backend');
+        if (select) {
+            this.renderBackendPicker(select);
+        }
+        mCreate.renderGenTarget();
+        mCreate.renderGenTargetRows?.();
+    }
+
     /** Lists the hub and each usable spoke once, even if it has several workers. */
+    renderBackendPicker(select) {
+        let targets = [{ kind: 'auto' }];
+        for (let row of mState.backendTargets) {
+            if (row.usable && !targets.some(target => MState.sameGenTarget(target, row))) {
+                targets.push(MState.normalizeGenTarget(row));
+            }
+        }
+        select.replaceChildren();
+        for (let target of targets) {
+            let option = mUI.el('option', '', MCreate.genTargetName(target, mState.backendTargets));
+            option.value = JSON.stringify(target);
+            option.selected = MState.sameGenTarget(target, this.backend);
+            select.appendChild(option);
+        }
+    }
+
+    /** Builds the Grid footer's machine selector. */
     backendPicker() {
         let select = mUI.el('select', 'm-choice-select m-grid-backend');
         select.setAttribute('aria-label', 'Grid backend');
-        let render = () => {
-            let targets = [{ kind: 'auto' }];
-            for (let row of mState.backendTargets) {
-                if (row.usable && !targets.some(target => MState.sameGenTarget(target, row))) {
-                    targets.push(MState.normalizeGenTarget(row));
-                }
-            }
-            select.replaceChildren();
-            for (let target of targets) {
-                let option = mUI.el('option', '', MCreate.genTargetName(target, mState.backendTargets));
-                option.value = JSON.stringify(target);
-                option.selected = MState.sameGenTarget(target, this.backend);
-                select.appendChild(option);
-            }
-        };
         select.addEventListener('change', () => {
-            this.backend = JSON.parse(select.value);
-            try {
-                if (this.backend.kind == 'auto') {
-                    localStorage.removeItem(MGrid.BackendKey);
-                }
-                else {
-                    localStorage.setItem(MGrid.BackendKey, select.value);
-                }
-            }
-            catch (e) {
-                /* private mode / quota */
-            }
-            mCreate.renderGenTarget();
+            this.setBackend(JSON.parse(select.value));
         });
-        render();
+        this.renderBackendPicker(select);
         mState.refreshBackendTargets(() => {
-            render();
+            this.renderBackendPicker(select);
             mCreate.renderGenTarget();
         });
         return select;
@@ -508,6 +522,7 @@ class MGrid {
             mUI.warn('Type a prompt or pick a preset first.');
             return;
         }
+        let backend = this.backend;
         let action = mCreate.beginAction();
         // Re-read on every run, as doGenerate does: a spoke's worker id changes whenever the spoke restarts.
         mState.refreshBackendTargets(() => {
@@ -529,13 +544,13 @@ class MGrid {
                 let warning = '';
                 if (!base.controlnetimageinput) {
                     delete base.exactbackendid;
-                    if (this.backend.kind != 'auto') {
-                        let worker = mState.findBackendTarget(this.backend);
+                    if (backend.kind != 'auto') {
+                        let worker = mState.findBackendTarget(backend);
                         if (worker) {
                             base.exactbackendid = worker.id;
                         }
                         else {
-                            warning = `${MCreate.genTargetName(this.backend, mState.backendTargets)} unavailable. Using Auto.`;
+                            warning = `${MCreate.genTargetName(backend, mState.backendTargets)} unavailable. Using Auto.`;
                         }
                     }
                 }
@@ -657,6 +672,7 @@ class MGrid {
         this.syncModeSheet();
         if (typeof mCreate != 'undefined' && mCreate.renderGenTarget) {
             mCreate.renderGenTarget();
+            mCreate.renderGenTargetRows?.();
         }
     }
 

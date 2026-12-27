@@ -2,11 +2,13 @@ using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
 using LiteDB;
 using SwarmUI.Builtin_MobileEnhancementsExtension;
+using SwarmUI.Backends;
 using SwarmUI.Core;
 using SwarmUI.Media;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 
 namespace SwarmUI.Accounts;
@@ -114,8 +116,11 @@ public class Session : IEquatable<Session>
         /// <summary>Cancellation source linked to the session interrupt.</summary>
         private readonly CancellationTokenSource ClaimInterrupt;
 
-        /// <summary>Serializes cancellation with disposal.</summary>
-        private readonly object LifetimeLock = new();
+        /// <summary>Serializes cancellation, disposal, and job routing changes with backend assignment.</summary>
+        internal readonly object LifetimeLock = new();
+
+        /// <summary>Machine selection once the original request passes parameter validation.</summary>
+        internal volatile GenerationJobMachines JobMachines;
 
         /// <summary>Whether this claim has completed and been removed.</summary>
         private bool Disposed;
@@ -164,6 +169,51 @@ public class Session : IEquatable<Session>
             Preview = jobKind is not null && !Program.IsSpokeMode ? new() : null;
             Extend(gens, modelLoads, backendWaits, liveGens);
             session.Claims[ID] = this;
+        }
+
+        /// <summary>Captures the submitted backend pin before dispatching work.</summary>
+        internal void InitializeJobMachines(T2IParamInput input)
+        {
+            JobMachines = GenerationJobMachines.Initial(input);
+        }
+
+        /// <summary>Checks the current routing snapshot for a pending backend assignment.</summary>
+        internal bool AllowsJobBackend(BackendHandler.T2IBackendData backend, int? fallbackExactId)
+            => JobMachines?.Allows(backend, fallbackExactId) ?? true;
+
+        /// <summary>Changes this job's queued routing and publishes the new snapshot as one operation.</summary>
+        internal string UpdateJobMachines(string mode, string[] machines, string[] knownMachines, out GenerationJobMachines result)
+        {
+            lock (LifetimeLock)
+            {
+                result = JobMachines;
+                if (Disposed || ShouldCancel || IsFinalizing || result is null)
+                {
+                    result = null;
+                    return "Generation job is unknown or finished.";
+                }
+                ImmutableHashSet<string> allowed = result.Allowed;
+                if (mode == "add" && allowed is null)
+                {
+                    return null;
+                }
+                allowed = mode switch
+                {
+                    "replace" => [.. machines],
+                    "add" => allowed.Union(machines),
+                    _ => (allowed ?? [.. knownMachines]).Except(machines)
+                };
+                if (allowed.IsEmpty)
+                {
+                    return "A generation job must allow at least one machine.";
+                }
+                if (result.Allowed?.SetEquals(allowed) == true)
+                {
+                    return null;
+                }
+                result = JobMachines = new(allowed, null);
+                return null;
+            }
         }
 
         /// <summary>Stops this claim if it is still active.</summary>
