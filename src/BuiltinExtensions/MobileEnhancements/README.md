@@ -74,7 +74,7 @@ Preset Folder and Preset share the first control row. Checkpoint and LoRA share 
 
 Typing in the prompt or the negative prompt waits briefly, then saves once. Leaving the field, tapping Generate, or leaving the page writes immediately if a save is still waiting. Seed, Steps, and the other controls still save as soon as they change. An attached photo is not rebuilt when an unrelated control changes.
 
-Prefix has no separate visible label and disables contact autofill hints, automatic capitalization, autocorrection, and spelling checks. Sampler and Scheduler display their selected values without repeated labels. Aspect and Side Length keep accessible names and dimension tooltips without top labels. Reset Params remains at the bottom of Create. Characters remains available from the bottom navigation.
+The File stem field sets the filename prefix. It lowercases typed text, turns spaces into dashes, and keeps slashes as folder separators. The field disables browser autofill, automatic capitalization, autocorrection, and spelling checks. Sampler and Scheduler display their selected values without repeated labels. Aspect and Side Length keep accessible names and dimension tooltips without top labels. Reset Params remains at the bottom of Create. Characters remains available from the bottom navigation.
 
 ## /simple attached photo cropping
 

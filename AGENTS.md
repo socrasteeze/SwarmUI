@@ -1176,6 +1176,8 @@ Entries below are dated in **local time (-0700)** and listed newest first. One e
 
 ## Fork Delta (living list — keep updated)
 
+- `src/Accounts/User.cs`. Output paths lowercase the supplied filename prefix. Automatic placement adds a separator underscore when the prefix and filename both have text. Explicit `[filenameprefix]` tags use the format's separators.
+
 - `src/Accounts/Session.cs`, `src/Backends/BackendHandler.cs`, `src/Text2Image/T2IEngine.cs`, `src/WebAPI/T2IAPI.cs`, and the GridGenerator and MobileEnhancements extensions. **Generation job machine routing.** A claim captures the request's backend pin. The scheduler checks job routing during queue selection and backend assignment. The job owner can update routing through `SetGenerationJobMachines`. Assigned workflows keep their backend.
 
 - **Spoke cache and ComfyUI worker recovery.** `SpokeModelCache.cs` times out stalled transfers after two minutes of active I/O and applies the five-minute retry delay. `NetworkBackendUtils.cs` forwards child stderr. `ComfyUIAPIAbstractBackend.cs` and `ComfyUISelfStartBackend.cs` route managed prompt submissions through `ComfyPromptWorkerHealth.cs`. Recovery honors AutoRestart and the shutdown state in `Program.cs`, with at most three worker restarts per backend in ten minutes.

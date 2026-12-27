@@ -559,6 +559,55 @@ const promptBox = await page.evaluate(async () => {
 check('inserting from the Characters tab does not collapse the hidden prompt box',
     promptBox.grown > 76 && promptBox.onReturn == promptBox.grown, JSON.stringify(promptBox));
 
+// The tab and the Create sheet use the same four tracks, even with named lists visible on a narrow phone.
+await page.setViewportSize({ width: 320, height: HEIGHT });
+const inspectControls = surface => {
+    const root = document.querySelector(surface);
+    const [first, second, third] = ['.m-tagdex-browse-controls', '.m-tagdex-filter-row', '.tagdex-list-controls']
+        .map(selector => [...root.querySelector(selector).children].map(control => control.getBoundingClientRect()));
+    const same = (a, b) => Math.abs(a - b) < 1;
+    const edges = (a, b) => same(a.left, b.left) && same(a.right, b.right);
+    const aligned = edges(first[0], second[0]) && same(first[1].left, second[1].left)
+        && same(first[1].right, second[2].right) && same(first[0].width, first[1].width)
+        && same(first[0].left, third[0].left) && same(first[0].right, third[1].right)
+        && edges(second[1], third[2]) && edges(second[2], third[3])
+        && third.every(control => same(control.width, third[0].width))
+        && [first, second, third].every(row => row.every(control => control.height >= 44 && same(control.top, row[0].top)));
+    const results = root.querySelector('.m-tagdex-browse-results');
+    const columns = getComputedStyle(results).gridTemplateColumns.split(' ').map(parseFloat);
+    const fourWide = columns.length == 4 && columns.every(width => same(width, columns[0]));
+    return { aligned, fourWide, columns, label: root.querySelector('.m-tagdex-view-toggle').textContent };
+};
+await page.evaluate(() => {
+    tagDexCharacterLists.scope();
+    tagDexCharacterLists.publish({ schema: 1, revision: 'test', canEdit: true, complete: true, stale: false,
+        lists: [{ id: 'test-list', label: 'Test List', slug: 'test', eligibleCount: 1, members: ['char_007'], unavailable: [], ineligible: [] }] });
+    document.querySelector('.m-panel[data-mtab="create"]').classList.remove('m-tab-active');
+    document.querySelector('.m-panel[data-mtab="characters"]').classList.add('m-tab-active');
+});
+const tabSelector = '.m-tagdex-tab';
+await page.selectOption(`${tabSelector} .tagdex-list-filter`, 'test-list');
+const tabFavorite = page.locator(`${tabSelector} .m-tagdex-favorite-filter`);
+await tabFavorite.click();
+const favoriteListValue = await page.locator(`${tabSelector} .tagdex-list-filter`).inputValue();
+await tabFavorite.click();
+check('the visible Favorites toggle and list dropdown stay in sync', favoriteListValue == 'favorite'
+    && await page.locator(`${tabSelector} .tagdex-list-filter`).inputValue() == '' && await tabFavorite.textContent() == 'All');
+const viewToggle = page.locator(`${tabSelector} .m-tagdex-view-toggle`);
+const labels = [await viewToggle.textContent()];
+for (let i = 0; i < 3; i++) {
+    await viewToggle.click();
+    labels.push(await viewToggle.textContent());
+}
+const tabLayout = await page.evaluate(inspectControls, tabSelector);
+check('the phone tab aligns its controls and cycles to four equal columns', tabLayout.aligned && tabLayout.fourWide
+    && labels.join('|') == '☰ List|2 wide|3 wide|4 wide', JSON.stringify(tabLayout));
+await page.evaluate(() => mTagDex.openBrowseSheet());
+await page.waitForSelector('.m-tagdex-browse-sheet .m-tagdex-card');
+const sheetLayout = await page.evaluate(inspectControls, '.m-tagdex-browse-sheet');
+check('the Create sheet aligns its controls and uses the saved four-column layout', sheetLayout.aligned
+    && sheetLayout.fourWide && sheetLayout.label == '4 wide', JSON.stringify(sheetLayout));
+
 await browser.close();
 const failed = results.filter(result => !result.pass).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

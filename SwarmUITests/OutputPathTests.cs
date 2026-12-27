@@ -87,8 +87,8 @@ public class OutputPathTests : SwarmUITest
     public static void TestClampOutPathDepth_AfterPrefixInsertionStillEnforced()
     {
         string path = User.InsertFilenamePrefix("a/b/c/d/e/f/file", "OC01", 40);
-        Assert.That(path, Is.EqualTo("a/b/c/d/e/f/OC01file"));
-        Assert.That(User.ClampOutPathDepth(path, 5), Is.EqualTo("a/b/c/d/e_f/OC01file"));
+        Assert.That(path, Is.EqualTo("a/b/c/d/e/f/oc01_file"));
+        Assert.That(User.ClampOutPathDepth(path, 5), Is.EqualTo("a/b/c/d/e_f/oc01_file"));
     }
 
     /// <summary>Backslashes count as directory separators too. The outpath format is raw user text ('Override Outpath Format' has no

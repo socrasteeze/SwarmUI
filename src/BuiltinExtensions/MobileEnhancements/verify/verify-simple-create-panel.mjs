@@ -563,7 +563,7 @@ const triggerOnlyControl = await page.evaluate(() => {
         label: button.getAttribute('aria-label'),
         width: Math.round(box.width),
         height: Math.round(box.height),
-        onArtistRow: cards[1].querySelectorAll('.m-tagdex-alltags-button').length
+        onArtistRow: cards[1].querySelectorAll('.m-tagdex-alltags-button:not(.m-tagdex-edit-button)').length
     };
 });
 check('TagDex trigger-only control is a 44px target, and absent where there are no core tags',
@@ -2138,7 +2138,7 @@ await page.evaluate(() => {
 
 // Seed and prefix share one compact row.
 const layout = await page.evaluate(() => {
-    let prefix = document.querySelector('.m-prefix-input');
+    let prefix = document.querySelector('.m-file-stem-input');
     let tune = document.querySelector('.m-tune-row');
     let createIcon = document.querySelector('.m-nav-item[data-mdest="create"] .m-nav-icon').textContent;
     let row = document.querySelector('.m-seed-prefix-row');
@@ -2164,9 +2164,9 @@ const layout = await page.evaluate(() => {
 });
 check('Prefix field shares the Seed row above Steps/CFG', layout.prefixOnSeedRow && layout.prefixBeforeTune);
 check('image-count picker is absent', layout.batchAbsent);
-check('Prefix is visible and uses safe filename-field autofill attributes', layout.prefixVisible && layout.prefixPlaceholder == 'Prefix'
+check('Prefix is visible and uses neutral filename-field autofill attributes', layout.prefixVisible && layout.prefixPlaceholder == 'File stem'
     && layout.prefixAccessibility.id == 'm-generation-file-stem' && layout.prefixAccessibility.name == 'm-generation-file-stem'
-    && layout.prefixAccessibility.label == 'Filename Prefix' && layout.prefixAccessibility.autocomplete == 'off'
+    && layout.prefixAccessibility.label == 'File stem' && layout.prefixAccessibility.autocomplete == 'off'
     && layout.prefixAccessibility.autocapitalize == 'off' && layout.prefixAccessibility.autocorrect == 'off'
     && layout.prefixAccessibility.spellcheck == false && layout.prefixAccessibility.formType == 'other'
     && layout.prefixAccessibility.lpIgnore == 'true', JSON.stringify(layout.prefixAccessibility));
@@ -2174,13 +2174,15 @@ check('picker row contains only Checkpoint and LoRA', layout.picker == 'Checkpoi
 check('Seed and Prefix stay on one row without overflow', layout.seedPrefixOneLine && layout.seedPrefixFits, JSON.stringify(layout));
 
 const prefixSeparators = await page.evaluate(() => {
-    let input = document.querySelector('.m-prefix-input');
-    input.value = 'folder\\nested/file';
+    let input = document.querySelector('.m-file-stem-input');
+    input.value = 'Name\\name name';
+    input.setSelectionRange(8, 8);
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    return { displayed: input.value, stored: mState.params.filenameprefix, maxLength: input.maxLength };
+    return { displayed: input.value, stored: mState.params.filenameprefix, maxLength: input.maxLength, caret: input.selectionStart };
 });
-check('Prefix normalizes backslashes and retains folder separators', prefixSeparators.displayed == 'folder/nested/file'
-    && prefixSeparators.stored == prefixSeparators.displayed && prefixSeparators.maxLength == -1, JSON.stringify(prefixSeparators));
+check('Prefix normalizes case, spaces and separators and preserves the caret', prefixSeparators.displayed == 'name/name-name'
+    && prefixSeparators.stored == prefixSeparators.displayed && prefixSeparators.maxLength == -1 && prefixSeparators.caret == 8,
+    JSON.stringify(prefixSeparators));
 check('Aspect and Side Length have no visible top labels', layout.hiddenResolutionLabels, JSON.stringify(layout));
 check('Create nav icon is the geometric triangle, not a pencil emoji',
     layout.createIcon == '\u25B3', JSON.stringify(layout.createIcon));

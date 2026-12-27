@@ -512,7 +512,7 @@ public class User
         string rawPrefix = T2IParamTypes.TryGetType("filenameprefix", out T2IParamType prefixType, user_input) && user_input.TryGetRaw(prefixType, out object prefixRaw) ? $"{prefixRaw}" : "";
         if (prefixMarker is not null)
         {
-            string prefix = Utilities.CleanFilenamePrefix(rawPrefix, maxLen);
+            string prefix = Utilities.CleanFilenamePrefix(rawPrefix.ToLowerInvariant(), maxLen);
             int leafStart = prefix.LastIndexOf('/') + 1;
             string folders = prefix[..leafStart];
             string leaf = prefix[leafStart..];
@@ -550,8 +550,12 @@ public class User
     /// <summary>Inserts sanitized prefix folders and text before the filename.</summary>
     public static string InsertFilenamePrefix(string path, string rawPrefix, int maxLen)
     {
-        string prefix = Utilities.CleanFilenamePrefix(rawPrefix, maxLen);
+        string prefix = Utilities.CleanFilenamePrefix(rawPrefix?.ToLowerInvariant(), maxLen);
         int lastSlash = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
+        if (lastSlash + 1 < path.Length && prefix.Length > 0 && prefix[^1] is not ('/' or '_'))
+        {
+            prefix += "_";
+        }
         return path[..(lastSlash + 1)] + prefix + path[(lastSlash + 1)..];
     }
 

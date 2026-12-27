@@ -674,6 +674,9 @@ class TagDexCharacterListsClass {
         let choose = valueToSelect => {
             value = select.value = valueToSelect;
             prompt.disabled = manage.disabled = !list();
+            if (simple) {
+                fallback.textContent = value == 'favorite' ? '★ Favorites' : 'All';
+            }
             change(value);
         };
         let render = () => {
@@ -682,7 +685,7 @@ class TagDexCharacterListsClass {
             let cardEditing = editing && data.lists.length > 0;
             let visible = editing || data?.complete || data?.stale;
             host.hidden = !visible;
-            fallback.hidden = !!visible;
+            fallback.hidden = !simple && !!visible;
             host.classList.toggle('tagdex-list-read-only', !editing);
             add.hidden = manage.hidden = !editing;
             note.textContent = data?.stale ? (data.complete ? 'Showing the last available lists.' : 'Character lists have not synced.') : '';

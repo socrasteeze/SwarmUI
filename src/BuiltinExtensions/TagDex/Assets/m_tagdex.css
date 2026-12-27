@@ -68,52 +68,46 @@
     padding-bottom: 0.4rem;
 }
 
-.m-tagdex-browse-controls {
-    display: flex;
-    flex-wrap: wrap;
+.m-tagdex-browse-controls,
+.m-tagdex-filter-row,
+.tagdex-list-controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.4rem;
     margin-bottom: 0.4rem;
+}
+
+.m-tagdex-browse-controls > *,
+.m-tagdex-sort {
+    grid-column: span 2;
+}
+
+.m-tagdex-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+}
+
+.m-tagdex-source {
+    max-width: 55%;
 }
 
 .m-tagdex-source,
-.m-tagdex-search {
+.m-tagdex-search,
+.m-tagdex-sort,
+.m-tagdex-view-toggle,
+.m-tagdex-add-button,
+.m-tagdex-favorite-filter,
+.tagdex-list-filter {
     min-width: 0;
     min-height: 44px;
-    padding: 0 0.5rem;
-}
-
-/* Both bases are well under half the row, so the picker and the search share one line at every width instead
-   of the 45%+55%+gap total forcing the search to wrap onto its own. */
-.m-tagdex-source {
-    flex: 1 1 12rem;
-}
-
-.m-tagdex-search {
-    flex: 2 1 12rem;
-}
-
-/* Row two: the favourites filter takes the leftover space, the sort and layout controls take only what they
-   need. Wrapping is allowed so a narrow phone drops the controls onto their own line rather than crushing all
-   three below a comfortable tap target. */
-.m-tagdex-filter-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.4rem;
-}
-
-.m-tagdex-sort {
-    flex: 0 1 auto;
-    min-width: 8rem;
-    min-height: 44px;
-    padding: 0 0.5rem;
 }
 
 .m-tagdex-view-toggle {
-    flex: 0 0 auto;
-    min-width: 5.5rem;
-    min-height: 44px;
-    padding: 0 0.7rem;
+    padding: 0 0.2rem;
+    white-space: nowrap;
     border: 1px solid var(--border-color);
     border-radius: 0.5rem;
     background: var(--background-panel);
@@ -122,8 +116,6 @@
 }
 
 .m-tagdex-favorite-filter {
-    flex: 1 1 auto;
-    min-height: 44px;
     border: 1px solid var(--border-color);
     border-radius: 0.5rem;
     background: var(--background-panel);
@@ -135,19 +127,8 @@
     color: var(--emphasis);
 }
 
-.tagdex-list-controls {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
-    gap: 0.4rem;
-    margin-bottom: 0.4rem;
-}
-
 .tagdex-list-read-only .tagdex-list-controls {
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-}
-
-.tagdex-list-filter {
-    min-width: 0;
 }
 
 .tagdex-list-controls > button {
@@ -338,6 +319,10 @@
 
 .m-tagdex-grid-3 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.m-tagdex-grid-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .m-tagdex-grid .m-tagdex-card {
@@ -621,11 +606,25 @@
     margin-left: auto;
 }
 
-/* The "+ Add" button beside the Favorites filter. */
+.m-tagdex-grid-4 .m-tagdex-card {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0;
+}
+
+.m-tagdex-grid-4 .m-tagdex-card-main {
+    flex: 0 0 100%;
+}
+
+/* Four columns can leave less than two 44px targets across. Keep actions below the thumbnail. */
+.m-tagdex-grid-4 .m-tagdex-card > button {
+    position: static;
+}
+
 .m-tagdex-add-button {
-    flex: 0 0 auto;
-    min-height: 44px;
-    padding: 0 0.8rem;
+    padding: 0 0.2rem;
+    white-space: nowrap;
     border: 1px solid var(--border-color);
     border-radius: 0.5rem;
     background: var(--background-panel);

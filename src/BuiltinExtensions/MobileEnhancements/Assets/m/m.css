@@ -866,7 +866,7 @@ details[open] > summary > .m-caret,
 .m-seed-prefix-row .m-seed-clear {
     flex: 0 0 var(--m-control);
 }
-.m-seed-prefix-row .m-prefix-input {
+.m-seed-prefix-row .m-file-stem-input {
     width: 100%;
     min-height: var(--m-control);
 }
@@ -887,7 +887,7 @@ details[open] > summary > .m-caret,
     color: var(--text-soft);
     font-size: var(--m-icon);
 }
-.m-prefix-input {
+.m-file-stem-input {
     flex: 1 1 auto;
     box-sizing: border-box;
     min-width: 0;

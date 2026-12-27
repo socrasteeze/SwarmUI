@@ -167,22 +167,18 @@ class MTagDexClass {
         let source = document.createElement('select');
         source.className = 'm-tagdex-source';
         source.setAttribute('aria-label', 'Dataset');
-        controls.appendChild(source);
         let search = document.createElement('input');
         search.type = 'search';
         search.placeholder = 'Search';
         search.className = 'm-tagdex-search';
         search.setAttribute('aria-label', 'Search characters and artists');
-        controls.appendChild(search);
         let favorites = mUI.el('button', 'm-tagdex-favorite-filter', '★ Favorites');
         // The tab opens on favorites: it is where pinned characters get picked from. One tap shows everything.
         favorites.setAttribute('aria-pressed', 'true');
-        favorites.title = 'Show favorites only';
+        favorites.setAttribute('aria-label', 'All / Favorites');
+        controls.append(favorites, search);
         wrap.appendChild(controls);
-        // Second row: the filter and the layout toggle. Kept off the picker/search row so neither shrinks
-        // below a comfortable tap target on a phone.
         let filterRow = mUI.el('div', 'm-tagdex-filter-row');
-        filterRow.appendChild(favorites);
         let sortSelect = this.buildSortSelect();
         filterRow.appendChild(sortSelect);
         let add = mUI.el('button', 'm-tagdex-add-button', '+ Add');
@@ -195,7 +191,9 @@ class MTagDexClass {
         wrap.appendChild(filterRow);
         let listControls = mUI.el('div', 'tagdex-list-picker');
         wrap.appendChild(listControls);
-        wrap.appendChild(status);
+        let statusRow = mUI.el('div', 'm-tagdex-status-row');
+        statusRow.append(status, source);
+        wrap.appendChild(statusRow);
         wrap.appendChild(results);
         let pager = mUI.el('div', 'm-tagdex-pager');
         let prev = mUI.el('button', 'm-tagdex-page-button', '‹ Prev');
@@ -440,28 +438,31 @@ class MTagDexClass {
         let source = document.createElement('select');
         source.className = 'm-tagdex-source';
         source.setAttribute('aria-label', 'Dataset');
-        controls.appendChild(source);
         let search = document.createElement('input');
         search.type = 'search';
         search.placeholder = 'Search';
         search.className = 'm-tagdex-search';
         search.setAttribute('aria-label', 'Search characters and artists');
-        controls.appendChild(search);
-        let favorites = mUI.el('button', 'm-tagdex-favorite-filter', '★ Favorites');
+        let favorites = mUI.el('button', 'm-tagdex-favorite-filter', 'All');
         favorites.setAttribute('aria-pressed', 'false');
-        favorites.title = 'Show favorites only';
+        favorites.setAttribute('aria-label', 'All / Favorites');
+        controls.append(favorites, search);
         content.appendChild(controls);
         let filterRow = mUI.el('div', 'm-tagdex-filter-row');
-        filterRow.appendChild(favorites);
         let sortSelect = this.buildSortSelect();
         filterRow.appendChild(sortSelect);
+        let add = mUI.el('button', 'm-tagdex-add-button', '+ Add');
+        add.setAttribute('aria-label', 'Add a character of your own');
+        filterRow.appendChild(add);
         let status = mUI.el('div', 'm-tagdex-browse-status', 'Loading...');
         let results = mUI.el('div', 'm-tagdex-browse-results');
         filterRow.appendChild(this.buildViewToggle(results));
         content.appendChild(filterRow);
         let listControls = mUI.el('div', 'tagdex-list-picker');
         content.appendChild(listControls);
-        content.appendChild(status);
+        let statusRow = mUI.el('div', 'm-tagdex-status-row');
+        statusRow.append(status, source);
+        content.appendChild(statusRow);
         content.appendChild(results);
         let more = mUI.el('button', 'm-wide-button m-tagdex-more', 'Load More');
         more.style.display = 'none';
@@ -581,7 +582,7 @@ class MTagDexClass {
         });
         tagDexCharacterLists.refresh();
         more.addEventListener('click', () => runSearch(true));
-        this.fetchSources((sources, prefs) => {
+        let loadSources = (keep = false) => this.fetchSources((sources, prefs) => {
             if (lifetime.signal.aborted) {
                 return;
             }
@@ -594,11 +595,18 @@ class MTagDexClass {
                 source.appendChild(option);
             }
             let preferred = prefs && prefs.active_sources ? prefs.active_sources.find(id => ctx.sources.some(item => item.id == id)) : '';
-            ctx.source = preferred || (ctx.sources.length > 0 ? ctx.sources[0].id : '');
+            if (!keep || !ctx.sources.some(item => item.id == ctx.source)) {
+                ctx.source = preferred || (ctx.sources.length > 0 ? ctx.sources[0].id : '');
+            }
             source.value = datasetFor();
             syncSort();
             runSearch(false);
         });
+        add.addEventListener('click', () => this.editCharacter(null, result => {
+            this.tabReload?.(result);
+            loadSources(true);
+        }));
+        loadSources();
     }
 
     /** Inserts the selected list token at the Create prompt's remembered caret. */
@@ -700,7 +708,7 @@ class MTagDexClass {
 
     /** The layouts the toggle cycles through, in order. Explicit column counts rather than an auto-fill grid:
      * auto-fill gives seven tiles across on a desktop window, which is not a browsing layout anyone asked for. */
-    static ViewModes = ['list', 'grid2', 'grid3'];
+    static ViewModes = ['list', 'grid2', 'grid3', 'grid4'];
 
     /** Reads the remembered results layout. An absent or corrupt value falls back to the list, so a bad write
      * can never leave the browser in a layout the user cannot name. */
@@ -721,12 +729,13 @@ class MTagDexClass {
         results.classList.toggle('m-tagdex-grid', mode != 'list');
         results.classList.toggle('m-tagdex-grid-2', mode == 'grid2');
         results.classList.toggle('m-tagdex-grid-3', mode == 'grid3');
+        results.classList.toggle('m-tagdex-grid-4', mode == 'grid4');
     }
 
-    /** Builds the layout toggle, cycling List -> 2 wide -> 3 wide. Shared by the Characters tab and the
+    /** Builds the layout toggle, cycling List -> 2 wide -> 3 wide -> 4 wide. Shared by the Characters tab and the
      * Create-row sheet so the two surfaces cannot drift apart, and so one preference governs both. */
     buildViewToggle(results) {
-        let labels = { 'list': '☰ List', 'grid2': '▦ 2 wide', 'grid3': '▦ 3 wide' };
+        let labels = { 'list': '☰ List', 'grid2': '2 wide', 'grid3': '3 wide', 'grid4': '4 wide' };
         let button = mUI.el('button', 'm-tagdex-view-toggle', '');
         let sync = () => {
             let mode = this.viewMode();

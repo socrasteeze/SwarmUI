@@ -696,6 +696,7 @@ class MCreate {
         this.promptCompletionHost = mUI.el('div', 'm-prompt-completion');
         promptWrap.appendChild(this.promptCompletionHost);
         this.promptBox = mUI.el('textarea', 'm-prompt-box');
+        MCreate.disableBrowserTextSuggestions(this.promptBox);
         this.promptBox.placeholder = 'Prompt';
         this.promptBox.rows = 3;
         this.promptBox.addEventListener('input', () => {
@@ -745,6 +746,7 @@ class MCreate {
         this.negSummary.appendChild(mUI.caret());
         negWrap.appendChild(this.negSummary);
         this.negBox = mUI.el('textarea', 'm-neg-box');
+        MCreate.disableBrowserTextSuggestions(this.negBox);
         this.negBox.rows = 2;
         this.negBox.addEventListener('input', () => {
             mState.setParam('negativeprompt', this.negBox.value);
@@ -1621,6 +1623,7 @@ class MCreate {
         content.appendChild(mUI.el('div', 'm-sheet-title', 'Model'));
         let search = document.createElement('input');
         search.type = 'text';
+        MCreate.disableBrowserTextSuggestions(search);
         search.placeholder = 'Search checkpoints';
         search.className = 'm-lora-search';
         content.appendChild(search);
@@ -2539,6 +2542,7 @@ class MCreate {
         seedWrap.appendChild(this.seedRandom);
         this.seedInput = document.createElement('input');
         this.seedInput.type = 'text';
+        MCreate.disableBrowserTextSuggestions(this.seedInput);
         this.seedInput.inputMode = 'numeric';
         this.seedInput.className = 'm-seed-input';
         this.seedInput.setAttribute('aria-label', 'Seed');
@@ -2560,24 +2564,22 @@ class MCreate {
         this.prefixInput.type = 'text';
         this.prefixInput.id = 'm-generation-file-stem';
         this.prefixInput.name = 'm-generation-file-stem';
-        this.prefixInput.className = 'm-prefix-input';
-        this.prefixInput.placeholder = 'Prefix';
+        this.prefixInput.className = 'm-file-stem-input';
+        this.prefixInput.placeholder = 'File stem';
         this.prefixInput.inputMode = 'text';
-        this.prefixInput.autocomplete = 'off';
-        this.prefixInput.setAttribute('autocapitalize', 'off');
-        this.prefixInput.setAttribute('autocorrect', 'off');
-        this.prefixInput.spellcheck = false;
-        this.prefixInput.setAttribute('aria-label', 'Filename Prefix');
-        this.prefixInput.setAttribute('data-form-type', 'other');
-        this.prefixInput.setAttribute('data-lpignore', 'true');
+        this.prefixInput.setAttribute('aria-label', 'File stem');
+        MCreate.disableBrowserTextSuggestions(this.prefixInput);
         this.prefixInput.addEventListener('input', () => {
-            if (this.prefixInput.value.includes('\\')) {
-                let start = this.prefixInput.selectionStart;
-                let end = this.prefixInput.selectionEnd;
-                this.prefixInput.value = this.prefixInput.value.replace(/\\/g, '/');
-                this.prefixInput.setSelectionRange(start, end);
+            let input = this.prefixInput;
+            let original = input.value;
+            let val = original.replace(/\\/g, '/').replace(/\s/g, '-').toLowerCase();
+            if (val != original) {
+                let start = original.slice(0, input.selectionStart).toLowerCase().length;
+                let end = original.slice(0, input.selectionEnd).toLowerCase().length;
+                let direction = input.selectionDirection;
+                input.value = val;
+                input.setSelectionRange(start, end, direction);
             }
-            let val = this.prefixInput.value.trim();
             // Deleting rather than storing '' keeps m_client_state clean and avoids sending a no-op key.
             if (val == '') {
                 mState.unsetParam('filenameprefix');
@@ -3992,6 +3994,7 @@ class MCreate {
         let addWrap = mUI.el('div', 'm-lora-add-wrap');
         let search = document.createElement('input');
         search.type = 'text';
+        MCreate.disableBrowserTextSuggestions(search);
         search.placeholder = 'Search LoRAs';
         search.className = 'm-lora-search';
         addWrap.appendChild(search);
@@ -4195,6 +4198,16 @@ class MCreate {
             return;
         }
         mGrid.open();
+    }
+
+    /** Disables the browser's text suggestions while leaving Swarm's completion listeners active. */
+    static disableBrowserTextSuggestions(input) {
+        input.autocomplete = 'off';
+        input.setAttribute('autocapitalize', 'off');
+        input.setAttribute('autocorrect', 'off');
+        input.spellcheck = false;
+        input.dataset.formType = 'other';
+        input.dataset.lpignore = 'true';
     }
 
     /** Auto-grows a textarea up to ~6 lines.

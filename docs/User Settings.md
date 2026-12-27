@@ -37,15 +37,15 @@ If names overlap, a numeric index will be appended to the end, eg if `123-a cat.
 
 ## Filename Prefix
 
-`Output Naming` → `Filename Prefix` uses the active output path, including manual and preset overrides. Slashes create subfolders immediately before the filename. Backslashes also work. The last segment prefixes the filename. A trailing slash adds folders only.
+`Output Naming` → `Filename Prefix` uses the active output path, including manual and preset overrides. Slashes create subfolders immediately before the filename. Backslashes also work. The prefix is lowercased. Automatic placement adds an underscore between the last segment and the filename unless the segment already ends in one. A trailing slash adds folders only.
 
 | Active format | Prefix | Result |
 | --- | --- | --- |
-| `[model]/[year][month]` | `set/test/OC01` | `[model]/set/test/OC01[year][month]` |
+| `[model]/[year][month]` | `set/test/OC01` | `[model]/set/test/oc01_[year][month]` |
 | `[model]/[year][month]` | `set/test/` | `[model]/set/test/[year][month]` |
-| `[model]/take-[filenameprefix]-[number]` | `set/OC01` | `[model]/set/take-OC01-[number]` |
+| `[model]/take-[filenameprefix]-[number]` | `set/OC01` | `[model]/set/take-oc01-[number]` |
 
-Use `[filenameprefix]` for explicit placement. Its folder segments go before the path component that contains the tag. Each prefix segment is limited to 40 characters. The output path length setting also limits the inserted prefix. Empty segments, traversal segments, square brackets, and invalid filename characters are removed. Interior dots such as the dot in `v1.0` survive.
+Use `[filenameprefix]` for explicit placement with the format's own separators. Its folder segments go before the path component that contains the tag. Each prefix segment is limited to 40 characters. The output path length setting also limits the prefix text before the automatic separator is added. Empty segments, traversal segments, square brackets, and invalid filename characters are removed. Interior dots such as the dot in `v1.0` survive.
 
 The number of folders a format may create is capped by the role's `MaxOutPathDepth` setting (default 5). A format nesting deeper than that has its extra folders joined into one, rather than being rejected — the filename itself is never altered.
 

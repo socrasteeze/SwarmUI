@@ -111,21 +111,22 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_NoSlash()
     {
-        Assert.That(User.InsertFilenamePrefix("image", "OC01", 40), Is.EqualTo("OC01image"));
+        Assert.That(User.InsertFilenamePrefix("image", "OC01", 40), Is.EqualTo("oc01_image"));
+        Assert.That(User.InsertFilenamePrefix("image", "OC01_", 40), Is.EqualTo("oc01_image"));
     }
 
     /// <summary>Case 10: with directories present, the prefix lands right after the last '/', not at the very start of the path.</summary>
     [Test]
     public static void TestInsertFilenamePrefix_WithFolders()
     {
-        Assert.That(User.InsertFilenamePrefix("model/2026-09-06-1", "OC01", 40), Is.EqualTo("model/OC012026-09-06-1"));
+        Assert.That(User.InsertFilenamePrefix("Model/2026-09-06-1", "OC01", 40), Is.EqualTo("Model/oc01_2026-09-06-1"));
     }
 
     /// <summary>Case 11: trailing slash (an empty filename segment) still gets the prefix inserted right after the last '/'.</summary>
     [Test]
     public static void TestInsertFilenamePrefix_TrailingSlash()
     {
-        Assert.That(User.InsertFilenamePrefix("model/", "OC01", 40), Is.EqualTo("model/OC01"));
+        Assert.That(User.InsertFilenamePrefix("model/", "OC01", 40), Is.EqualTo("model/oc01"));
     }
 
     /// <summary>Case 12: a literal '[number]' tag left in the filled path (eg an unresolved/unrelated tag) is untouched by the insertion -
@@ -133,8 +134,8 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_NumberTagInteraction()
     {
-        Assert.That(User.InsertFilenamePrefix("image[number]", "OC01", 40), Is.EqualTo("OC01image[number]"));
-        Assert.That(User.InsertFilenamePrefix("model/image[number]", "OC01", 40), Is.EqualTo("model/OC01image[number]"));
+        Assert.That(User.InsertFilenamePrefix("image[number]", "OC01", 40), Is.EqualTo("oc01_image[number]"));
+        Assert.That(User.InsertFilenamePrefix("model/image[number]", "OC01", 40), Is.EqualTo("model/oc01_image[number]"));
     }
 
     /// <summary>Case 13: 'MaxLenPerPart = 0' is legal config - the cap must not index the prefix at [-1], and a zero cap means
@@ -151,7 +152,7 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_MixedUnsafeCharsAndDot()
     {
-        Assert.That(User.InsertFilenamePrefix("image", "v1.0/[final]", 40), Is.EqualTo("v1.0/finalimage"));
+        Assert.That(User.InsertFilenamePrefix("image", "v1.0/[final]", 40), Is.EqualTo("v1.0/final_image"));
     }
 
     /// <summary>A 200-character prefix is truncated to the given maxLen before insertion.</summary>
@@ -160,7 +161,7 @@ public class FilenamePrefixTests : SwarmUITest
     {
         string longPrefix = new('b', 200);
         string result = User.InsertFilenamePrefix("image", longPrefix, 40);
-        Assert.That(result, Is.EqualTo(new string('b', 40) + "image"));
+        Assert.That(result, Is.EqualTo(new string('b', 40) + "_image"));
     }
 
     /// <summary>Truncation at the insertion step also avoids splitting a surrogate pair.</summary>
@@ -170,7 +171,7 @@ public class FilenamePrefixTests : SwarmUITest
         string emoji = "\U0001F600";
         string prefix = new string('a', 4) + emoji;
         string result = User.InsertFilenamePrefix("image", prefix, 5);
-        Assert.That(result, Is.EqualTo(new string('a', 4) + "image"));
+        Assert.That(result, Is.EqualTo(new string('a', 4) + "_image"));
     }
 
     /// <summary>A prefix that sanitizes away to nothing (eg only brackets/slashes) leaves the path completely untouched, rather than
@@ -186,19 +187,19 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_BackslashFormatPrefixesFilenameNotFolder()
     {
-        Assert.That(User.InsertFilenamePrefix(@"model\2026-09-06-1", "OC01", 40), Is.EqualTo(@"model\OC012026-09-06-1"));
-        Assert.That(User.InsertFilenamePrefix(@"a/b\image", "OC01", 40), Is.EqualTo(@"a/b\OC01image"));
+        Assert.That(User.InsertFilenamePrefix(@"model\2026-09-06-1", "OC01", 40), Is.EqualTo(@"model\oc01_2026-09-06-1"));
+        Assert.That(User.InsertFilenamePrefix(@"a/b\image", "OC01", 40), Is.EqualTo(@"a/b\oc01_image"));
     }
 
     /// <summary>Prefix folders precede the filename, and a trailing separator makes every segment a folder.</summary>
     [Test]
     public static void TestInsertFilenamePrefix_FoldersAndTrailingSeparators()
     {
-        Assert.That(User.InsertFilenamePrefix("[model]/[year][month]", "jeda/test/OC01", 40), Is.EqualTo("[model]/jeda/test/OC01[year][month]"));
+        Assert.That(User.InsertFilenamePrefix("[model]/[year][month]", "Jeda/Test/OC01", 40), Is.EqualTo("[model]/jeda/test/oc01_[year][month]"));
         Assert.That(User.InsertFilenamePrefix("[model]/[year][month]", "jeda/test/", 40), Is.EqualTo("[model]/jeda/test/[year][month]"));
-        Assert.That(User.InsertFilenamePrefix("model/image", "jeda/test/OC01", 40), Is.EqualTo("model/jeda/test/OC01image"));
-        Assert.That(User.InsertFilenamePrefix("model/image", @"jeda\test\OC01", 40), Is.EqualTo("model/jeda/test/OC01image"));
-        Assert.That(User.InsertFilenamePrefix("model/image", "jeda/test/", 40), Is.EqualTo("model/jeda/test/image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "jeda/test/OC01", 40), Is.EqualTo("model/jeda/test/oc01_image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", @"jeda\test\OC01", 40), Is.EqualTo("model/jeda/test/oc01_image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "Jeda/Test/", 40), Is.EqualTo("model/jeda/test/image"));
         Assert.That(User.InsertFilenamePrefix("model/image", @"jeda\test\", 40), Is.EqualTo("model/jeda/test/image"));
     }
 
@@ -206,22 +207,22 @@ public class FilenamePrefixTests : SwarmUITest
     [Test]
     public static void TestInsertFilenamePrefix_RejectsTraversalAndDrive()
     {
-        Assert.That(User.InsertFilenamePrefix("model/image", "/safe//./OC", 40), Is.EqualTo("model/safe/OCimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "/safe//./OC", 40), Is.EqualTo("model/safe/oc_image"));
         Assert.That(User.InsertFilenamePrefix("model/image", @"\\server\share", 40), Is.EqualTo("model/image"));
         Assert.That(User.InsertFilenamePrefix("model/image", "safe/..", 40), Is.EqualTo("model/safe/image"));
-        Assert.That(User.InsertFilenamePrefix("model/image", ".con./OC", 40), Is.EqualTo("model/con_/OCimage"));
-        Assert.That(User.InsertFilenamePrefix("model/image", ".././safe/../OC", 40), Is.EqualTo("model/safe/OCimage"));
-        Assert.That(User.InsertFilenamePrefix("model/image", "C:/foo", 40), Is.EqualTo("model/fooimage"));
-        Assert.That(User.InsertFilenamePrefix("model/image", "a/[b]<>:|?*/OC", 40), Is.EqualTo("model/a/b/OCimage"));
+        Assert.That(User.InsertFilenamePrefix("model/image", ".con./OC", 40), Is.EqualTo("model/con_/oc_image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", ".././safe/../OC", 40), Is.EqualTo("model/safe/oc_image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "C:/foo", 40), Is.EqualTo("model/foo_image"));
+        Assert.That(User.InsertFilenamePrefix("model/image", "a/[b]<>:|?*/OC", 40), Is.EqualTo("model/a/b/oc_image"));
     }
 
-    /// <summary>Each segment is capped at 40, and the complete inserted prefix respects the configured budget.</summary>
+    /// <summary>The prefix text respects both length limits before the separator is added.</summary>
     [Test]
     public static void TestInsertFilenamePrefix_CapsEachSegment()
     {
         string longPart = new('x', 60);
-        Assert.That(User.InsertFilenamePrefix("image", longPart + "/" + longPart, 100), Is.EqualTo(new string('x', 40) + "/" + new string('x', 40) + "image"));
-        Assert.That(User.InsertFilenamePrefix("image", "abcdef/ghijkl", 10), Is.EqualTo("abcdef/ghiimage"));
+        Assert.That(User.InsertFilenamePrefix("image", longPart + "/" + longPart, 100), Is.EqualTo(new string('x', 40) + "/" + new string('x', 40) + "_image"));
+        Assert.That(User.InsertFilenamePrefix("image", "abcdef/ghijkl", 10), Is.EqualTo("abcdef/ghi_image"));
         Assert.That(User.InsertFilenamePrefix("image", "abcdef/ghijkl", 6), Is.EqualTo("abcde/image"));
         Assert.That(FilenamePrefixExtension.SanitizePrefix(longPart + "/" + longPart), Is.EqualTo(new string('x', 40) + "/" + new string('x', 40)));
     }
@@ -234,9 +235,9 @@ public class FilenamePrefixTests : SwarmUITest
         T2IParamInput input = new(null);
         input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/OC01";
         user.Settings.OutPathBuilder.Format = "model/literal[filenameprefix]tail";
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literalOC01tail"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literaloc01tail"));
         user.Settings.OutPathBuilder.Format = "model/literal[filenameprefix]tail/image";
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literalOC01tail/image"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literaloc01tail/image"));
         input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/";
         Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/literaltail/image"));
         user.Settings.OutPathBuilder.Format = "model/[filenameprefix]/image";
@@ -253,14 +254,14 @@ public class FilenamePrefixTests : SwarmUITest
         T2IParamInput input = new(null);
         input.InternalSet.ValuesInput["filenameprefix"] = "jeda/test/OC01";
         user.Settings.OutPathBuilder.Format = "model/[filenameprefix]image";
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/OC01image"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("model/jeda/test/oc01image"));
         input.InternalSet.ValuesInput["overrideoutpathformat"] = "other/image";
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/OC01image"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/oc01_image"));
         user.Settings.OutPathBuilder.Format = "model/image";
         input.InternalSet.ValuesInput["overrideoutpathformat"] = "other/pre[filenameprefix]post";
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/preOC01post"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda/test/preoc01post"));
         user.CalculatedRole.Data.MaxOutPathDepth = 2;
-        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda_test/preOC01post"));
+        Assert.That(user.BuildImageOutputPath(input, 0), Is.EqualTo("other/jeda_test/preoc01post"));
     }
 
     /// <summary>Creates an isolated user without persistence or a live session.</summary>
