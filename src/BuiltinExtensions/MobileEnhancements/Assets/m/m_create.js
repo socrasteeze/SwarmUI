@@ -1485,18 +1485,15 @@ class MCreate {
      * filter that turned out to hide nothing. The escape hatch is deliberate: the group's compat classes are
      * inferred from what its presets happen to select, so it can be wrong, and a picker that silently omits
      * a model with no way to get it back is worse than no filter at all. */
-    applyArchFilter(list, subtype, state, rerender) {
-        if (!mState.archFilter) {
-            return { 'list': list, 'row': null };
-        }
-        let narrowed = mState.filterByArch(list, subtype);
+    applyArchFilter(list, subtype, state, rerender, group = mState.archFilter) {
+        let narrowed = mState.filterByArch(list, subtype, group);
         if (narrowed.length == list.length) {
             return { 'list': list, 'row': null };
         }
         let row = mUI.el('button', 'm-arch-note');
         row.textContent = state.showAll
-            ? `Filter by ${mState.archFilter}`
-            : `Show all (${list.length - narrowed.length} outside ${mState.archFilter})`;
+            ? `Filter by ${group}`
+            : `Show all (${list.length - narrowed.length} outside ${group})`;
         row.addEventListener('click', () => {
             state.showAll = !state.showAll;
             rerender();
@@ -1510,13 +1507,13 @@ class MCreate {
      * the row toggles the filter off. The hatch matters more here than for the arch picker because this
      * filter is never asked for - it follows the checkpoint - so it has to be visible and reversible when a
      * model's metadata turns out to be wrong. */
-    applyModelFilter(list, subtype, state, rerender) {
-        let narrowed = mState.filterByModelCompat(list, subtype);
+    applyModelFilter(list, subtype, state, rerender, compats = mState.activeModelCompats()) {
+        let narrowed = mState.filterByModelCompat(list, subtype, compats);
         if (narrowed.length == list.length) {
             return { 'list': list, 'row': null };
         }
         let row = mUI.el('button', 'm-arch-note');
-        let compat = mState.activeModelCompats().join(' + ');
+        let compat = compats.join(' + ');
         row.textContent = state.showAll
             ? `Filter by ${compat}`
             : `Show all (${list.length - narrowed.length} outside ${compat})`;
@@ -3959,15 +3956,26 @@ class MCreate {
                     : mUI.el('div', 'm-strip-empty', 'Loading...'));
                 return;
             }
-            // Two gates, in order, each with its own escape hatch. Architecture is a hard folder/class
-            // filter (matching the banner: Limited to X, N hidden). Checkpoint compat is automatic and
-            // independent: a Qwen checkpoint must not leave 17k SDXL LoRAs in a list it can never load.
-            // Other-arch LoRAs (Flux/Klein under SDXL, etc.) stay hidden until the user taps show all.
-            let arch = this.applyArchFilter(this.sortedLoraList(this.loraList), 'LoRA', archState, renderResults);
+            let group = mState.userTouched.has('model') ? '' : MState.presetGroup(mState.activePresets[0]);
+            let checkpointCompat = null;
+            if (!group) {
+                let model = mState.buildGenInput()['model'];
+                checkpointCompat = mState.compatClassOf('Stable-Diffusion', model);
+                if (!checkpointCompat) {
+                    let folder = MState.modelFolder(model).toLowerCase();
+                    if (folder) {
+                        group = mState.presetGroups().find(name => name.toLowerCase() == folder)
+                            || (mState.folderCompatClasses().has(folder) ? folder : '');
+                    }
+                }
+            }
+            let arch = this.applyArchFilter(this.sortedLoraList(this.loraList), 'LoRA', archState, renderResults,
+                group || (checkpointCompat ? '' : mState.archFilter));
             if (arch.row) {
                 results.appendChild(arch.row);
             }
-            let compat = this.applyModelFilter(arch.list, 'LoRA', compatState, renderResults);
+            let compat = group ? { 'list': arch.list, 'row': null }
+                : this.applyModelFilter(arch.list, 'LoRA', compatState, renderResults, checkpointCompat ? [checkpointCompat] : undefined);
             if (compat.row) {
                 results.appendChild(compat.row);
             }

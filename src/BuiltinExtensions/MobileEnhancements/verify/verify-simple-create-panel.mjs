@@ -1226,6 +1226,96 @@ check('arch filter: minimax and minimax-lt retain the same folder family',
     minimaxFamily['minimax-lt'] == 'minimax/keep.safetensors,misc/unknown.safetensors'
     && minimaxFamily['minimax'] == minimaxFamily['minimax-lt'], JSON.stringify(minimaxFamily));
 
+const prefixedFamilies = await page.evaluate(() => {
+    let state = new MState();
+    let checkpoints = [['krea/base', 'krea-2'], ['flux/base', 'flux-2']];
+    let loras = [['krea/style', 'krea-2'], ['krea-pro/style', 'krea-2'], ['anima/style', 'anima'], ['flux/style', 'flux-2']];
+    state.loadParamMeta({
+        models: { 'Stable-Diffusion': checkpoints, 'LoRA': loras },
+        model_classes: Object.fromEntries(['krea-2', 'anima', 'flux-2'].map(arch => [arch, { compat_class: arch }]))
+    });
+    state.presets = [
+        { title: 'krea/base', param_map: { model: 'krea/base' } },
+        { title: 'krea_edit/base', param_map: { model: 'krea/base' } },
+        { title: 'anima_test/base', param_map: {} },
+        { title: 'krea-pro-test/base', param_map: {} },
+        { title: 'krea-other/base', param_map: { model: 'flux/base' } },
+        { title: 'flux/base', param_map: { model: 'flux/base' } }
+    ];
+    let rows = [...loras, ['krea/untagged'], ['krea-pro/untagged'], ['krea-other/untagged']].map(([name]) => ({ name }));
+    let pick = group => state.filterByArch(rows, 'LoRA', group).map(row => row.name);
+    let report = {
+        krea: pick('krea_edit'), anima: pick('anima_test'), longest: pick('krea-pro-test'), disjoint: pick('krea-other')
+    };
+
+    let oldState = mState;
+    let openSheet = mUI.openSheet;
+    let sheet;
+    let picker = Object.create(MCreate.prototype);
+    try {
+        mState = state;
+        state.userDataRefreshedAt = Date.now();
+        mUI.openSheet = content => { sheet = content; };
+        picker.indexLoras(rows.map(row => ({ ...row, title: row.name })));
+        let shown = () => [...sheet.querySelectorAll('.m-lora-results .m-model-result')].map(row => row.dataset.loraName).sort();
+        let open = () => {
+            picker.openLoraSheet();
+            return shown();
+        };
+        state.activePresets = ['krea_edit/base'];
+        report.allFolders = open();
+        state.archFilter = 'flux';
+        report.differentDropdown = open();
+        let toggle = sheet.querySelector('.m-arch-note');
+        report.presetLabel = toggle.textContent;
+        toggle.click();
+        report.showAll = shown().length;
+        toggle = sheet.querySelector('.m-arch-note');
+        report.restoreLabel = toggle.textContent;
+        toggle.click();
+        report.restored = shown();
+        state.archFilter = 'krea';
+        state.setParam('model', 'flux/base');
+        report.manual = open();
+        toggle = sheet.querySelector('.m-arch-note');
+        report.modelLabel = toggle.textContent;
+        toggle.click();
+        report.modelShowAll = shown().length;
+        state.activePresets = [];
+        state.clearUserTouched();
+        report.noPreset = open();
+        state.setParam('model', 'anima/unknown');
+        report.folderOnly = open();
+        state.unsetParam('model');
+        report.fallback = open();
+    }
+    finally {
+        mState = oldState;
+        mUI.openSheet = openSheet;
+    }
+    return report;
+});
+check('arch filter: krea_edit and anima_test resolve to known families',
+    prefixedFamilies.krea.includes('krea/untagged') && !prefixedFamilies.krea.includes('flux/style')
+    && prefixedFamilies.anima.join(',') == 'anima/style', JSON.stringify(prefixedFamilies));
+check('arch filter: longest separator prefix wins and disjoint classes block aliases',
+    prefixedFamilies.longest.includes('krea-pro/untagged') && !prefixedFamilies.longest.includes('krea/untagged')
+    && prefixedFamilies.disjoint.join(',') == 'krea-other/untagged', JSON.stringify(prefixedFamilies));
+check('LoRA sheet: selected preset wins with All or a different Preset Folder',
+    prefixedFamilies.allFolders.join(',') == [...prefixedFamilies.krea].sort().join(',')
+    && prefixedFamilies.differentDropdown.join(',') == prefixedFamilies.allFolders.join(','), JSON.stringify(prefixedFamilies));
+check('LoRA sheet: Show all names the preset folder and restores every row',
+    prefixedFamilies.presetLabel == 'Show all (3 outside krea_edit)' && prefixedFamilies.showAll == 7
+    && prefixedFamilies.restoreLabel == 'Filter by krea_edit'
+    && prefixedFamilies.restored.join(',') == prefixedFamilies.allFolders.join(','), JSON.stringify(prefixedFamilies));
+check('LoRA sheet: manual checkpoint overrides the preset and dropdown and can Show all',
+    prefixedFamilies.manual.join(',') == 'flux/style,krea-other/untagged' && prefixedFamilies.modelLabel == 'Show all (5 outside flux-2)'
+    && prefixedFamilies.modelShowAll == 7
+    && prefixedFamilies.noPreset.join(',') == prefixedFamilies.manual.join(','), JSON.stringify(prefixedFamilies));
+check('LoRA sheet: uses the checkpoint folder when known and falls back to the dropdown without a checkpoint',
+    prefixedFamilies.folderOnly.join(',') == 'anima/style'
+    && prefixedFamilies.fallback.join(',') == prefixedFamilies.allFolders.join(','), JSON.stringify(prefixedFamilies));
+
 // Qwen's LT folder uses Qwen Image 2.1, while the base folder uses Qwen Image 1.0.
 // No qwen-lf group: a missing -lf twin must not pull the disjoint -lt folder in.
 let qwenLtFamilies = await page.evaluate(() => {
@@ -1262,12 +1352,15 @@ let qwenLtFamilies = await page.evaluate(() => {
         state.archFilter = group;
         result[group] = state.filterByArch(rows, 'LoRA').map(row => row.name).join(',');
     }
+    state.presets.find(preset => preset.title == 'qwen2/base').param_map = {};
+    result['qwen2-unknown'] = state.filterByArch(rows, 'LoRA', 'qwen2').map(row => row.name).join(',');
     return result;
 });
 check('arch filter: qwen, qwen-lt and qwen2 retain separate folder families',
     qwenLtFamilies['qwen-lt'] == 'qwen-lt/also.safetensors,qwen21/untagged.safetensors'
     && qwenLtFamilies['qwen'] == 'qwen/keep-or-hide.safetensors,qwen21/untagged.safetensors'
-    && qwenLtFamilies['qwen2'] == 'qwen2/other.safetensors,qwen21/untagged.safetensors', JSON.stringify(qwenLtFamilies));
+    && qwenLtFamilies['qwen2'] == 'qwen2/other.safetensors,qwen21/untagged.safetensors'
+    && qwenLtFamilies['qwen2-unknown'] == qwenLtFamilies['qwen2'], JSON.stringify(qwenLtFamilies));
 
 // LoRA picker Limited mode hard-hides other known architecture folders (banner must match the list).
 const archHard = await page.evaluate(() => {

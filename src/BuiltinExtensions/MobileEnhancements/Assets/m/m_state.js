@@ -1031,17 +1031,43 @@ class MState {
      * as incompatible, and silently hiding a model the user can see in the full UI is worse than showing one
      * extra. An empty class set still means "don't class-filter" - a group whose presets set no checkpoint
      * would otherwise hide everything that isn't in that folder. */
-    filterByArch(models, subtype) {
-        if (!this.archFilter) {
+    filterByArch(models, subtype, group = this.archFilter) {
+        if (!group) {
             return models;
         }
         // Case-folded on both sides: the filter's group names come from preset titles and the folders from
         // disk paths, and 'Flux2/' vs a 'flux2/...' preset group is the same architecture, not a different one.
-        let filterFolder = this.archFilter.toLowerCase();
+        let filterFolder = group.toLowerCase();
         let filterFamily = MState.archFolderFamily(filterFolder);
         let groups = new Map(this.presetGroups().map(group => [group.toLowerCase(), group]));
-        let classes = this.groupCompatClasses(this.archFilter);
+        let groupClasses = this.groupCompatClasses(group);
         let folderClasses = this.folderCompatClasses();
+        let prefixFolder = '';
+        let prefixClasses = null;
+        // Keep the existing laptop-suffix rule for groups that end in -lf or -lt.
+        if (subtype == 'LoRA' && filterFamily == filterFolder) {
+            let family = '';
+            for (let folder of [...groups.keys(), ...folderClasses.keys()]) {
+                if (folder.length > family.length && (filterFolder.startsWith(`${folder}_`) || filterFolder.startsWith(`${folder}-`))) {
+                    family = folder;
+                }
+            }
+            if (family) {
+                let familyClasses = this.groupCompatClasses(groups.get(family));
+                if (familyClasses.size == 0 && folderClasses.has(family)) {
+                    familyClasses = folderClasses.get(family);
+                }
+                if (groupClasses.size == 0 || familyClasses.size == 0 || MState.setHasAny(groupClasses, familyClasses)) {
+                    prefixFolder = family;
+                    prefixClasses = familyClasses;
+                }
+            }
+        }
+        let prefixFamily = MState.archFolderFamily(prefixFolder);
+        let classes = groupClasses;
+        if (classes.size == 0 && subtype == 'LoRA') {
+            classes = prefixClasses || (!groups.has(filterFolder) && folderClasses.get(filterFolder)) || classes;
+        }
         // Starred models are NOT exempt: Limited means Limited. A starred Flux LoRA under an ill filter
         // used to stay on screen with a star badge and look like the filter was broken. Favourites still
         // float to the top of whatever remains (starredFirst after this filter), and "tap to show all"
@@ -1051,12 +1077,16 @@ class MState {
             // Each laptop-suffix folder is its own twin. A missing -lf group has no classes, so
             // canAliasArchFolder would allow it, and that must not also open a present -lt group
             // whose checkpoint classes are disjoint.
-            let sameFamily = MState.archFolderFamily(folder) == filterFamily;
-            if (folder == filterFolder || (sameFamily && this.canAliasArchFolder(classes, groups.get(folder)))) {
+            let family = MState.archFolderFamily(folder);
+            let twinGroup = groups.get(folder);
+            if (folder == filterFolder || (prefixFolder && folder == prefixFolder)
+                || (family == filterFamily && this.canAliasArchFolder(groupClasses, twinGroup))
+                || (family == prefixFamily && prefixClasses && this.canAliasArchFolder(groupClasses, twinGroup)
+                    && this.canAliasArchFolder(prefixClasses, twinGroup))) {
                 return true;
             }
             // Other known preset-group folders are out (ill vs qwen vs anima), even when untagged.
-            if (folder && groups.has(folder)) {
+            if (twinGroup) {
                 return false;
             }
             // Folders with no presets (Klein/, Flux/ laid out by hand) still count as other-architecture
@@ -1144,19 +1174,15 @@ class MState {
      *
      * This is the same compat-class rule SwarmUI itself uses to decide whether a LoRA applies, so an SDXL
      * LoRA against a Qwen checkpoint is not a near miss to be sorted lower - it simply does not load. It is a
-     * narrower gate than the architecture picker and independent of it: the picker is a manual folder/class
-     * filter the user chooses, this follows whatever checkpoints are selected without being asked. "Active
-     * models" is the any-enabled-model union from `activeModelCompats()` (main plus refiner, video, ...), the
-     * same as genpage `isModelArchCorrect`; the folder fallbacks below keep a row when ANY of those classes
-     * is seen in its folder.
+     * class filter. By default it uses the any-enabled-model union from `activeModelCompats()` (main plus
+     * refiner, video, ...), the same as genpage `isModelArchCorrect`. A caller can pass specific classes.
      *
      * A model's own known compat class is authoritative. Folder and preset-group evidence is only a fallback
      * for models with unknown class metadata. This matters when several incompatible variants share one
      * folder. Untagged models outside any known group are still kept (unknown is not incompatible). Starred
      * models are NOT exempt: Limited means Limited (same rule as filterByArch). Favourites still sort first
      * among survivors; "tap to show all" reveals the rest. */
-    filterByModelCompat(models, subtype) {
-        let compats = this.activeModelCompats();
+    filterByModelCompat(models, subtype, compats = this.activeModelCompats()) {
         if (compats.length == 0) {
             return models;
         }
