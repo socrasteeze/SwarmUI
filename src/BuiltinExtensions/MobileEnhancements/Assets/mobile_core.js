@@ -47,6 +47,7 @@ class MobileEnhancements {
         this.markStandalone();
         this.applySafeAreaTop();
         this.watchSafeAreaTop();
+        this.setupStatusBarScroll();
         this.registerServiceWorker();
         this.addMobileReturnLink();
         this.setupFirstRunToast();
@@ -109,9 +110,7 @@ class MobileEnhancements {
         }
     }
 
-    /** True on iOS/iPadOS. Used only to gate the top safe-area fallback, which works around a quirk of
-     * WebKit's standalone web apps - every other platform reports the inset correctly and must not be
-     * second-guessed. iPadOS reports itself as a Mac, hence the touch-point check. */
+    /** True on iOS/iPadOS. iPadOS can report itself as a Mac, hence the touch-point check. */
     isIos() {
         if (/iPad|iPhone|iPod/.test(navigator.userAgent)) {
             return true;
@@ -170,6 +169,112 @@ class MobileEnhancements {
         }
         if (this.isCoarsePointer()) {
             document.body.classList.add('coarse-pointer');
+        }
+    }
+
+    /** Relay the native status-bar gesture from the document to the app's inner scrollers. */
+    setupStatusBarScroll() {
+        if (!this.isStandalone || !this.isIos() || !/AppleWebKit/.test(navigator.userAgent)
+            || !document.querySelector('#toptablist, .m-app')) {
+            return;
+        }
+        document.documentElement.classList.add('ios-status-bar-scroll');
+        let viewport = window.visualViewport;
+        let touching = false;
+        let timer = 0;
+        let parkedUrl = null;
+        let armed = false;
+        let canPark = () => !touching && !document.hidden && (!viewport
+            || (viewport.scale == 1 && Math.abs(viewport.offsetTop) <= 1 && window.innerHeight - viewport.height < 80));
+        let park = () => {
+            timer = 0;
+            if (canPark()) {
+                parkedUrl = location.href;
+                window.scrollTo({ top: 1, behavior: 'instant' });
+                armed = window.scrollY == 1;
+            }
+        };
+        // Give iOS time to finish focus scrolling, keyboard animation, and scroll restoration.
+        let settle = () => {
+            parkedUrl = null;
+            armed = false;
+            clearTimeout(timer);
+            timer = setTimeout(park, 300);
+        };
+        let onTouch = event => {
+            touching = event.touches.length > 0;
+            settle();
+        };
+        for (let event of ['touchstart', 'touchend', 'touchcancel']) {
+            window.addEventListener(event, onTouch, { capture: true, passive: true });
+        }
+        for (let event of ['focusin', 'focusout', 'keydown', 'wheel', 'resize', 'orientationchange', 'pageshow', 'hashchange', 'popstate']) {
+            window.addEventListener(event, settle, { capture: true, passive: true });
+        }
+        document.addEventListener('visibilitychange', () => {
+            touching = false;
+            settle();
+        });
+        let offsetTop = viewport?.offsetTop;
+        viewport?.addEventListener('resize', settle);
+        viewport?.addEventListener('scroll', () => {
+            if (viewport.offsetTop != offsetTop) {
+                offsetTop = viewport.offsetTop;
+                settle();
+            }
+        });
+        // Inner element scroll events do not bubble here; only the document's 1px return to zero counts.
+        window.addEventListener('scroll', () => {
+            if (window.scrollY >= 1) {
+                armed = window.scrollY == 1 && parkedUrl == location.href;
+                return;
+            }
+            if (!armed || window.scrollY != 0) {
+                return;
+            }
+            armed = false;
+            requestAnimationFrame(() => {
+                if (parkedUrl == location.href && canPark() && window.scrollY == 0) {
+                    this.scrollVisibleToTop();
+                    park();
+                }
+            });
+        });
+        settle();
+    }
+
+    /** Check whether a scroller or overlay has a visible box on screen. */
+    isStatusScrollVisible(element) {
+        let rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
+            && rect.top < window.innerHeight && rect.left < window.innerWidth
+            && !element.closest('[inert], [aria-hidden="true"]')
+            && (element.checkVisibility ? element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                : getComputedStyle(element).visibility == 'visible');
+    }
+
+    /** Prefer the front dialog or open mobile drawer. Otherwise reset visible scrollers on the page. */
+    scrollVisibleToTop() {
+        let overlay = null;
+        let topLayer = -Infinity;
+        for (let element of document.querySelectorAll('.modal.show, [aria-modal="true"], dialog[open]')) {
+            if (!this.isStatusScrollVisible(element)) {
+                continue;
+            }
+            let layer = element.matches('dialog[open]') ? Infinity : Number(getComputedStyle(element).zIndex) || 0;
+            if (layer >= topLayer) {
+                topLayer = layer;
+                overlay = element;
+            }
+        }
+        let drawer = document.querySelector('.mobile-panel-left-open .input-sidebar, .mobile-panel-right-open .current_image_batch, .mobile-panel-bottom-open .t2i-bottom-bar');
+        let scope = overlay || (drawer && this.isStatusScrollVisible(drawer) ? drawer : document.body);
+        let behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+        for (let element of [scope, ...scope.querySelectorAll('*')]) {
+            if (element.scrollTop > 0 && element.scrollHeight > element.clientHeight
+                && /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY) && this.isStatusScrollVisible(element)) {
+                element.scrollTo({ top: 0, behavior });
+            }
         }
     }
 

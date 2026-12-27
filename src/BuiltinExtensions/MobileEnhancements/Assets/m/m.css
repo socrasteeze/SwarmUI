@@ -342,6 +342,18 @@ details[open] > summary > .m-caret,
     box-sizing: border-box;
 }
 
+/* Give the document a 1px scroll range and keep the in-flow app pinned across it. */
+.ios-status-bar-scroll {
+    overscroll-behavior: none;
+}
+.ios-status-bar-scroll > .m-body {
+    min-height: calc(100dvh + 1px);
+}
+.ios-status-bar-scroll .m-app {
+    position: sticky;
+    top: 0;
+}
+
 /* Bound long rows on large screens while keeping the media grids fluid. */
 @media (min-width: 992px) {
     .m-create-panel, .m-more-list, .m-sheet {

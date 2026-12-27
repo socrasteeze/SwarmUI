@@ -32,6 +32,13 @@ body.small-window {
     font-size: 13px;
 }
 
+/* The fixed Genpage body stays in place while the document supplies 1px of native scroll. */
+.ios-status-bar-scroll {
+    min-height: calc(100dvh + 1px);
+    overflow-x: clip;
+    overscroll-behavior: none;
+}
+
 /* Before layout.js takes ownership, keep Generate in the same top-area + bottom-peek geometry that its first
    mobile pass computes. This prevents the core 50vh defaults from placing the prompt halfway up the screen
    during first paint. The first completed mobile layout pass adds mobile-layout-ready and removes these
