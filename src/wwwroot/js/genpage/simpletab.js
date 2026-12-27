@@ -138,13 +138,11 @@ class SimpleTab {
 
     markLoading() {
         this.loadingSpinner.style.display = '';
-        this.imageElemWrapper.style.filter = 'blur(5px)';
         uiImprover.runLoadSpinner(this.loadingSpinner);
     }
 
     markDoneLoading() {
         this.loadingSpinner.style.display = 'none';
-        this.imageElemWrapper.style.filter = '';
         this.genHandler.gotProgress(-1, -1, '');
     }
 

@@ -50,8 +50,7 @@
 .comfy-menu {
     border: 1px solid rgb(126, 179, 189) !important;
     border-radius: 0px 0px 0px 10px !important;
-    backdrop-filter: blur(2px);
-    background-color: rgba(0, 0, 0, .5);
+    background-color: #0a0a0a;
     transition: background-color .5s;
     right: 0px !important;
     top: 16px !important;
@@ -96,7 +95,7 @@
 
 /* Stylize the ComfyUI Manager Menu */
 .comfy-modal {
-    background-color: rgba(0, 0, 0, .5) !important;
+    background-color: #0a0a0a !important;
     border: 1px solid rgb(126, 179, 189) !important;
     
 }
@@ -156,7 +155,7 @@ button.cm-btn-install:hover {
 }
 
 .litegraph {
-    background-color: rgba(0, 0, 0, .53) !important;
+    background-color: #0a0a0a !important;
 }
 
 .litegraph div.helper {
@@ -171,16 +170,15 @@ button.cm-btn-install:hover {
 
 /* Stylize the options menu (This isn't done as well as I'd like, thanks to my lack of care for actually understanding CSS) */
 .comfy-table {
-    background-color: rgba(0, 0, 0, .42) !important;
+    background-color: #0a0a0a !important;
     color: rgb(58, 128, 155) !important;
 }
 
 /* Stylize the menu from Comfy Workspace Manager (If it doesn't work, try switching to dark mode in this nodes settings panel) */
 .chakra-card {
     border: 1px solid rgb(126, 179, 189) !important;
-    background-color: rgba(0, 0, 0, .58) !important;
+    background-color: #0a0a0a !important;
     border-radius: 0px 0px 10px 0px !important;
-    backdrop-filter: blur(1px);
     transition: background-color .5s;
 }
 
@@ -205,22 +203,20 @@ button.cm-btn-install:hover {
     top: 0px;
     border: 1px solid rgb(126, 179, 189) !important;
     color: rgb(255, 255, 255) !important;
-    background-color: rgba(0, 0, 0, .58) !important;
-    backdrop-filter: blur(1px);
+    background-color: #0a0a0a !important;
     transition: background-color .5s;
 }
 
 .css-xt9d3:hover {
-    background-color: rgba(145, 144, 144, .21) !important;
+    background-color: #1e1e1e !important;
 }
 
 .chakra-modal__content {
     top: -30px;
     right: 70px;
     border: 1px solid rgb(126, 179, 189) !important;
-    background-color: rgba(0, 0, 0, .58) !important;
+    background-color: #0a0a0a !important;
     border-radius: 10px 10px 10px 10px !important;
-    backdrop-filter: blur(1px);
     transition: background-color .5s;
 }
 
@@ -231,15 +227,13 @@ button.cm-btn-install:hover {
 
 .chakra-menu__menu-list {
     border: 1px solid rgb(126, 179, 189) !important;
-    background-color: rgba(0, 0, 0, .58) !important;
+    background-color: #0a0a0a !important;
     border-radius: 10px 10px 10px 10px !important;
-    backdrop-filter: blur(1px);
     transition: background-color .5s;
 }
 
 .css-18esm8n {
-    background-color: rgba(0, 0, 0, 0) !important;
-    backdrop-filter: blur(1px);
+    background-color: #0a0a0a !important;
     transition: background-color .5s;
 }
 
@@ -249,8 +243,7 @@ button.cm-btn-install:hover {
 }
 
 .css-2mnsnq {
-    background-color: rgba(0, 0, 0, 0) !important;
-    backdrop-filter: blur(1px);
+    background-color: #0a0a0a !important;
     transition: background-color .5s;
 }
 

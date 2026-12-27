@@ -204,10 +204,8 @@ class MobileEnhancements {
     /**
      * Height of the OS status bar currently overlaying the app, in CSS px (0 when nothing overlays it).
      *
-     * Only 'apple-mobile-web-app-status-bar-style: black-translucent' lays the app out underneath the status
-     * bar. Under 'black' or 'default' (the extension ships 'black' as of 2026-08-29 - see StatusBarStyle in
-     * MobileEnhancementsExtension.cs for the on-device history) iOS reserves the bar itself and the web view
-     * starts below it, so there is nothing to clear and this returns 0 outright.
+     * With the shipped 'default' status-bar style, iOS reserves the bar above the web view.
+     * Return 0 for that style and for 'black' so the app does not add a second inset.
      *
      * Under translucent, the browser's reported inset is used whenever it reports one. It does not always
      * report one: iOS gives home-screen web apps a top inset of 0 in that mode, which is precisely the mode

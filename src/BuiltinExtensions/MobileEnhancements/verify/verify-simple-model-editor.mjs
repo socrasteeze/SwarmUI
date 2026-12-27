@@ -8,9 +8,9 @@ let index = asset('index.html');
 let assets = [...index.matchAll(/\/Assets\/m\/([^"]+)/g)].map(match => match[1]);
 assert.ok(assets.some(asset => asset.startsWith('m.css?')) && assets.some(asset => asset.includes('.js?')));
 for (let asset of assets) {
-    assert.ok(asset.endsWith('?vary=[VARY]-simple-9'), asset);
+    assert.ok(asset.endsWith('?vary=[VARY]-simple-10'), asset);
 }
-console.log('PASS  Simple assets use simple-9');
+console.log('PASS  Simple assets use simple-10');
 
 let browser = await chromium.launch(process.env.SWARM_CHROMIUM ? { executablePath: process.env.SWARM_CHROMIUM } : {});
 try {

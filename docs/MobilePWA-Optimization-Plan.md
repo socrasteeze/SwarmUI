@@ -233,13 +233,16 @@ status-bar height (`IosStatusBarHeights[956]`). So iOS was sizing the web view a
 *reserved* (the `black`/`default` geometry, 956 − 62) while positioning it as if *translucent* (full-bleed,
 y=0). The reserved 62px had nowhere to go but the bottom, outside the page canvas — hence unpaintable by
 `html` background or `theme-color`. The fix asks for the geometry iOS was already computing:
-`MobileEnhancementsExtension.StatusBarStyle` is now `black`, so the same 894px view starts below the clock
-and ends at the screen edge — no band, no content under the status bar, and `--safe-top` legitimately 0.
+The change set `MobileEnhancementsExtension.StatusBarStyle` to `black` so the web view would start below the clock
+and end at the screen edge — no band, no content under the status bar, and `--safe-top` legitimately 0.
 `measureSafeAreaTop()` reads the injected meta and returns 0 unless it is `black-translucent`, so the
 fallback table survives for anyone who flips the constant back; `verify-mobile-perf.mjs` pins both (50/50).
 Cost: an opaque black status-bar strip instead of `#161616`. **Not yet device-verified** — delete and re-add
 the home-screen app so iOS re-reads the meta, then open `_diag.html` (it now prints the meta value) and
 check `screen.height - innerHeight` is still 62 but the band is gone. If it is not, this diagnosis is wrong.
+
+The app now requests `default` for the iOS status bar. The same zero top-inset path applies. Verify
+the status bar and header spacing on an iPhone with the installed app.
 
 ## Coupling watchlist (re-check after every upstream merge)
 

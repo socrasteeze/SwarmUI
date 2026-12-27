@@ -81,10 +81,7 @@ body.small-window {
    uses the reported value whenever there is one and only substitutes a measured fallback once it has
    confirmed the app is genuinely running full-bleed. The env() in the var fallback covers the window before
    that script runs, and non-iOS standalone where the reported value was always correct.
-   Since 2026-08-29 the extension ships status-bar-style "black" rather than black-translucent (see
-   MobileEnhancementsExtension.StatusBarStyle for the on-device reason), under which iOS reserves the bar
-   itself and --safe-top is 0. The rule stays as written so the translucent mode keeps working if it is
-   ever switched back. */
+   With status-bar-style "default", iOS reserves the bar and mobile_core.js sets --safe-top to 0. */
 body.pwa-standalone {
     box-sizing: border-box;
     padding-top: var(--safe-top, env(safe-area-inset-top));
@@ -441,7 +438,7 @@ body.small-window .mobile-fullview-overlay-bottom {
     z-index: 1060;
     display: flex;
     align-items: center;
-    background: linear-gradient(rgba(0, 0, 0, 0.65), transparent);
+    background: var(--background);
     padding: 0.4rem 0.6rem;
     opacity: 0;
     pointer-events: none;
@@ -456,7 +453,6 @@ body.small-window .mobile-fullview-overlay-bottom {
     bottom: 0;
     padding-bottom: calc(var(--safe-bottom, 0px) + 0.4rem);
     justify-content: space-evenly;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
 }
 body.small-window .mobile-fullview-overlay-top.mobile-fullview-overlay-visible,
 body.small-window .mobile-fullview-overlay-bottom.mobile-fullview-overlay-visible {
@@ -489,9 +485,8 @@ body.small-window .mobile-fullview-overlay-index {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
-    color: #fff;
+    color: var(--text);
     font-size: 0.95rem;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 
 /* --- T8: first-run standalone layout tip toast --- */

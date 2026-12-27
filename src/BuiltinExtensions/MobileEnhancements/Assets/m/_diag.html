@@ -18,10 +18,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <!-- Must match MobileEnhancementsExtension.StatusBarStyle, or this page measures a different geometry than
-         the app. "black" since 2026-08-29: under black-translucent the target iPhone sized the web view as if
-         the status bar were reserved (62px short) but placed it full-bleed, leaving a dead band at the bottom. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <!-- Match MobileEnhancementsExtension.StatusBarStyle to measure the same viewport as the app. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#161616" />
     <title>SwarmUI device diagnostic</title>
     <style>
@@ -68,8 +66,7 @@
     <div style="flex:0 0 auto;background:#202020;color:#aaa;font-size:11px;padding:0 0.8rem 0.5rem;text-align:center;">
         A band below this bar means the web view is shorter than the screen but still placed at the top.
         Seen 2026-08-23 under status-bar-style black-translucent (62px short on a 956pt iPhone = its status-bar
-        height); the app switched to "black" on 2026-08-29 so iOS reserves that space at the TOP instead. If the
-        band is still here under "black", re-add the app to the home screen first, then see the mobile plan doc.
+        height). The app now requests "default" so iOS reserves that space at the top.
     </div>
     <!-- Same script /simple loads, so --safe-top here is computed exactly as it is there. Placed after the body
          content (its constructor touches document.body) and before the readout below. Its other side effects

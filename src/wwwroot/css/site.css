@@ -62,6 +62,16 @@ body {
     --bs-font-sans-serif: Lato, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", Unifont;
     --bs-body-font-family: var(--bs-font-sans-serif);
 }
+[data-status-strip] {
+    position: fixed;
+    inset: 0 0 auto;
+    height: 12px;
+    z-index: 100;
+    pointer-events: none;
+    background-color: var(--background);
+    -webkit-background-clip: text;
+    background-clip: text;
+}
 @keyframes status_glow-warn {
     0% {background-color: var(--status-bar-warn-color-start-end);}
     50% {background-color: var(--status-bar-warn-color-middle);}

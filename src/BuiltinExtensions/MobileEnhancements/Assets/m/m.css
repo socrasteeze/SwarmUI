@@ -332,16 +332,8 @@ details[open] > summary > .m-caret,
     -webkit-tap-highlight-color: transparent;
 }
 
-/* --safe-top is measured and published by mobile_core.js (measureSafeAreaTop), with the raw env() as fallback
-   for the browser-tab case where nothing overlays the top. Do NOT reduce this back to a bare env(): iOS reports
-   env(safe-area-inset-top) as 0 for home-screen web apps, including - especially - under the
-   apple-mobile-web-app-status-bar-style: black-translucent that MobileEnhancementsExtension injects, which is
-   the very mode that lays content out UNDERNEATH the status bar. A zero there is not evidence there is nothing
-   to avoid; the bottom inset does report on the same device (that is what --m-safe-bottom caps). Bare env() is
-   why the header used to render behind the clock and Dynamic Island in the installed app.
-   Since 2026-08-29 the extension injects status-bar-style "black" instead of black-translucent (see
-   MobileEnhancementsExtension.StatusBarStyle): iOS reserves the bar itself, --safe-top is 0, and the 62px
-   the target iPhone used to leave as a dead band under the bottom nav now sits at the top where the clock is. */
+/* With the default iOS status bar, mobile_core.js sets --safe-top to 0. Keep the measured inset
+   for legacy translucent hosts and the env() fallback for browser tabs. */
 .m-app {
     display: flex;
     flex-direction: column;
