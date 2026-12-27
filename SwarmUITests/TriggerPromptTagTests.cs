@@ -44,6 +44,8 @@ public class TriggerPromptTagTests : SwarmUITest
         T2IModelHandler loras = new() { ModelType = "LoRA" };
         AddModel(loras, "loader-first", "first; detail");
         AddModel(loras, "loader-second", "second");
+        AddModel(loras, "loader-separated", " ; First_Tag ; ; first tag ; second ; ");
+        AddModel(loras, "loader-empty", " ; ; ");
         AddModel(loras, "prompt-lora", "prompt phrase");
         AddModel(loras, "axis-lora", "axis phrase");
         AddModel(loras, "preset-lora", "preset phrase");
@@ -93,6 +95,22 @@ public class TriggerPromptTagTests : SwarmUITest
 
         Assert.That(input.Get(T2IParamTypes.Model).Name, Is.EqualTo("fixture-checkpoint"));
         Assert.That(input.Get(T2IParamTypes.Prompt), Is.EqualTo("second, first, detail"));
+    }
+
+    /// <summary>Trims trigger entries, drops blanks, and keeps the first whole-entry match through final prompt dedupe.</summary>
+    [TestCase("loader-separated,loader-second", "<trigger>, SECOND, first tag closeup", "First_Tag, second, first tag closeup")]
+    [TestCase("loader-empty", "before <trigger>after", "before after")]
+    public static void TestLoaderTriggerEntries(string loras, string prompt, string expected)
+    {
+        T2IParamInput input = T2IAPI.RequestToParams(NewSession(), new JObject
+        {
+            ["prompt"] = prompt,
+            ["loras"] = loras
+        });
+
+        ParsePrompts(input);
+
+        Assert.That(input.Get(T2IParamTypes.Prompt), Is.EqualTo(expected));
     }
 
     /// <summary>Installs a single deterministic choice without opening wildcard files.</summary>

@@ -798,11 +798,15 @@ public class T2IPromptHandling
                     string phrase = matched is null ? null : Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase;
                     if (!string.IsNullOrWhiteSpace(phrase))
                     {
-                        phrases.Add(LegacyPromptParser.EscapeLiteralParens(phrase.Replace(';', ','), InsertedParenEscape));
+                        string trimmedPhrase = string.Join(", ", phrase.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+                        if (trimmedPhrase.Length > 0)
+                        {
+                            phrases.Add(LegacyPromptParser.EscapeLiteralParens(trimmedPhrase, InsertedParenEscape));
+                        }
                     }
                 }
             }
-            if (phrases.Any() && string.IsNullOrWhiteSpace(context.TriggerPhraseExtra))
+            if (phrases.Count > 0 && string.IsNullOrWhiteSpace(context.TriggerPhraseExtra))
             {
                 context.TriggerPhraseExtra = ", ";
                 Logs.Verbose("Added trigger phrase extra prefix");
