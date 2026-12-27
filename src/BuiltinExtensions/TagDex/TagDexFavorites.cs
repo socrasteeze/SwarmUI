@@ -60,13 +60,19 @@ public static class TagDexFavorites
     {
         try
         {
-            return Parse(session.User.GetGenericData(DataName, StoreName));
+            return Read(session.User);
         }
         catch (Exception ex)
         {
             Logs.Debug($"[TagDex] Could not read favorites for '{session.User.UserID}', using an empty set: {ex.ReadableString()}");
             return [];
         }
+    }
+
+    /// <summary>Reads stored favorites without hiding read or format errors from sync callers.</summary>
+    internal static HashSet<string> Read(User user)
+    {
+        return Parse(user?.GetGenericData(DataName, StoreName));
     }
 
     /// <summary>Decode one user's stored keys.</summary>
@@ -94,8 +100,14 @@ public static class TagDexFavorites
     /// <summary>Saves a user's complete favorites set in deterministic order.</summary>
     public static void Save(Session session, HashSet<string> favorites)
     {
+        Save(session.User, favorites);
+    }
+
+    /// <summary>Saves favorites and invalidates the read-time character strip without any outbound relay.</summary>
+    internal static void Save(User user, HashSet<string> favorites)
+    {
         JArray data = new(favorites.OrderBy(key => key, StringComparer.Ordinal));
-        session.User.SaveGenericData(DataName, StoreName, data.ToString(Formatting.None));
+        user.SaveGenericData(DataName, StoreName, data.ToString(Formatting.None));
         Interlocked.Increment(ref Revision);
     }
 
@@ -165,6 +177,10 @@ public partial class TagDexExtension
         [API.APIParameter("Desired state for an idempotent relay, or empty to toggle interactively.")] string favorited = "",
         [API.APIParameter("Set false for inbound updates to prevent echoing the state to AnimaDex.")] bool syncBack = true)
     {
+        if (Program.IsSpokeMode && TagDexAnimaDex.ModeFor(source) is not null)
+        {
+            return new JObject() { ["error"] = "Danbooru favorites are managed by the hub in spoke mode." };
+        }
         TagDexList list = TagDexData.EnsureLoaded(source);
         name = name?.Trim();
         if (list is null)

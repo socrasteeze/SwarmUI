@@ -105,6 +105,10 @@ public static class TagDexAnimaDex
     /// <summary>Pushes a favorite addition or removal to AnimaDex in the background.</summary>
     public static void PushFavoriteAsync(string sourceId, string name, bool favorited)
     {
+        if (Program.IsSpokeMode)
+        {
+            return;
+        }
         TagDexLocal.AnimaDexConfig cfg = TagDexLocal.AnimaDex();
         string mode = ModeFor(sourceId);
         if (!cfg.Enabled || string.IsNullOrWhiteSpace(cfg.Url) || mode is null)
@@ -143,6 +147,10 @@ public static class TagDexAnimaDex
     /// holds it.</para></summary>
     public static async Task<JObject> ReconcileFavoritesAsync(Session session, string sourceId)
     {
+        if (Program.IsSpokeMode)
+        {
+            return new JObject() { ["error"] = "Danbooru favorites are managed by the hub in spoke mode." };
+        }
         TagDexLocal.AnimaDexConfig cfg = TagDexLocal.AnimaDex();
         string mode = ModeFor(sourceId);
         if (mode is null)

@@ -153,6 +153,17 @@ The AnimaDex desktop app calls `TagDexToggleFavorite` with an explicit `favorite
 TagDex also sends generated or manually set thumbnails to AnimaDex. AnimaDex uses `syncBack=false` to
 apply thumbnails in TagDex without sending them back.
 
+In spoke mode, set `spoke_favorites_hub_url` in the spoke's `Data/TagDex/local.json` to the hub's Swarm origin
+(for example, `https://swarm.example.invalid:8085`). An empty or missing value disables the pull. The spoke
+requests the hub's local Danbooru character and artist favorites at startup and every three minutes. The
+snapshot replaces both sources in the spoke's local account. Other sources stay local. A failed pull keeps
+the last local set. The normal read-time character tag strip applies to the pulled favorites.
+
+The request sends the spoke's `Network.RequiredAuthorization` as the `Authorization` header. The hub's
+read-only `/TagDexSpokeFavorites` endpoint accepts the matching `AuthorizationHeader` of an enabled Swarm-API
+backend configured with `RequireSpokeMode`. The hub's normal HTTP authorization rules also apply. No session
+or additional secret is needed. Spoke favorites are managed by the hub and the spoke does not relay them.
+
 ## Danbooru character tags
 
 Choose **Edit tags** from a Danbooru character card in Classic or use the pencil on its Simple card.

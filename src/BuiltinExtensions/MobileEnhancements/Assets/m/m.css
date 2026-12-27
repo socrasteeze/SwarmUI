@@ -2287,6 +2287,14 @@ details[open] > summary > .m-caret,
     width: 100%;
     margin-bottom: var(--m-gap);
 }
+.m-grid-lora-tools {
+    display: flex;
+    gap: var(--m-gap);
+    margin-bottom: var(--m-gap);
+}
+.m-grid-lora-tools .m-grid-search {
+    margin-bottom: 0;
+}
 .m-grid-add-button {
     flex: 0 0 auto;
 }

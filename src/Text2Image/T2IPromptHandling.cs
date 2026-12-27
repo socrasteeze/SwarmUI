@@ -33,6 +33,15 @@ public class T2IPromptHandling
         /// <summary>How many enclosing step-scheduled prompt tags are currently being parsed.</summary>
         public int DynamicDepth = 0;
 
+        /// <summary>True while resolving the value of an inline aspect ratio.</summary>
+        internal bool ParsingAspectRatio;
+
+        /// <summary>True when an inline tag set the aspect ratio.</summary>
+        internal bool SetAspectRatio;
+
+        /// <summary>Separate random sequence for aspect choices so other random prompt tags keep their seed behavior.</summary>
+        internal Random AspectRandom;
+
         /// <summary>If the current syntax usage has a pre-data block, it will be here. This will be null otherwise.</summary>
         public string PreData;
 
@@ -242,12 +251,19 @@ public class T2IPromptHandling
             }
             string result = "";
             List<string> vals = [.. rawVals];
+            bool pickAspect = context.ParsingAspectRatio && context.Input.TagDexBatchIndex >= 0;
+            long aspectSeed = pickAspect ? context.Input.TagDexBatchSeed % int.MaxValue + context.Input.TagDexBatchIndex : 0;
             for (int i = 0; i < count; i++)
             {
                 int index;
                 if (context.Input.Get(T2IParamTypes.WildcardSeedBehavior, "Random") == "Index")
                 {
-                    index = context.Input.GetWildcardSeed() % vals.Count;
+                    index = (int)((pickAspect ? aspectSeed : context.Input.GetWildcardSeed()) % vals.Count);
+                }
+                else if (pickAspect)
+                {
+                    context.AspectRandom ??= new(unchecked((int)(aspectSeed + T2IParamInput.WCSeedOffset)));
+                    index = context.AspectRandom.Next(vals.Count);
                 }
                 else
                 {
@@ -512,7 +528,11 @@ public class T2IPromptHandling
         PromptTagProcessors["param"] = (data, context) =>
         {
             string preData = context.PreData;
+            bool wasParsingAspect = context.ParsingAspectRatio;
+            bool setsAspect = preData is not null && T2IParamTypes.CleanTypeName(preData) == T2IParamTypes.AspectRatio.Type.ID;
+            context.ParsingAspectRatio |= setsAspect;
             data = context.Parse(data).Trim();
+            context.ParsingAspectRatio = wasParsingAspect;
             if (preData is null)
             {
                 if (!string.IsNullOrWhiteSpace(data) && T2IParamTypes.TryGetType(data, out T2IParamType readType, context.Input))
@@ -525,6 +545,7 @@ public class T2IPromptHandling
             if (T2IParamTypes.TryGetType(preData, out T2IParamType type, context.Input))
             {
                 T2IParamTypes.ApplyParameter(preData, data, context.Input, type.CanSectionalize ? context.SectionID : 0);
+                context.SetAspectRatio |= setsAspect;
                 return "";
             }
             context.TrackWarning($"Parameter '{preData}' does not exist and will be ignored.");

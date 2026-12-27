@@ -119,11 +119,13 @@ public class GridGeneratorExtension : Extension
                 (int width, int height) = T2IParamTypes.AspectRatioToSizeReference(val);
                 if (width > 0)
                 {
-                    (width, height) = Utilities.ResToModelFit(width, height, call.Grid.InitialParams.GetImageWidth() * call.Grid.InitialParams.GetImageHeight());
+                    int area = call.Grid.InitialParams.GetImageWidth() * call.Grid.InitialParams.GetImageHeight();
+                    (width, height) = Utilities.ResToModelFit(width, height, area);
                     call.Grid.MinWidth = Math.Min(call.Grid.MinWidth, width);
                     call.Grid.MinHeight = Math.Min(call.Grid.MinHeight, height);
                     call.Params["width"] = $"{width}";
                     call.Params["height"] = $"{height}";
+                    (call.LocalData as GridCallData).AspectSize = (width, height, area);
                 }
             }
             return false;
@@ -131,6 +133,10 @@ public class GridGeneratorExtension : Extension
         GridCallApplyHook = (call, param, dry) =>
         {
             GridCallData data = call.LocalData as GridCallData;
+            if (data.AspectSize.Area > 0 && !call.Values.Any(value => value.Params.ContainsKey("width") || value.Params.ContainsKey("height")))
+            {
+                param.GridAspectSize = data.AspectSize;
+            }
             foreach (string replacement in data.Replacements)
             {
                 string[] parts = replacement.Split('=', 2);
@@ -154,6 +160,7 @@ public class GridGeneratorExtension : Extension
                 AlignLoraControls(call.Values, data.CommaStackable);
             }
             ApplyCommaStackable(param, data.CommaStackable, normalizeLoras);
+            param.MergePresetLoras = true;
             if (normalizeLoras)
             {
                 CompleteLoraLists(param);
@@ -225,7 +232,9 @@ public class GridGeneratorExtension : Extension
             bool hasVariation = thisParams.TryGet(T2IParamTypes.VariationSeed, out long varNow);
             bool variationStillRandom = variationWasMinusOne && ValueStillAuto(true, hasVariation, varNow, lockedVariation);
             bool variationApplies = thisParams.Get(T2IParamTypes.VariationSeedStrength, 0) > 0;
-            GridCellSeedSplit split = PlanPerImageSeeds(thisParams.Get(T2IParamTypes.BatchSize, 1), data.RandomSeedPerGen, seedStillRandom, variationStillRandom, variationApplies);
+            int batchSize = thisParams.Get(T2IParamTypes.BatchSize, 1);
+            bool splitAspect = batchSize > 1 && thisParams.NeedsSeparateAspectImages();
+            GridCellSeedSplit split = PlanPerImageSeeds(batchSize, data.RandomSeedPerGen, seedStillRandom, variationStillRandom, variationApplies, splitAspect);
             // Presets can change between initial planning and dispatch. Count the batch actually sent.
             Interlocked.Add(ref data.Claim.RemainingImages, split.Count - plannedImages);
             int iteration = runner.Iteration;
@@ -317,7 +326,7 @@ public class GridGeneratorExtension : Extension
             {
                 return StartOne(thisParams, 0);
             }
-            // One batched graph would draw seed+i. Separate runs keep the same image count and give each image its own -1 roll.
+            // Separate graphs can give each image its own seed roll and shape.
             Task last = null;
             for (int imageIndex = 0; imageIndex < split.Count; imageIndex++)
             {
@@ -343,6 +352,10 @@ public class GridGeneratorExtension : Extension
                 if (split.RerollVariation)
                 {
                     one.Set(T2IParamTypes.VariationSeed, Random.Shared.Next());
+                }
+                if (splitAspect && !split.RerollSeed && !split.RerollVariation)
+                {
+                    one.IncrementBatchSeed(imageIndex);
                 }
                 last = StartOne(one, imageIndex);
             }
@@ -534,15 +547,15 @@ public class GridGeneratorExtension : Extension
 
     /// <summary>Plans seeds for one cell. <paramref name="batchSize"/> is Batch Size after axes and presets.
     /// The grid does not loop on Images, so that count is not an argument and cannot add generations.
-    /// A batch larger than one stays one generation unless the toggle is on and a -1 seed would otherwise become seed+i.</summary>
-    public static GridCellSeedSplit PlanPerImageSeeds(int batchSize, bool randomPerGen, bool seedStillRandom, bool variationStillRandom, bool variationApplies)
+    /// A batch larger than one splits for random aspects or when the toggle requires independent seed rolls.</summary>
+    public static GridCellSeedSplit PlanPerImageSeeds(int batchSize, bool randomPerGen, bool seedStillRandom, bool variationStillRandom, bool variationApplies, bool splitAspect = false)
     {
         int count = batchSize < 1 ? 1 : batchSize;
         bool separate = randomPerGen && count > 1 && (seedStillRandom || (variationStillRandom && variationApplies));
         return new GridCellSeedSplit()
         {
             Count = count,
-            Separate = separate,
+            Separate = separate || (count > 1 && splitAspect),
             RerollSeed = separate && seedStillRandom,
             RerollVariation = separate && variationStillRandom
         };
@@ -757,6 +770,9 @@ public class GridGeneratorExtension : Extension
 
     public class GridCallData
     {
+        /// <summary>Generated dimensions and source area from a named aspect axis.</summary>
+        internal (int Width, int Height, int Area) AspectSize;
+
         /// <summary>Images reserved for this cell before it is dispatched.</summary>
         public int PlannedImages;
 

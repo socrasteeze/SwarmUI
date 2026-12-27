@@ -46,6 +46,7 @@ public class TriggerPromptTagTests : SwarmUITest
         AddModel(loras, "loader-second", "second");
         AddModel(loras, "prompt-lora", "prompt phrase");
         AddModel(loras, "axis-lora", "axis phrase");
+        AddModel(loras, "preset-lora", "preset phrase");
         AddModel(loras, "mixed-trigger", @"fixture (alias), escaped \(literal\), (tag:1.2)");
         AddModel(loras, "fixture-lora (v2)", "embedded phrase");
         T2IModelHandler checkpoints = new() { ModelType = "Stable-Diffusion" };
@@ -329,22 +330,25 @@ public class TriggerPromptTagTests : SwarmUITest
         }
     }
 
-    /// <summary>Cloned grid cells keep the base loader phrases after they append an axis LoRA.</summary>
+    /// <summary>Grid axes, grid preset lists, prompt tags, and checkpoints do not supply trigger phrases.</summary>
     [TestCase("loader-second", "second")]
     [TestCase("", "")]
     public static void TestGridAxisLoRAExclusion(string loaderLora, string expectedPrompt)
     {
-        T2IParamInput baseInput = T2IAPI.RequestToParams(null, new JObject
+        T2IParamInput baseInput = T2IAPI.RequestToParams(NewSession(), new JObject
         {
-            ["prompt"] = "<trigger>",
+            ["prompt"] = "<lora:prompt-lora><trigger>",
+            ["model"] = "fixture-checkpoint",
             ["loras"] = loaderLora
         }, false);
         T2IParamInput cell = baseInput.Clone();
         GridGeneratorExtension.ApplyCommaStackable(cell, new() { [T2IParamTypes.Loras.Type] = ["axis-lora"] });
+        cell.MergePresetLoras = true;
+        new T2IPreset { ParamMap = new() { ["loras"] = "preset-lora" } }.ApplyTo(cell);
 
         ParsePrompts(cell);
 
-        Assert.That(cell.Get(T2IParamTypes.Loras), Does.Contain("axis-lora"));
+        Assert.That(cell.Get(T2IParamTypes.Loras), Does.Contain("axis-lora").And.Contain("preset-lora").And.Contain("prompt-lora"));
         Assert.That(cell.Get(T2IParamTypes.Prompt), Is.EqualTo(expectedPrompt));
     }
 

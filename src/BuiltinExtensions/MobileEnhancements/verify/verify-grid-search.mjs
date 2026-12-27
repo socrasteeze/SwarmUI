@@ -12,7 +12,8 @@ let sharedScripts = ['util.js', 'genpage/helpers/browsers.js'].map(path => {
     return new Script(readFileSync(url, 'utf8'), { filename: fileURLToPath(url) });
 });
 let modelsSource = new URL('../../../wwwroot/js/genpage/gentab/models.js', import.meta.url);
-let modelsScript = new Script(readFileSync(modelsSource, 'utf8') + '\n({ modelsHelpers, currentModelHelper });', { filename: fileURLToPath(modelsSource) });
+let modelsScript = new Script(readFileSync(modelsSource, 'utf8') + '\n({ modelsHelpers, currentModelHelper, setFavorites: value => { starredModels = value; } });',
+    { filename: fileURLToPath(modelsSource) });
 let stubBrowser = new Script('GenPageBrowserClass = class {};');
 let checkpoint = 'fiction/checkpoints/Graphite';
 let otherCheckpoint = 'fiction/checkpoints/Vermilion';
@@ -69,6 +70,12 @@ class Element {
     /** Read the text label on a result row. */
     get textContent() {
         return this.innerText;
+    }
+
+    /** Large axes keep one text node and discard validation markup. */
+    set textContent(value) {
+        this.innerText = value;
+        this.innerHTML = '';
     }
 
     /** Reset the axis container on config reload. */
@@ -152,7 +159,8 @@ class Element {
 }
 
 /** Creates a Classic Grid and dispatches contenteditable input against invented option lists. */
-function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras, listUnfiltered } = {}) {
+function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras, listUnfiltered,
+    confirm = () => assert.fail('unexpected confirmation'), favorites = [] } = {}) {
     let cursor = -1;
     let elements = new Map();
     let requests = [];
@@ -185,6 +193,7 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         presets: [],
         queueMicrotask,
         coreModelMap,
+        window: { confirm },
         isParamAdvanced: () => false,
         isParamEnabled: () => true,
         document,
@@ -246,7 +255,8 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         }
     });
     stubBrowser.runInContext(context);
-    let { modelsHelpers, currentModelHelper } = modelsScript.runInContext(context);
+    let { modelsHelpers, currentModelHelper, setFavorites } = modelsScript.runInContext(context);
+    setFavorites({ LoRA: favorites });
     modelsHelpers.loadClassesFromServer({
         'Stable-Diffusion': modelNames.map(name => [`${name}.safetensors`, name == otherCheckpoint ? 'ink' : 'chalk']),
         LoRA: coreModelMap.LoRA.map(name => [name.endsWith('.safetensors') ? name : `${name}.safetensors`, compatByName[name]])
@@ -278,11 +288,11 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
     }
 
     /** Dispatches typing at the given caret position and verifies that the handler restores it. */
-    function typeInput(input, text, position) {
+    function typeInput(input, text, position, inputType = 'insertFromPaste') {
         document.activeElement = input;
         input.innerText = text;
         cursor = position;
-        input.emit('input', { inputType: 'insertFromPaste' });
+        input.emit('input', { inputType });
         assert.equal(cursor, position, 'the input handler restores the caret');
     }
 
@@ -311,6 +321,9 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         },
         type(text, at = text.length) {
             typeInput(input, text, at);
+        },
+        eraseTo(text) {
+            typeInput(input, text, text.length, 'deleteContentBackward');
         },
         focus() {
             document.activeElement = input;
@@ -343,6 +356,9 @@ function setup({ axisId = 'loras', values = loras, compatByName = {}, listLoras,
         },
         rows() {
             return document.body.getElementsByClassName('sui_popover_model_button').map(row => row.innerText);
+        },
+        clickRow(label) {
+            document.body.getElementsByClassName('sui_popover_model_button').find(row => row.innerText == label).click();
         },
         hint() {
             return grid.popover?.children.find(row => row.role == 'status')?.innerText;
@@ -431,6 +447,45 @@ test('Add All preserves the double-pipe separator and inserts values in search o
     assert.deepEqual(axis.rows(), ['nested/folder/Marine', 'nested/folder/Marine Wash', 'nested/folder/Marine Layers']);
     axis.press('Escape');
     assert.deepEqual(axis.rows(), []);
+});
+
+test('only additions above 100 LoRAs need confirmation, including Favorites and Fill', () => {
+    let names = Array.from({ length: 101 }, (_, i) => `fiction/LoRA ${i}`);
+    let prompts = [];
+    let accept = false;
+    let confirm = message => { prompts.push(message); return accept; };
+    let axis = setup({ values: names, favorites: names, confirm });
+    axis.focus();
+    axis.clickRow('(Add All Favorites: 101)');
+    axis.clickRow('(Add All)');
+    axis.fill();
+    assert.equal(axis.input.innerText, '');
+    assert.deepEqual(prompts, Array(3).fill('Add 101 LoRAs to this axis?'));
+    accept = true;
+    axis.clickRow(names[0]);
+    axis.clickRow('(Add All Favorites: 100)');
+    assert.equal(prompts.length, 3);
+    assert.deepEqual(axis.input.innerText.split(', '), names);
+    axis.eraseTo('');
+    axis.focus();
+    axis.clickRow('(Add All)');
+    assert.equal(prompts.length, 4);
+    assert.deepEqual(axis.input.innerText.split(', '), names);
+});
+
+test('editing and clearing a 14,000-LoRA Classic axis keeps the picker closed', () => {
+    let names = Array.from({ length: 14000 }, (_, i) => `fiction/LoRA ${i}`);
+    let axis = setup({ values: names, confirm: message => message == 'Add 14000 LoRAs to this axis?' });
+    axis.fill();
+    assert.equal(axis.input.innerText, names.join(', '));
+    assert.equal(axis.input.innerHTML, '');
+    axis.eraseTo(names.slice(0, -1).join(', '));
+    assert.equal(axis.input.innerText.split(', ').length, 13999);
+    assert.deepEqual(axis.rows(), []);
+    axis.eraseTo('');
+    assert.equal(axis.input.innerText, '');
+    assert.deepEqual(axis.rows(), []);
+    assert.equal(axis.requests.length, 0);
 });
 
 for (let axisId of ['loras', 'model', 'vae', 'labels']) {

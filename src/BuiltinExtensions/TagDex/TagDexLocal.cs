@@ -1,5 +1,6 @@
 using FreneticUtilities.FreneticExtensions;
 using Newtonsoft.Json.Linq;
+using SwarmUI.Core;
 using SwarmUI.Utils;
 using System.IO;
 
@@ -46,6 +47,8 @@ public static class TagDexLocal
 
     private static AnimaDexConfig CachedAnimaDex = null;
     private static ThumbConfig CachedThumbs = null;
+    /// <summary>Cached hub URL for the spoke's favorites pull.</summary>
+    private static string CachedSpokeFavoritesHubUrl = "";
     private static DateTime CachedStamp = DateTime.MinValue;
     private static string CachedPath = null;
     private static readonly object CacheLock = new();
@@ -60,6 +63,7 @@ public static class TagDexLocal
                 {
                     CachedAnimaDex = AnimaDexConfig.Default;
                     CachedThumbs = ThumbConfig.Default;
+                    CachedSpokeFavoritesHubUrl = "";
                     CachedStamp = DateTime.MinValue;
                     return;
                 }
@@ -80,6 +84,7 @@ public static class TagDexLocal
                     Math.Clamp(th.Value<int?>("height") ?? 445, 64, 4096),
                     Math.Clamp(th.Value<int?>("quality") ?? 82, 1, 100),
                     th.Value<bool?>("keep_originals") ?? false);
+                CachedSpokeFavoritesHubUrl = Program.IsSpokeMode && data["spoke_favorites_hub_url"] is JValue { Value: string hubUrl } ? hubUrl.Trim() : "";
                 CachedStamp = stamp;
                 CachedPath = ConfigPath;
             }
@@ -90,6 +95,7 @@ public static class TagDexLocal
                 Logs.Warning($"[TagDex] Could not read '{ConfigPath}', using defaults: {ex.ReadableString()}");
                 CachedAnimaDex = AnimaDexConfig.Default;
                 CachedThumbs = ThumbConfig.Default;
+                CachedSpokeFavoritesHubUrl = "";
                 CachedStamp = DateTime.MinValue;
                 CachedPath = null;
             }
@@ -108,5 +114,12 @@ public static class TagDexLocal
     {
         Refresh();
         return CachedThumbs ?? ThumbConfig.Default;
+    }
+
+    /// <summary>Hub URL for the spoke's favorites pull. An empty value disables the pull.</summary>
+    internal static string SpokeFavoritesHubUrl()
+    {
+        Refresh();
+        return CachedSpokeFavoritesHubUrl;
     }
 }

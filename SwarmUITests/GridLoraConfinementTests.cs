@@ -26,7 +26,10 @@ public class GridLoraConfinementTests : SwarmUITest
             T2IParamTypes.RegisterDefaults();
         }
         GridGeneratorExtension extension = new() { FilePath = "src/BuiltinExtensions/GridGenerator/" };
-        extension.OnPreInit();
+        if (GridGeneratorExtension.PresetsParameter is null)
+        {
+            extension.OnPreInit();
+        }
         extension.OnInit();
     }
 
@@ -101,6 +104,81 @@ public class GridLoraConfinementTests : SwarmUITest
             combinations.Add(string.Join(",", names) + ":" + weights[1] + ":" + sections[1]);
         }
         Assert.That(combinations, Has.Count.EqualTo(expectedCells));
+    }
+
+    /// <summary>Classic and Simple grid cells merge request and axis presets after applying the LoRA axes.</summary>
+    [TestCase(null)]
+    [TestCase(0)]
+    public static void TestGridPresetLoraMerge(int? pinnedCount)
+    {
+        T2IParamInput input = Base("fixture/loader");
+        input.Set(T2IParamTypes.LoraWeights, ["0.8"]);
+        input.Set(T2IParamTypes.LoraTencWeights, ["0.7"]);
+        input.Set(T2IParamTypes.LoraSectionConfinement, ["1"]);
+        JArray axes =
+        [
+            new JObject { ["mode"] = "loras", ["vals"] = "fixture/axis" },
+            new JObject { ["mode"] = "loraweights", ["vals"] = "0.5" },
+            new JObject { ["mode"] = "lorasectionconfinement", ["vals"] = "5" }
+        ];
+        if (pinnedCount.HasValue)
+        {
+            axes[0]["loraGroup"] = "loras";
+            axes[1]["loraGroup"] = "loras";
+            axes[2]["loraGroup"] = "loras";
+            axes.Add(GroupAxis("loras", "loras2", "fixture/axis2"));
+            axes.Add(GroupAxis("loraweights", "loras2", "0.9"));
+            axes.Add(GroupAxis("lorasectionconfinement", "loras2", "7"));
+        }
+        else
+        {
+            axes.Add(new JObject { ["mode"] = "loratencweights", ["vals"] = "0.4" });
+        }
+        T2IPreset requestPreset = new()
+        {
+            ParamMap = new() { ["loras"] = "fixture/request", ["loraweights"] = "0.3" }
+        };
+        T2IPreset first = new()
+        {
+            Title = "fixture first",
+            ParamMap = new()
+            {
+                ["loras"] = "fixture/axis.safetensors,fixture/preset",
+                ["loraweights"] = "9,0.6",
+                ["loratencweights"] = "8,0.2",
+                ["lorasectionconfinement"] = "9,2"
+            }
+        };
+        T2IPreset second = new()
+        {
+            Title = "fixture second",
+            ParamMap = new() { ["loras"] = "fixture/preset.safetensors,fixture/extra", ["lorasectionconfinement"] = "8,3" }
+        };
+        axes.Add(new JObject { ["mode"] = GridGeneratorExtension.PresetAxisId, ["vals"] = "fixture first, fixture second||" });
+        input.PendingPresets.Add(requestPreset);
+        // The validation provider must stay installed while the cell applies the presets.
+        RunDryGrid(input, axes, pinnedCount, ["fixture/axis,fixture/axis2,fixture/request,fixture/preset,fixture/extra"], out List<T2IParamInput> applied, cell =>
+        {
+            cell.ApplySpecialLogic();
+            Assert.That(GridGeneratorExtension.TryResolvePresetCell([first, second], cell.Get(GridGeneratorExtension.PresetsParameter), out List<T2IPreset> matches, out _), Is.True);
+            foreach (T2IPreset preset in matches)
+            {
+                preset.ApplyTo(cell);
+            }
+            new T2IPreset { ParamMap = new() { ["steps"] = "12" } }.ApplyTo(cell);
+        });
+        Assert.That(applied, Has.Count.EqualTo(1));
+        T2IParamInput cell = applied[0];
+        string axisNames = pinnedCount.HasValue ? "fixture/axis2,fixture/axis" : "fixture/axis";
+        string axisWeights = pinnedCount.HasValue ? "0.9,0.5" : "0.5";
+        string axisTenc = pinnedCount.HasValue ? axisWeights : "0.4";
+        string axisSections = pinnedCount.HasValue ? "7,5" : "5";
+        Assert.That(Joined(cell, T2IParamTypes.Loras), Is.EqualTo($"fixture/loader,{axisNames},fixture/request,fixture/preset,fixture/extra"));
+        Assert.That(Joined(cell, T2IParamTypes.LoraWeights), Is.EqualTo($"0.8,{axisWeights},0.3,0.6,1"));
+        Assert.That(Joined(cell, T2IParamTypes.LoraTencWeights), Is.EqualTo($"0.7,{axisTenc},0.3,0.2,1"));
+        Assert.That(Joined(cell, T2IParamTypes.LoraSectionConfinement), Is.EqualTo($"1,{axisSections},0,2,3"));
+        Assert.That(cell.Get(T2IParamTypes.Steps), Is.EqualTo(12));
+        Assert.That(cell.LoaderLoras, Is.EqualTo(new[] { "fixture/loader" }));
     }
 
     /// <summary>Dry-run tagged LoRA axes with independent controls, including a single comma-stack cell.</summary>
@@ -308,7 +386,7 @@ public class GridLoraConfinementTests : SwarmUITest
     }
 
     /// <summary>Runs grid cells with synthetic LoRAs and captures the parameter inputs during dry run.</summary>
-    static GridGenCore.Grid RunDryGrid(T2IParamInput input, JArray axes, int? pinnedCount, IEnumerable<string> loraCells, out List<T2IParamInput> applied)
+    static GridGenCore.Grid RunDryGrid(T2IParamInput input, JArray axes, int? pinnedCount, IEnumerable<string> loraCells, out List<T2IParamInput> applied, Action<T2IParamInput> applyPresets = null)
     {
         T2IModelHandler handler = new() { ModelType = "LoRA" };
         foreach (string name in loraCells.SelectMany(cell => cell.Split(',')))
@@ -329,6 +407,7 @@ public class GridLoraConfinementTests : SwarmUITest
         GridGenCore.GridCallApplyHook = (cell, param, dry) =>
         {
             apply(cell, param, dry);
+            applyPresets?.Invoke(param);
             captured.Add(param);
         };
         try

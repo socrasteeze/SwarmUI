@@ -1131,10 +1131,19 @@ class MGrid {
     /** Fills one axis card. Each kind gets the picker its values actually need. */
     buildAxisBody(axis, body, onChange) {
         let chosen = mUI.el('div', 'm-grid-chosen');
+        let renderOptions = null;
+        let refreshSelection = () => renderOptions?.();
+        let setValues = values => {
+            this.selected[axis.key] = values;
+            renderChosen();
+            refreshSelection();
+            onChange();
+        };
         let renderChosen = () => {
             chosen.innerHTML = '';
             let values = this.valuesFor(axis.key);
-            for (let value of values) {
+            let shown = axis.kind == 'lora' ? values.slice(0, MGrid.LoraLimit) : values;
+            for (let value of shown) {
                 let chip = axis.kind == 'lora' ? mUI.el('span', 'm-grid-chip') : mUI.el('span', 'm-grid-chip', MGrid.valueLabel(axis, value));
                 if (axis.kind == 'lora') {
                     let model = mCreate.loraByName(value);
@@ -1148,28 +1157,19 @@ class MGrid {
                 let x = mUI.el('span', 'm-grid-chip-x', '×');
                 x.setAttribute('aria-label', `Remove ${value}`);
                 x.addEventListener('click', () => {
-                    this.selected[axis.key] = this.valuesFor(axis.key).filter(v => v != value);
-                    renderChosen();
-                    if (renderOptions) {
-                        renderOptions();
-                    }
-                    onChange();
+                    setValues(this.valuesFor(axis.key).filter(v => v != value));
                 });
                 chip.appendChild(x);
                 chosen.appendChild(chip);
             }
+            if (shown.length < values.length) {
+                chosen.appendChild(mUI.el('span', 'm-list-count', `+${values.length - shown.length}`));
+            }
         };
         let toggle = (value) => {
             let values = this.valuesFor(axis.key);
-            this.selected[axis.key] = values.includes(value)
-                ? values.filter(v => v != value) : values.concat([value]);
-            renderChosen();
-            if (renderOptions) {
-                renderOptions();
-            }
-            onChange();
+            setValues(values.includes(value) ? values.filter(v => v != value) : values.concat([value]));
         };
-        let renderOptions = null;
         if (axis.kind == 'number' || axis.kind == 'text') {
             let quickRow = mUI.el('div', 'm-grid-quick');
             quickRow.classList.toggle('m-grid-strength', axis.mode == 'loraweights');
@@ -1327,13 +1327,30 @@ class MGrid {
             });
         }
         else if (axis.kind == 'lora') {
+            let tools = mUI.el('div', 'm-grid-lora-tools');
             let search = mUI.el('input', 'm-grid-search');
             search.type = 'search';
             search.placeholder = 'Search LoRAs';
-            body.appendChild(search);
+            tools.appendChild(search);
+            let clear = mUI.el('button', 'm-grid-add-button m-grid-lora-clear', 'Clear');
+            clear.type = 'button';
+            clear.setAttribute('aria-label', `Clear ${axis.label}`);
+            clear.disabled = !this.valuesFor(axis.key).length;
+            clear.addEventListener('click', () => setValues([]));
+            tools.appendChild(clear);
+            body.appendChild(tools);
             let list = mUI.el('div', 'm-grid-options m-grid-lora-options');
+            let buttons = [];
+            refreshSelection = () => {
+                let selected = new Set(this.valuesFor(axis.key));
+                clear.disabled = !selected.size;
+                for (let { button, value } of buttons) {
+                    button.classList.toggle('m-selected', selected.has(value));
+                }
+            };
             renderOptions = () => {
                 list.innerHTML = '';
+                buttons = [];
                 if (!mCreate.loraList) {
                     list.appendChild(mUI.el('div', 'm-strip-empty', 'Loading LoRAs...'));
                     return;
@@ -1359,14 +1376,15 @@ class MGrid {
                         button.appendChild(thumb);
                     }
                     button.appendChild(MGrid.tailLabel(mUI.modelName(value)));
-                    button.classList.toggle('m-selected', this.valuesFor(axis.key).includes(value));
                     if (!mState.rowMatchesActive(model, 'LoRA')) {
                         button.classList.add('m-model-unavailable');
                         button.title = 'Incompatible with current model';
                     }
                     button.addEventListener('click', () => toggle(value));
+                    buttons.push({ button, value });
                     list.appendChild(button);
                 }
+                refreshSelection();
                 if (matches.length > shown.length) {
                     list.appendChild(mUI.el('div', 'm-list-count',
                         `${matches.length - shown.length} more`));

@@ -34,6 +34,23 @@ public class T2IParamInput
         }
     }
 
+    /// <summary>Advances the active seed for one image in a generation batch.</summary>
+    internal void IncrementBatchSeed(int index)
+    {
+        if (Get(T2IParamTypes.NoSeedIncrement, false))
+        {
+            return;
+        }
+        if (TryGet(T2IParamTypes.VariationSeed, out long variationSeed) && Get(T2IParamTypes.VariationSeedStrength) > 0)
+        {
+            Set(T2IParamTypes.VariationSeed, variationSeed + index);
+        }
+        else
+        {
+            Set(T2IParamTypes.Seed, Get(T2IParamTypes.Seed) + index);
+        }
+    }
+
     /// <summary>Special handlers for any special logic to apply post-loading a param input.</summary>
     public static List<Action<T2IParamInput>> SpecialParameterHandlers =
     [
@@ -159,6 +176,9 @@ public class T2IParamInput
     /// <summary>A list of any user requested presets not yet applied.</summary>
     public List<T2IPreset> PendingPresets = [];
 
+    /// <summary>Keep the active LoRA stack when a grid cell applies a preset.</summary>
+    internal bool MergePresetLoras;
+
     /// <summary>History folder name for a preset Output Root, or null when the server output root is used.</summary>
     public string OutputRootFolder;
 
@@ -192,10 +212,10 @@ public class T2IParamInput
     /// <summary>Grid cell and split-run prefix used to distinguish live preview tiles.</summary>
     internal string GridPreviewCellId;
 
-    /// <summary>Ordinal of this generation in its TagDex batch, or -1 for unstamped inputs.</summary>
+    /// <summary>Ordinal of this generation in its prompt batch, or -1 for unstamped inputs.</summary>
     internal int TagDexBatchIndex = -1;
 
-    /// <summary>Seed shared by every generation in a TagDex batch.</summary>
+    /// <summary>Seed shared by every generation in a prompt batch.</summary>
     internal long TagDexBatchSeed;
 
     /// <summary>TagDex selection occurrences per kind and mode, allocated on first use.</summary>
@@ -280,6 +300,36 @@ public class T2IParamInput
 
     /// <summary>Resolution precision currently in use.</summary>
     public int TargetResolutionPrecision = 16;
+
+    /// <summary>Dimensions derived by the grid aspect axis and the pixel area used to fit them.</summary>
+    internal (int Width, int Height, int Area) GridAspectSize;
+
+    /// <summary>True when the grid's calculated dimensions have not been replaced by a later value.</summary>
+    private bool HasGridAspectSize => GridAspectSize.Area > 0
+        && Get(T2IParamTypes.Width, 0) == GridAspectSize.Width && Get(T2IParamTypes.Height, 0) == GridAspectSize.Height;
+
+    /// <summary>True when resolution is available for a prompt-selected named aspect.</summary>
+    private bool CanSizePromptAspect => !Contains(T2IParamTypes.RawResolution) && !Contains(T2IParamTypes.AltResolutionHeightMult)
+        && (Contains(T2IParamTypes.SideLength) || HasGridAspectSize || (!Contains(T2IParamTypes.Width) && !Contains(T2IParamTypes.Height)));
+
+    /// <summary>Finds a direct random aspect selector that needs separate single-image graphs.</summary>
+    internal bool NeedsSeparateAspectImages()
+    {
+        const string tag = @"<param\[\s*aspect\s*ratio\s*\]:\s*<random(?:\[|:)";
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return CanSizePromptAspect && (Regex.IsMatch(Get(T2IParamTypes.Prompt) ?? "", tag, options)
+            || Regex.IsMatch(Get(T2IParamTypes.NegativePrompt) ?? "", tag, options));
+    }
+
+    /// <summary>Supplies the scale for a named prompt aspect when the input has no side length.</summary>
+    private void ApplyPromptAspectSize()
+    {
+        if (CanSizePromptAspect && !Contains(T2IParamTypes.SideLength) && ResolutionAspectReferences.ContainsKey(Get(T2IParamTypes.AspectRatio)))
+        {
+            int side = HasGridAspectSize ? (int)Math.Round(Math.Sqrt(GridAspectSize.Area)) : Get(T2IParamTypes.Model)?.StandardWidth ?? 0;
+            Set(T2IParamTypes.SideLength, side > 0 ? side : 512);
+        }
+    }
 
     /// <summary>Gets the desired image width.</summary>
     public int GetImageWidth(int def = 512)
@@ -582,6 +632,10 @@ public class T2IParamInput
         }
         T2IPromptHandling.PromptTagContext negContext = new() { Input = this, Param = T2IParamTypes.Prompt.Type.ID, Variables = posContext.Variables, Macros = posContext.Macros };
         InternalSet.ValuesInput["negativeprompt"] = ProcessPromptLike(T2IParamTypes.NegativePrompt, negContext);
+        if (posContext.SetAspectRatio || negContext.SetAspectRatio)
+        {
+            ApplyPromptAspectSize();
+        }
         dedupeStoredPrompt("prompt", positive);
         dedupeStoredPrompt("negativeprompt", negative);
         LegacyPromptHandled = true;
@@ -767,7 +821,7 @@ public class T2IParamInput
     public Random WildcardRandom = null;
 
     /// <summary>Offset value for Wildcard Seed, to keep it unique.</summary>
-    private const int WCSeedOffset = 17;
+    internal const int WCSeedOffset = 17;
 
     /// <summary>Gets the user's set wildcard seed.</summary>
     public int GetWildcardSeed()

@@ -1245,6 +1245,48 @@ check('picking a LoRA leaves the tapped row, both scrollers and the sheet where 
     layoutShifts.shifts.every(s => Math.abs(s.row) < 1 && s.list == 0 && s.cards == 0 && Math.abs(s.sheet) < 1),
     JSON.stringify(layoutShifts.shifts));
 
+const bulkRemoval = await page.evaluate(() => {
+    for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {
+        elem.remove();
+    }
+    let first = MState.stripModelExt(mCreate.loraList[0].name);
+    mGrid.selected = { loras: ['fiction/keep'], loras2: [first,
+        ...Array.from({ length: 13999 }, (_, i) => `fiction/LoRA ${i}`)] };
+    mGrid.open();
+    let card = __gridCard('LoRAs 2');
+    card.open = true;
+    let strip = card.querySelector('.m-grid-chosen');
+    let pickedRow = card.querySelector('.m-grid-option.m-selected');
+    let clear = card.querySelector('.m-grid-lora-clear');
+    let clearHeight = clear.getBoundingClientRect().height;
+    let count = strip.querySelectorAll('.m-grid-chip').length;
+    let originalSave = mGrid.saveSelected;
+    let saves = 0;
+    mGrid.saveSelected = () => {
+        saves++;
+        originalSave.call(mGrid);
+    };
+    let observer = new MutationObserver(() => {});
+    observer.observe(strip, { childList: true });
+    try {
+        strip.querySelector('.m-grid-chip-x').click();
+        let removedOne = mGrid.valuesFor('loras2').length == 13999 && saves == 1
+            && pickedRow.isConnected && !pickedRow.classList.contains('m-selected');
+        observer.takeRecords();
+        clear.click();
+        let saved = JSON.parse(localStorage.getItem(MGrid.SelectedKey));
+        return { count, removedOne, saves, clearHeight, cleared: clear.disabled && !strip.childElementCount
+            && observer.takeRecords().length == 1 && saved.loras2.length == 0 && saved.loras[0] == 'fiction/keep' };
+    }
+    finally {
+        observer.disconnect();
+        mGrid.saveSelected = originalSave;
+    }
+});
+check('a 14,000-LoRA Simple axis caps chips, removes one without rebuilding results, and clears in one save',
+    bulkRemoval.count == 100 && bulkRemoval.removedOne && bulkRemoval.saves == 2 && bulkRemoval.cleared
+    && bulkRemoval.clearHeight >= 44, JSON.stringify(bulkRemoval));
+
 // A Prompt Replace value has no option row to untoggle it, so its x has to stay reachable however long it is.
 await gridState({ promptreplace: ['a very long prompt phrase '.repeat(6), 'b'] });
 const longChip = await page.evaluate(() => {

@@ -288,6 +288,13 @@ public static class T2IAPI
         public int NumExtra, NumNonReal;
     }
 
+    /// <summary>Preserves the image count when prompt aspect choices require one graph per image.</summary>
+    internal static (int Runs, int BatchSize) PlanAspectBatch(T2IParamInput input, int images)
+    {
+        int batchSize = input.Get(T2IParamTypes.BatchSize, 1);
+        return batchSize > 1 && input.NeedsSeparateAspectImages() ? (images * batchSize, 1) : (images, batchSize);
+    }
+
     /// <summary>Internal route for generating images.</summary>
     public static async Task GenT2I_Internal(Session session, (int, JObject, SharedGenT2IData, int) input, Action<JObject> output, bool isWS)
     {
@@ -368,6 +375,12 @@ public static class T2IAPI
         user_input.ApplySpecialLogic();
         long tagDexBatchSeed = user_input.GetTagDexBatchSeed();
         images = user_input.Get(T2IParamTypes.Images, 1);
+        (int runs, int batchSizeExpected) = PlanAspectBatch(user_input, images);
+        if (runs != images)
+        {
+            images = runs;
+            user_input.Set(T2IParamTypes.BatchSize, batchSizeExpected);
+        }
         claim.Extend(images - claim.WaitingGenerations);
         int maxQueued = session.User.CalculatedRole.Data.MaxQueued;
         if (maxQueued < 100_000_000) // (don't waste time calculating for admin/local)
@@ -404,7 +417,6 @@ public static class T2IAPI
         }
         int max_degrees = session.User.CalcMaxT2ISimultaneous;
         List<int> discard = [];
-        int batchSizeExpected = user_input.Get(T2IParamTypes.BatchSize, 1);
         Interlocked.Exchange(ref claim.RemainingImages, (long)images * batchSizeExpected);
         void saveImage(T2IEngine.ImageOutput image, int actualIndex, T2IParamInput thisParams, string metadata)
         {
@@ -473,17 +485,7 @@ public static class T2IAPI
             T2IParamInput thisParams = user_input.Clone();
             thisParams.TagDexBatchIndex = i;
             thisParams.TagDexBatchSeed = tagDexBatchSeed;
-            if (!thisParams.Get(T2IParamTypes.NoSeedIncrement, false))
-            {
-                if (thisParams.TryGet(T2IParamTypes.VariationSeed, out long varSeed) && thisParams.Get(T2IParamTypes.VariationSeedStrength) > 0)
-                {
-                    thisParams.Set(T2IParamTypes.VariationSeed, varSeed + localIndex);
-                }
-                else
-                {
-                    thisParams.Set(T2IParamTypes.Seed, thisParams.Get(T2IParamTypes.Seed) + localIndex);
-                }
-            }
+            thisParams.IncrementBatchSeed(localIndex);
             int numCalls = 0;
             tasks.Add(Task.Run(() => T2IEngine.CreateCountedImageTask(thisParams, $"{imageIndex}", claim, output, setError, isWS, batchSizeExpected,
                 (image, metadata) =>

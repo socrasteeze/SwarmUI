@@ -74,6 +74,14 @@ public partial class TagDexExtension : Extension
         // Catch-all on the file segment: the anima-styles export shards its images into numbered subfolders, so a
         // thumbnail path can contain a slash.
         WebServer.WebApp.MapGet("/TagDexThumb/{source}/{**file}", ServeThumbnail);
+        if (Program.IsSpokeMode)
+        {
+            Utilities.RunCheckedTask(TagDexSpokeFavorites.RunAsync, "tagdex-spoke-favorites");
+        }
+        else
+        {
+            WebServer.WebApp.MapGet(TagDexSpokeFavorites.Route, TagDexSpokeFavorites.Serve);
+        }
         // Warm any already-present dataset off the launch-critical path. Parsing the largest file takes roughly a
         // second, which must not be paid during startup, but should be done before anyone opens the tab.
         Utilities.RunCheckedTask(async () =>

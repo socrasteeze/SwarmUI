@@ -10,6 +10,8 @@ class GridGenClass {
     appendAt = null;
     searchRevision = 0;
     loraCompatLookup = null;
+    /** Bulk LoRA additions above this count need confirmation. */
+    loraBulkLimit = 100;
     excludedParams = ['images', 'batchsize', 'refinersavebeforerefine'];
     inputFilesCache = null;
     secondLoraAxes = { loras: 'LoRAs 2', loraweights: 'LoRAs 2 Weights', lorasectionconfinement: 'LoRAs 2 Section' };
@@ -87,6 +89,11 @@ class GridGenClass {
     /** Compare picker values and favorites using the same model path rules. */
     modelKey(name) {
         return name.trim().replace(/\.(safetensors|ckpt|sft|gguf|engine|pth|pt|bin)$/i, '').replaceAll('\\', '/').toLowerCase();
+    }
+
+    /** Confirms large additions after the picker excludes already-selected LoRAs. */
+    confirmLoraAddition(count) {
+        return count <= this.loraBulkLimit || window.confirm(`Add ${count} LoRAs to this axis?`);
     }
 
     /** Count every member of a stack, including skipped choices, on other LoRA pickers. */
@@ -264,7 +271,7 @@ class GridGenClass {
         let add = choices => {
             let taken = isPicker ? this.otherLoraKeys(input) : new Set();
             let additions = choices.filter(row => !row.added && !taken.has(row.id));
-            if (!additions.length) {
+            if (!additions.length || (isPicker && !this.confirmLoraAddition(additions.length))) {
                 return;
             }
             insert(additions.map(row => row.name));
@@ -381,11 +388,8 @@ class GridGenClass {
             }
             return null;
         }
-        let updateInput = (showSuggestions = true) => {
-            let lastSelection = getCurrentCursorPosition(inputBox.id);
-            let text = inputBox.innerText;
-            let separator = text.includes('||') ? '||' : ',';
-            let parts = text.split(separator);
+        /** Paints validation hints and value chips on normal-sized axes. */
+        let renderValues = (parts, separator) => {
             let html = '';
             for (let i in parts) {
                 let title = '';
@@ -451,6 +455,22 @@ class GridGenClass {
                 html += `<span class="${clazz}" title="${escapeHtmlNoBr(title)}">${escapeHtmlNoBr(parts[i])}</span>` + (i == parts.length - 1 ? '' : `<span class="grid-gen-axis-input-separator">${separator}</span>`);
             }
             inputBox.innerHTML = html;
+        };
+        let largeLoraInput = false;
+        let updateInput = (showSuggestions = true) => {
+            let lastSelection = getCurrentCursorPosition(inputBox.id);
+            let text = inputBox.innerText;
+            let separator = text.includes('||') ? '||' : ',';
+            let parts = text.split(separator);
+            largeLoraInput = mode?.id == 'loras'
+                && (separator == ',' ? parts.length : text.split(/,|\|\|/).length) > this.loraBulkLimit;
+            if (largeLoraInput) {
+                // Native contenteditable deletion is slow across thousands of styled value nodes.
+                inputBox.textContent = text;
+            }
+            else {
+                renderValues(parts, separator);
+            }
             if (lastSelection != -1) {
                 let searchable = showSuggestions ? getFillable() : null;
                 if (searchable) {
@@ -575,6 +595,13 @@ class GridGenClass {
             }
         });
         inputBox.addEventListener('input', e => {
+            if (mode?.id == 'loras' && e?.inputType?.startsWith('delete') && (largeLoraInput || !inputBox.innerText.trim())) {
+                if (this.popoverInput == inputBox) {
+                    this.closeSearchPopover();
+                }
+                updateInput(false);
+                return;
+            }
             // Typing at the saved insertion point starts a new search without editing the last pick.
             if (this.popoverInput == inputBox && this.appendAt != null && e.inputType == 'insertText'
                 && e.data && !/^[,|\s]/.test(e.data) && getCurrentCursorPosition(inputBox.id) == this.appendAt + e.data.length) {
@@ -602,7 +629,7 @@ class GridGenClass {
         fillButton.title = 'Fill with available values';
         fillButton.addEventListener('click', () => {
             let toFill = getFillable();
-            if (!toFill) {
+            if (!toFill || (mode.id == 'loras' && !this.confirmLoraAddition(toFill.length))) {
                 return;
             }
             toFill = toFill.join(' || ');
