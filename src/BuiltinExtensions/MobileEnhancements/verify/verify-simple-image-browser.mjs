@@ -540,17 +540,21 @@ for (let width of [360, 768, 1024, 1440]) {
         let before = pager.getBoundingClientRect();
         grid.scrollTop = grid.scrollHeight;
         let after = pager.getBoundingClientRect();
+        let tile = grid.querySelector('.m-imgbrowser-tile');
+        let tileBounds = tile.getBoundingClientRect();
         return { overflow: document.documentElement.scrollWidth <= window.innerWidth,
             grid: Math.round(grid.getBoundingClientRect().height), columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-            tileWidth: grid.querySelector('.m-imgbrowser-tile').getBoundingClientRect().width,
+            tileWidth: tileBounds.width, tileHeight: tileBounds.height,
+            objectFit: getComputedStyle(tile.querySelector('img')).objectFit,
             folderWidth: document.querySelector('.m-imgbrowser-folders-panel').getBoundingClientRect().width,
             pagerVisible: before.bottom <= window.innerHeight && before.top >= 0,
             pagerShift: Math.abs(before.y - after.y) };
     });
     check(`responsive ${width}px has no horizontal overflow and a usable grid`, geometry.overflow && geometry.grid >= 96, JSON.stringify(geometry));
-    let expectedColumns = width < 768 ? 3 : 4;
-    check(`responsive ${width}px has ${expectedColumns} touch-sized columns and fixed paging`, geometry.columns == expectedColumns && geometry.tileWidth >= 44
+    check(`responsive ${width}px has four touch-sized columns and fixed paging`, geometry.columns == 4 && geometry.tileWidth >= 44
         && geometry.pagerVisible && geometry.pagerShift <= 1, JSON.stringify(geometry));
+    check(`responsive ${width}px has 2:3 thumbnails with cover cropping`, Math.abs(geometry.tileHeight - geometry.tileWidth * 1.5) <= 2
+        && geometry.objectFit == 'cover', JSON.stringify(geometry));
     if (process.env.SWARM_SCREENSHOT == '1') {
         await page.waitForFunction(() => {
             let grid = document.querySelector('.m-imgbrowser-grid');
