@@ -81,6 +81,12 @@ public class TagDexList
     /// <summary>Zero when there was no character rules file.</summary>
     public long OverrideModifiedUtc;
 
+    /// <summary>Only Danbooru character lists can have favorite-specific rules.</summary>
+    internal TagDexFavoriteStrip FavoritesStrip;
+
+    /// <summary>Capture one consistent view for an output operation.</summary>
+    internal TagDexOutput Output => FavoritesStrip?.GetOutput(this) ?? new(Entries, null, "");
+
     /// <summary>Rebuilds the booru link for an entry, which is not stored per-row. Null for a dataset with no booru
     /// counterpart (the user's own characters).</summary>
     public string UrlFor(in TagDexEntry entry)

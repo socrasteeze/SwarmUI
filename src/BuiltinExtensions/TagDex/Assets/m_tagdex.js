@@ -767,6 +767,12 @@ class MTagDexClass {
             });
             row.appendChild(triggerOnly);
         }
+        let refresh = () => {
+            onChanged();
+            if (inSheet && this.tabSearch) {
+                this.tabSearch();
+            }
+        };
         let editTags = source == 'danbooru_character' && typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage');
         if (record.custom || editTags) {
             let edit = mUI.el('button', 'm-tagdex-alltags-button m-tagdex-edit-button', '\u270e');
@@ -777,12 +783,6 @@ class MTagDexClass {
                 edit.addEventListener('click', () => this.editCharacter(record.custom, onChanged));
             }
             else {
-                let refresh = () => {
-                    onChanged();
-                    if (inSheet && this.tabSearch) {
-                        this.tabSearch();
-                    }
-                };
                 edit.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.editTags(record, true, refresh)));
             }
             row.appendChild(edit);
@@ -803,7 +803,11 @@ class MTagDexClass {
                 favorite.setAttribute('aria-label', favorited ? 'Remove Favorite' : 'Add Favorite');
                 favorite.setAttribute('aria-pressed', `${favorited}`);
                 favorite.title = favorited ? 'Remove from favorites' : 'Add to favorites';
-                if (!favorited && onChanged) {
+                if (data.favorites_strip) {
+                    tagDexCore.reloadIndex();
+                    refresh();
+                }
+                else if (!favorited && onChanged) {
                     onChanged();
                 }
             }, 0, error => {
@@ -962,6 +966,12 @@ class MTagDexClass {
             button.disabled = true;
             status.textContent = 'Syncing favorites...';
             genericRequest('TagDexReconcileFavorites', { 'source': source.id }, data => {
+                if (data.favorites_strip) {
+                    tagDexCore.reloadIndex();
+                    if (this.tabSearch) {
+                        this.tabSearch();
+                    }
+                }
                 let unavailable = (data.remote_unavailable || 0) + (data.local_unavailable || 0);
                 mUI.note(`${source.label}: synced ${data.total.toLocaleString()} favorites${unavailable > 0 ? `, ${unavailable.toLocaleString()} unavailable` : ''}.`);
                 ctx.refresh();

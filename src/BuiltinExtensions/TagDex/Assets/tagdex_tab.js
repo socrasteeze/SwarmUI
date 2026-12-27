@@ -374,7 +374,10 @@ class TagDexTabClass {
                     syncButton.disabled = false;
                     let unavailable = (data.remote_unavailable || 0) + (data.local_unavailable || 0);
                     syncStatus.innerText = `Synced ${data.total || 0}${unavailable > 0 ? `, ${unavailable} unavailable` : ''}`;
-                    if (this.browser && source.id == this.source && this.favoritesOnly) {
+                    if (data.favorites_strip) {
+                        tagDexCore.reloadIndex();
+                    }
+                    if (this.browser && source.id == this.source && (this.favoritesOnly || data.favorites_strip)) {
                         this.requery();
                     }
                 }, 0, error => {
@@ -951,8 +954,7 @@ class TagDexTabClass {
         return out.join(', ');
     }
 
-    /** Toggles one visible card's favorite state. The server owns the durable state; the card is repainted in
-     * place unless removing it from an active Favorites filter requires a fresh result page. */
+    /** Toggles one card's favorite state. Refresh the results if the filter or core tags require it. */
     toggleFavorite(button) {
         if (button.disabled) {
             return;
@@ -967,7 +969,10 @@ class TagDexTabClass {
             button.setAttribute('aria-pressed', `${favorited}`);
             button.setAttribute('aria-label', favorited ? 'Remove Favorite' : 'Add Favorite');
             button.title = favorited ? 'Remove from favorites' : 'Add to favorites';
-            if (this.favoritesOnly && !favorited) {
+            if (data.favorites_strip) {
+                tagDexCore.reloadIndex();
+            }
+            if (data.favorites_strip || (this.favoritesOnly && !favorited)) {
                 this.requery();
             }
         }, 0, error => {

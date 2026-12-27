@@ -490,7 +490,7 @@ public partial class TagDexExtension
     /// <summary>Builds the JSON description of one entry, as sent to the browse tab.</summary>
     public static JObject DescribeEntry(TagDexList list, int index, bool favorited = false)
     {
-        ref TagDexEntry entry = ref list.Entries[index];
+        TagDexEntry entry = list.Output[index];
         JObject result = new()
         {
             ["name"] = entry.Name,

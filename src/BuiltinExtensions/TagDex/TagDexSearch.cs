@@ -66,10 +66,11 @@ public static class TagDexSearch
         List<int> strong = [];
         List<int> weak = [];
         TagDexEntry[] entries = list.Entries;
+        TagDexOutput output = list.Output;
         string[] names = list.Names;
         for (int i = 0; i < entries.Length; i++)
         {
-            ref TagDexEntry entry = ref entries[i];
+            TagDexEntry entry = output[i];
             if (entry.Count < query.MinCount)
             {
                 continue;

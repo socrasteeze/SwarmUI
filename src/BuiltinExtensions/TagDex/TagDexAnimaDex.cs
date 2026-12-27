@@ -220,6 +220,7 @@ public static class TagDexAnimaDex
                 ["success"] = true,
                 ["source"] = sourceId,
                 ["local_added"] = localAdded,
+                ["favorites_strip"] = localAdded > 0 && list.FavoritesStrip is not null,
                 ["local_unavailable"] = localUnavailable,
                 ["remote_added"] = remoteAdded,
                 ["remote_unavailable"] = remoteUnavailable,

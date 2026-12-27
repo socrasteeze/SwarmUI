@@ -19,6 +19,36 @@ public static class TagDexFavorites
     /// <summary>Generic-data item name for the favorites array.</summary>
     public const string StoreName = "favorites";
 
+    /// <summary>All local and inbound changes pass through Save.</summary>
+    internal static int Revision;
+
+    /// <summary>Read stored favorites even for users without a live session.</summary>
+    internal static HashSet<string> CharacterNames()
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        SessionHandler sessions = Program.Sessions;
+        if (sessions?.GenericData is null)
+        {
+            return names;
+        }
+        string suffix = $"///${DataName}///{StoreName}";
+        lock (sessions.DBLock)
+        {
+            foreach (SessionHandler.GenericDataStore row in sessions.GenericData.Find(item => item.ID.EndsWith(suffix)))
+            {
+                try
+                {
+                    names.UnionWith(ForSource(Parse(row.Data), TagDexOverrides.SourceId));
+                }
+                catch (JsonException)
+                {
+                    Logs.Warning("[TagDex] Ignoring a malformed favorites list.");
+                }
+            }
+        }
+        return names;
+    }
+
     /// <summary>Builds the canonical stored key for one entry.</summary>
     public static string Key(string source, string name)
     {
@@ -28,29 +58,22 @@ public static class TagDexFavorites
     /// <summary>Loads a user's favorites. Missing or malformed data is treated as an empty set.</summary>
     public static HashSet<string> For(Session session)
     {
-        HashSet<string> favorites = new(StringComparer.Ordinal);
         try
         {
-            string raw = session.User.GetGenericData(DataName, StoreName);
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                return favorites;
-            }
-            JArray data = JArray.Parse(raw);
-            foreach (JToken token in data)
-            {
-                string key = $"{token}";
-                if (!string.IsNullOrWhiteSpace(key))
-                {
-                    favorites.Add(key);
-                }
-            }
+            return Parse(session.User.GetGenericData(DataName, StoreName));
         }
         catch (Exception ex)
         {
             Logs.Debug($"[TagDex] Could not read favorites for '{session.User.UserID}', using an empty set: {ex.ReadableString()}");
+            return [];
         }
-        return favorites;
+    }
+
+    /// <summary>Decode one user's stored keys.</summary>
+    private static HashSet<string> Parse(string raw)
+    {
+        return string.IsNullOrWhiteSpace(raw) ? [] : JArray.Parse(raw).Select(t => t.ToString())
+            .Where(key => !string.IsNullOrWhiteSpace(key)).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>Returns the favorited entry names belonging to one source.</summary>
@@ -73,6 +96,7 @@ public static class TagDexFavorites
     {
         JArray data = new(favorites.OrderBy(key => key, StringComparer.Ordinal));
         session.User.SaveGenericData(DataName, StoreName, data.ToString(Formatting.None));
+        Interlocked.Increment(ref Revision);
     }
 
     /// <summary>Returns whether one canonical entry is favorited in a preloaded set.</summary>
@@ -178,7 +202,7 @@ public partial class TagDexExtension
         {
             TagDexAnimaDex.PushFavoriteAsync(source, name, finalState);
         }
-        return new JObject() { ["success"] = true, ["favorited"] = finalState };
+        return new JObject() { ["success"] = true, ["favorited"] = finalState, ["favorites_strip"] = list.FavoritesStrip is not null };
     }
 
     /// <summary>API route: lists the caller's favorited slugs for one dataset.</summary>

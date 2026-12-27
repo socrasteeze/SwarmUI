@@ -180,22 +180,24 @@ public static class TagDexPromptTags
             {
                 continue;
             }
+            TagDexOutput output = list.Output;
             if (favorites is not null)
             {
                 foreach (string name in TagDexFavorites.ForSource(favorites, source.ID).OrderBy(n => n, StringComparer.Ordinal))
                 {
                     if (list.ByName.TryGetValue(name, out int index) && IsEligible(list.Entries[index], kind))
                     {
-                        pool.Add(list.Entries[index]);
+                        pool.Add(output[index]);
                     }
                 }
                 continue;
             }
-            foreach (TagDexEntry entry in list.Entries)
+            for (int i = 0; i < list.Entries.Length; i++)
             {
+                ref TagDexEntry entry = ref list.Entries[i];
                 if (entry.Count >= RandomMinCount && IsEligible(entry, kind))
                 {
-                    pool.Add(entry);
+                    pool.Add(output[i]);
                 }
             }
         }

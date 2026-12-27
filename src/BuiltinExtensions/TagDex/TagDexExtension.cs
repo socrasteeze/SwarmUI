@@ -124,8 +124,8 @@ public partial class TagDexExtension : Extension
         {
             minCount = Math.Clamp(parsed, 1, 1000000);
         }
-        string body = TagDexIndexBlob.Build(list, minCount);
-        string etag = $"\"{TagDexIndexBlob.Fingerprint(list, minCount)}\"";
+        string body = TagDexIndexBlob.Build(list, minCount, out string fingerprint);
+        string etag = $"\"{fingerprint}\"";
         context.Response.ContentType = "text/plain; charset=utf-8";
         context.Response.Headers["Cache-Control"] = "private, no-cache";
         context.Response.Headers.ETag = etag;
@@ -208,10 +208,8 @@ public static class TagDexIndexBlob
     /// <summary>Bumped when serialized trigger text changes, so the immutable URL and the in-process cache both miss.</summary>
     public const string FormatVersion = "s2";
 
-    /// <summary>Cached serialized blobs, keyed by source ID, minimum count, format version, and the list's file
-    /// timestamp and row count. A rebuilt list gets a new key, so it never reads a stale blob - but the old key
-    /// would otherwise stay resident forever, so <see cref="TagDexData.Unload"/> calls <see cref="Evict"/> to drop
-    /// every entry for that source.</summary>
+    /// <summary>Blobs keyed by source and fingerprint. Unloading a list or changing its filtered favorites
+    /// evicts obsolete versions so they do not accumulate.</summary>
     public static ConcurrentDictionary<string, string> Cache = new();
 
     /// <summary>Drops every cached blob belonging to one source, whatever its minimum count or fingerprint.</summary>
@@ -230,7 +228,13 @@ public static class TagDexIndexBlob
     /// <summary>A short fingerprint of a loaded list, used as the immutable-cache URL segment.</summary>
     public static string Fingerprint(TagDexList list, int minCount)
     {
-        return $"{list.FileModifiedUtc:x}-{list.Entries.Length:x}-{minCount:x}-{FormatVersion}{list.OverrideVersion}";
+        return Fingerprint(list, minCount, list.Output);
+    }
+
+    /// <summary>Use the same snapshot for the cache key, ETag and response body.</summary>
+    private static string Fingerprint(TagDexList list, int minCount, TagDexOutput output)
+    {
+        return $"{list.FileModifiedUtc:x}-{list.Entries.Length:x}-{minCount:x}-{FormatVersion}{list.OverrideVersion}{output.Version}";
     }
 
     /// <summary>Serializes the top entries of a list as newline-delimited, tab-separated records.
@@ -240,16 +244,23 @@ public static class TagDexIndexBlob
     /// descending, which the client relies on to make an early-terminated scan return the most popular matches.</para></summary>
     public static string Build(TagDexList list, int minCount)
     {
-        string key = $"{list.Source.ID}\n{Fingerprint(list, minCount)}";
+        return Build(list, minCount, out _);
+    }
+
+    /// <summary>Return the version of the serialized entries even if a favorite changes mid-request.</summary>
+    internal static string Build(TagDexList list, int minCount, out string fingerprint)
+    {
+        TagDexOutput output = list.Output;
+        fingerprint = Fingerprint(list, minCount, output);
+        string key = $"{list.Source.ID}\n{fingerprint}";
         return Cache.GetOrCreate(key, () =>
         {
             StringBuilder builder = new(1024 * 512);
-            TagDexEntry[] entries = list.Entries;
             // Custom characters have no post count (always 0), so they are exempt from the floor.
             int floor = list.Source.Format == TagDexFormat.Custom ? 0 : minCount;
-            for (int i = 0; i < entries.Length; i++)
+            for (int i = 0; i < list.Entries.Length; i++)
             {
-                ref TagDexEntry entry = ref entries[i];
+                TagDexEntry entry = output[i];
                 if (entry.Count < floor)
                 {
                     // Entries are count-descending, so the first row under the floor ends the useful range.

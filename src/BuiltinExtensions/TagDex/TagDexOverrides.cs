@@ -4,6 +4,7 @@ using SwarmUI.Utils;
 using SwarmUI.WebAPI;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
@@ -90,6 +91,17 @@ internal class TagDexOverrides
         if (list is not null)
         {
             list.OverrideVersion = "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            if (root["favorites_strip"] is JToken strip)
+            {
+                try
+                {
+                    list.FavoritesStrip = TagDexFavoriteStrip.Parse(strip);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+                {
+                    Logs.Warning("[TagDex] Ignoring invalid favorites_strip rules.");
+                }
+            }
         }
         return rules;
     }
@@ -185,6 +197,124 @@ internal class TagDexOverrides
     }
 }
 
+/// <summary>Only favorites need a copy. The CSV entries stay intact.</summary>
+internal readonly record struct TagDexOutput(TagDexEntry[] Entries, Dictionary<int, TagDexEntry> Favorites, string Version)
+{
+    /// <summary>Return the effective tags and facets for a row.</summary>
+    public TagDexEntry this[int index] => Favorites is not null && Favorites.TryGetValue(index, out TagDexEntry entry) ? entry : Entries[index];
+}
+
+/// <summary>Applies the shared favorite rules after the ordinary character overrides.</summary>
+internal class TagDexFavoriteStrip
+{
+    /// <summary>Normalized literal substrings.</summary>
+    private string[] Substrings;
+
+    /// <summary>Normalized whole tags.</summary>
+    private HashSet<string> Exact;
+
+    /// <summary>Whole-tag expressions with bounded match time.</summary>
+    private Regex[] Patterns;
+
+    /// <summary>Last output and the favorites revision it was built from.</summary>
+    private TagDexOutput Cached;
+
+    /// <summary>Negative until the first output request.</summary>
+    private int Revision = -1;
+
+    /// <summary>Normalize for matching only. Keep original spelling in output.</summary>
+    private static string Normalize(string tag)
+    {
+        return Regex.Replace(tag.Replace('_', ' ').Trim().ToLowerInvariant(), @"\s+", " ");
+    }
+
+    /// <summary>Validate the whole section before enabling any filter.</summary>
+    internal static TagDexFavoriteStrip Parse(JToken token)
+    {
+        if (token is not JObject rules)
+        {
+            throw new InvalidDataException();
+        }
+        string[] substrings = [.. TagDexOverrides.Tags(rules["substring"]).Select(Normalize).Where(s => s.Length > 0)];
+        HashSet<string> exact = TagDexOverrides.Tags(rules["exact"]).Select(Normalize).Where(s => s.Length > 0).ToHashSet();
+        string[] expressions = TagDexOverrides.Tags(rules["patterns"]);
+        // AnimaDex also treats this shared count rule as including the singular Danbooru tag.
+        if (expressions.Contains("^[0-9]+boys$", StringComparer.OrdinalIgnoreCase))
+        {
+            exact.Add("1boy");
+        }
+        Regex[] patterns = [.. expressions.Select(pattern =>
+            new Regex($@"\A(?:{pattern})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)))];
+        return substrings.Length + exact.Count + patterns.Length == 0 ? null : new() { Substrings = substrings, Exact = exact, Patterns = patterns };
+    }
+
+    /// <summary>Test one tag against all three rule types.</summary>
+    private bool Strip(string tag)
+    {
+        string key = Normalize(tag);
+        return Exact.Contains(key) || Substrings.Any(key.Contains) || Patterns.Any(pattern => pattern.IsMatch(key));
+    }
+
+    /// <summary>Rebuild only after a favorite save. Hash the union so the ETag also survives a server restart.</summary>
+    internal TagDexOutput GetOutput(TagDexList list)
+    {
+        lock (this)
+        {
+            int revision = Volatile.Read(ref TagDexFavorites.Revision);
+            if (revision == Revision)
+            {
+                return Cached;
+            }
+            HashSet<string> names = TagDexFavorites.CharacterNames();
+            string keys = JsonConvert.SerializeObject(names.Order(StringComparer.Ordinal));
+            string version = "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keys)));
+            if (Cached.Version != version)
+            {
+                try
+                {
+                    Cached = new(list.Entries, Filter(list, names), version);
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    Logs.Warning("[TagDex] Ignoring favorites_strip after a pattern timed out.");
+                    Cached = new(list.Entries, null, version + "-timeout");
+                }
+                TagDexIndexBlob.Evict(TagDexOverrides.SourceId);
+            }
+            Revision = revision;
+            return Cached;
+        }
+    }
+
+    /// <summary>Run the matchers only for new favorites. A rules reload starts with an empty cache.</summary>
+    private Dictionary<int, TagDexEntry> Filter(TagDexList list, HashSet<string> names)
+    {
+        Dictionary<int, TagDexEntry> favorites = new(names.Count);
+        foreach (string name in names)
+        {
+            if (!list.ByName.TryGetValue(name, out int index))
+            {
+                continue;
+            }
+            if (Cached.Favorites is not null && Cached.Favorites.TryGetValue(index, out TagDexEntry entry))
+            {
+                favorites[index] = entry;
+                continue;
+            }
+            entry = list.Entries[index];
+            List<string> tags = [.. TagDexOverrides.Split(entry.CoreTags)];
+            if (tags.RemoveAll(Strip) > 0)
+            {
+                entry.CoreTags = string.Join(", ", tags);
+                entry.HairColors = entry.EyeColors = entry.HairLengths = entry.Genders = 0;
+                TagDexData.ApplyFacets(ref entry, entry.CoreTags);
+            }
+            favorites[index] = entry;
+        }
+        return favorites;
+    }
+}
+
 public partial class TagDexExtension
 {
     /// <summary>Read one character's source, effective tags and editable rules.</summary>
@@ -202,10 +332,10 @@ public partial class TagDexExtension
             try
             {
                 JToken edits = TagDexOverrides.Read()?.Root["characters"][name];
-                string effective = list.Entries[index].CoreTags;
+                string effective = list.Output[index].CoreTags;
                 return new JObject()
                 {
-                    ["source_tags"] = new JArray(TagDexOverrides.Split(list.SourceTags.GetValueOrDefault(name, effective))),
+                    ["source_tags"] = new JArray(TagDexOverrides.Split(list.SourceTags.GetValueOrDefault(name, list.Entries[index].CoreTags))),
                     ["effective_tags"] = new JArray(TagDexOverrides.Split(effective)),
                     ["replace"] = edits?["replace"],
                     ["add"] = edits?["add"] ?? new JArray(),

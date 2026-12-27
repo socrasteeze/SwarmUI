@@ -48,7 +48,6 @@ public partial class TagDexExtension
             await ws.SendJson(new JObject() { ["error"] = $"No entry named '{name}'." }, API.WebsocketTimeout);
             return null;
         }
-        TagDexEntry entry = list.Entries[index];
         Interlocked.Increment(ref ThumbQueueDepth);
         try
         {
@@ -70,6 +69,7 @@ public partial class TagDexExtension
             // whole gen with "No model input given".
             JObject genParams = rawInput?["rawInput"] as JObject ?? [];
             T2IParamInput input = T2IAPI.RequestToParams(session, genParams, true);
+            TagDexEntry entry = list.Output[index];
             string prompt = entry.Trigger;
             if (includeCoreTags && !string.IsNullOrWhiteSpace(entry.CoreTags))
             {
