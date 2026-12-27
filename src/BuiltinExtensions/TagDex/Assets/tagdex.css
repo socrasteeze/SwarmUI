@@ -45,7 +45,7 @@
     text-overflow: ellipsis;
 }
 
-.tagdex-list-controls > *, .tagdex-list-page {
+.tagdex-list-controls > * {
     min-height: 44px;
     white-space: nowrap;
 }
@@ -337,6 +337,10 @@ body.small-window .tagdex-download-label {
 body.small-window .tagdex-chip {
     min-height: 1.6rem;
     padding: 0.2rem 0.5rem;
+}
+
+body.small-window .tagdex-list-member-toggle {
+    min-height: 44px;
 }
 
 body.small-window .tagdex-favorite-button {

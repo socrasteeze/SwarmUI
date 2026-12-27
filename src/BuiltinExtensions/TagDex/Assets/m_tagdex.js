@@ -209,7 +209,7 @@ class MTagDexClass {
         panel.appendChild(wrap);
         let ctx = { 'sources': [], 'source': '', 'characterSource': '', 'customPresent': false, 'offset': 0, 'pageSize': 100, 'total': 0, 'token': 0, 'timer': null, 'favoritesOnly': true, 'listId': '', 'sortBy': this.sortMode() };
         let runSearch;
-        let datasetFor = () => ctx.listId ? TagDexCharacterListsClass.Source : (ctx.source == MTagDexClass.AllSource ? ctx.characterSource : ctx.source);
+        let datasetFor = () => ctx.source == MTagDexClass.AllSource ? ctx.characterSource : ctx.source;
         let render = (records, pinned) => {
             results.innerHTML = '';
             for (let i = 0; i < pinned.length; i++) {
@@ -236,13 +236,13 @@ class MTagDexClass {
         };
         runSearch = () => {
             let token = ++ctx.token;
-            let isAll = ctx.source == MTagDexClass.AllSource && !ctx.listId;
+            let isAll = ctx.source == MTagDexClass.AllSource;
             let dataset = datasetFor();
             // All Characters with no character dataset downloaded still lists your own characters.
             let customOnly = isAll && !dataset && ctx.customPresent;
-            if ((!dataset && !customOnly) || (ctx.listId && !ctx.sources.some(item => item.id == dataset))) {
+            if (!dataset && !customOnly) {
                 results.innerHTML = '';
-                status.textContent = ctx.listId ? 'Danbooru characters are unavailable.' : 'No datasets.';
+                status.textContent = 'No datasets.';
                 pager.style.display = 'none';
                 return;
             }
@@ -290,8 +290,7 @@ class MTagDexClass {
                 'offset': ctx.offset,
                 'limit': ctx.pageSize,
                 'withFolders': false,
-                'favoritesOnly': ctx.favoritesOnly,
-                ...(ctx.listId ? { 'listId': ctx.listId } : {})
+                'favoritesOnly': ctx.favoritesOnly
             }, response => {
                 data = response;
                 finish();
@@ -337,15 +336,11 @@ class MTagDexClass {
         tagDexCharacterLists.mount(listControls, favorites, {
             simple: true,
             favorites: ctx.favoritesOnly,
-            change: value => {
-                ctx.favoritesOnly = value == 'favorite';
-                ctx.listId = ctx.favoritesOnly ? '' : value;
-                favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
-                source.disabled = !!ctx.listId;
-                source.value = ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
-                syncSort();
+            changeFavorites: enabled => {
+                ctx.favoritesOnly = enabled;
                 restart();
             },
+            change: value => this.refreshBrowseLists(ctx, results, value),
             insert: tag => this.insertListTag(tag),
             edit: list => this.ensureCharacterEditor(() => tagDexCharacterEditor.editList(list, true))
         });
@@ -380,7 +375,7 @@ class MTagDexClass {
                 }
                 let stillThere = keep && (ctx.source == MTagDexClass.AllSource || ctx.sources.some(item => item.id == ctx.source));
                 ctx.source = stillThere ? ctx.source : MTagDexClass.AllSource;
-                source.value = ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
+                source.value = ctx.source;
                 syncSort();
                 if (afterLoad) {
                     afterLoad();
@@ -473,9 +468,8 @@ class MTagDexClass {
         // Load More used to instead re-ask from offset 0 with a bigger limit, which the server caps at 250 - so
         // the sheet ran out after five taps and looked like the end of a 45,000-row dataset.
         let ctx = { 'sources': [], 'source': '', 'pageSize': 100, 'shown': 0, 'token': 0, 'timer': null, 'total': 0, 'favoritesOnly': false, 'listId': '', 'sortBy': this.sortMode() };
-        let datasetFor = () => ctx.listId ? TagDexCharacterListsClass.Source : ctx.source;
         let syncSort = () => {
-            let view = { 'sources': ctx.sources, 'source': datasetFor(), 'sortBy': ctx.sortBy };
+            let view = { 'sources': ctx.sources, 'source': ctx.source, 'sortBy': ctx.sortBy };
             this.syncSortOptions(sortSelect, view);
             ctx.sortBy = view.sortBy;
         };
@@ -484,10 +478,10 @@ class MTagDexClass {
                 return;
             }
             let token = ++ctx.token;
-            let dataset = datasetFor();
-            if (!dataset || (ctx.listId && !ctx.sources.some(item => item.id == dataset))) {
+            let dataset = ctx.source;
+            if (!dataset) {
                 results.innerHTML = '';
-                status.textContent = ctx.listId ? 'Danbooru characters are unavailable.' : 'No datasets.';
+                status.textContent = 'No datasets.';
                 more.style.display = 'none';
                 return;
             }
@@ -504,8 +498,7 @@ class MTagDexClass {
                 'offset': offset,
                 'limit': ctx.pageSize,
                 'withFolders': false,
-                'favoritesOnly': ctx.favoritesOnly,
-                ...(ctx.listId ? { 'listId': ctx.listId } : {})
+                'favoritesOnly': ctx.favoritesOnly
             }, data => {
                 if (token != ctx.token || lifetime.signal.aborted) {
                     return;
@@ -567,15 +560,11 @@ class MTagDexClass {
         tagDexCharacterLists.mount(listControls, favorites, {
             simple: true,
             favorites: ctx.favoritesOnly,
-            change: value => {
-                ctx.favoritesOnly = value == 'favorite';
-                ctx.listId = ctx.favoritesOnly ? '' : value;
-                favorites.setAttribute('aria-pressed', `${ctx.favoritesOnly}`);
-                source.disabled = !!ctx.listId;
-                source.value = datasetFor();
-                syncSort();
+            changeFavorites: enabled => {
+                ctx.favoritesOnly = enabled;
                 runSearch(false);
             },
+            change: value => this.refreshBrowseLists(ctx, results, value),
             insert: tag => this.insertListTag(tag),
             edit: list => this.ensureCharacterEditor(() => tagDexCharacterEditor.editList(list, true)),
             signal: lifetime.signal
@@ -598,7 +587,7 @@ class MTagDexClass {
             if (!keep || !ctx.sources.some(item => item.id == ctx.source)) {
                 ctx.source = preferred || (ctx.sources.length > 0 ? ctx.sources[0].id : '');
             }
-            source.value = datasetFor();
+            source.value = ctx.source;
             syncSort();
             runSearch(false);
         });
@@ -758,6 +747,14 @@ class MTagDexClass {
         return button;
     }
 
+    /** Updates the visible cards without discarding the current page or loaded rows. */
+    refreshBrowseLists(ctx, results, listId) {
+        ctx.listId = listId;
+        for (let row of results.children) {
+            row.updateListActions?.(listId);
+        }
+    }
+
     /** Builds one browse result. The main action inserts the trigger plus every core tag at the Create prompt's
      * remembered caret; the separate star keeps favorite changes from also modifying the prompt. */
     buildBrowseRow(record, source, onChanged, inSheet = false, listId = '') {
@@ -779,10 +776,6 @@ class MTagDexClass {
             textWrap.appendChild(mUI.el('span', 'm-tagdex-card-sub', record.copyright_display));
         }
         textWrap.appendChild(mUI.el('span', 'm-tagdex-card-count', record.custom ? 'Your character' : `${largeCountStringify(record.count)} posts`));
-        let named = source == TagDexCharacterListsClass.Source ? tagDexCharacterLists.current() : null;
-        if (listId && named?.lists.find(list => list.id == listId)?.ineligible?.includes(record.name)) {
-            textWrap.appendChild(mUI.el('span', 'm-tagdex-card-count', 'Ineligible for list prompts'));
-        }
         main.appendChild(textWrap);
         let insert = (text, note) => {
             if (typeof mCreate == 'undefined' || typeof mCreate.insertIntoPrompt != 'function') {
@@ -868,12 +861,49 @@ class MTagDexClass {
             });
         });
         row.appendChild(favorite);
-        if (named?.canEdit && named.lists.length) {
-            row.classList.add('m-tagdex-card-with-lists');
+        if (source == TagDexCharacterListsClass.Source && !record.custom && record.kind != 'artist') {
+            let listStatus = mUI.el('span', 'm-tagdex-card-count');
+            textWrap.appendChild(listStatus);
+            let actions = mUI.el('div', 'm-tagdex-card-list-actions');
             let lists = mUI.el('button', 'm-tagdex-action m-tagdex-card-lists', 'Lists');
             lists.setAttribute('aria-label', `Lists for ${name}`);
             lists.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.characterLists(record, true)));
-            row.appendChild(lists);
+            let member = mUI.el('button', 'm-tagdex-action m-tagdex-card-lists');
+            member.setAttribute('aria-label', 'Member of selected list');
+            let list;
+            member.addEventListener('click', async () => {
+                if (member.hidden) {
+                    return;
+                }
+                member.disabled = true;
+                let error = await tagDexCharacterLists.setMember(list.id, record.name, member.getAttribute('aria-pressed') != 'true');
+                member.disabled = false;
+                if (error) {
+                    mUI.warn(error);
+                }
+            });
+            actions.append(lists, member);
+            row.appendChild(actions);
+            row.updateListActions = id => {
+                let snapshot = tagDexCharacterLists.current();
+                list = snapshot?.lists.find(item => item.id == id);
+                let present = list?.members.includes(record.name) == true;
+                let canEdit = !!list && snapshot.canEdit == true;
+                actions.hidden = !canEdit;
+                member.hidden = !canEdit;
+                member.textContent = present ? '✓' : '+';
+                member.title = present ? 'Remove from list' : 'Add to list';
+                member.setAttribute('aria-pressed', `${present}`);
+                row.classList.toggle('m-tagdex-card-with-lists', canEdit);
+                row.classList.toggle('m-tagdex-card-with-list-toggle', !member.hidden);
+                let status = list && !canEdit ? (present ? 'In list' : 'Not in list') : '';
+                if (list?.ineligible?.includes(record.name)) {
+                    status += status ? ' · Ineligible for list prompts' : 'Ineligible for list prompts';
+                }
+                listStatus.textContent = status;
+                listStatus.hidden = !status;
+            };
+            row.updateListActions(listId);
         }
         return row;
     }

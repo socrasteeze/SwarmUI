@@ -637,8 +637,18 @@ class TagDexCharacterListsClass {
         return `${list.label} (${list.slug}) · ${list.eligibleCount}/${list.members.length}`;
     }
 
-    /** Builds the list filter and actions. An older server or a non-operator keeps the existing Favorites toggle. */
-    mount(host, fallback, { simple, favorites, change, insert, edit, signal }) {
+    /** Sets the requested membership against the current list revision. */
+    setMember(id, name, present) {
+        let snapshot = this.current();
+        if (!snapshot?.lists.some(list => list.id == id)) {
+            return Promise.resolve('That character list does not exist.');
+        }
+        return this.write('TagDexSetCharacterListMember', { id, name, present }, snapshot.revision,
+            list => list && list.members.includes(name) == present);
+    }
+
+    /** Builds the list picker and keeps the view switch available independently. */
+    mount(host, view, { simple, favorites, changeFavorites, change, insert, edit, signal }) {
         let makeButton = (label, action) => {
             let button = document.createElement('button');
             button.type = 'button';
@@ -655,9 +665,7 @@ class TagDexCharacterListsClass {
         let note = document.createElement('div');
         note.className = 'tagdex-list-notice';
         note.setAttribute('role', 'status');
-        let value = favorites ? 'favorite' : '';
-        let displayedRevision;
-        let displayedIneligible;
+        let value = '';
         let displayedCardEditing = false;
         let list = () => this.current()?.lists.find(item => item.id == value);
         let add = makeButton('New', () => edit(null));
@@ -674,9 +682,6 @@ class TagDexCharacterListsClass {
         let choose = valueToSelect => {
             value = select.value = valueToSelect;
             prompt.disabled = manage.disabled = !list();
-            if (simple) {
-                fallback.textContent = value == 'favorite' ? '★ Favorites' : 'All';
-            }
             change(value);
         };
         let render = () => {
@@ -685,38 +690,40 @@ class TagDexCharacterListsClass {
             let cardEditing = editing && data.lists.length > 0;
             let visible = editing || data?.complete || data?.stale;
             host.hidden = !visible;
-            fallback.hidden = !simple && !!visible;
             host.classList.toggle('tagdex-list-read-only', !editing);
             add.hidden = manage.hidden = !editing;
             note.textContent = data?.stale ? (data.complete ? 'Showing the last available lists.' : 'Character lists have not synced.') : '';
-            let options = [new Option('All', ''), new Option('Favorites', 'favorite')];
+            let options = [new Option('No list', '')];
             for (let item of data?.lists || []) {
                 options.push(new Option(this.listLabel(item), item.id));
             }
             select.replaceChildren(...options);
             let active = list();
-            let ineligible = active?.ineligible?.join('\n');
-            if (value && value != 'favorite' && !active) {
+            if (value && !active) {
                 choose('');
             }
             else {
                 select.value = value;
                 prompt.disabled = manage.disabled = !active;
-                if ((active && (displayedRevision != data.revision || displayedIneligible != ineligible)) || displayedCardEditing != cardEditing) {
+                if (active || displayedCardEditing != cardEditing) {
                     change(value);
                 }
             }
-            displayedRevision = data?.revision;
-            displayedIneligible = ineligible;
             displayedCardEditing = cardEditing;
         };
         row.append(select, add, manage, prompt);
         host.append(row, note);
         select.addEventListener('change', () => choose(select.value));
-        fallback.addEventListener('click', () => choose(value == 'favorite' ? '' : 'favorite'));
+        view.addEventListener('click', () => {
+            favorites = !favorites;
+            view.setAttribute('aria-pressed', `${favorites}`);
+            if (simple) {
+                view.textContent = favorites ? '★ Favorites' : 'All';
+            }
+            changeFavorites(favorites);
+        });
         this.events.addEventListener('change', render, { signal });
         render();
-        return { choose };
     }
 }
 

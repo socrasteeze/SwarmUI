@@ -224,10 +224,31 @@
     opacity: 0.5;
 }
 
+.m-tagdex-card-list-actions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.m-tagdex-card-list-actions[hidden] {
+    display: none;
+}
+
 .m-tagdex-card-lists {
-    flex: 0 0 44px;
+    flex: 1 0 44px;
+    min-width: 44px;
     padding: 0 0.2rem;
     font-size: 12px;
+}
+
+@media (max-width: 400px) {
+    .m-tagdex-browse-results:not(.m-tagdex-grid) .m-tagdex-card-with-list-toggle {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
+    .m-tagdex-browse-results:not(.m-tagdex-grid) .m-tagdex-card-with-list-toggle .m-tagdex-card-list-actions {
+        flex: 0 0 100%;
+    }
 }
 
 .m-tagdex-card-image {
@@ -388,7 +409,8 @@
     grid-template-columns: minmax(0, 1fr);
 }
 
-.m-tagdex-grid .m-tagdex-card-lists {
+.m-tagdex-grid .m-tagdex-card-list-actions {
+    flex-wrap: wrap;
     margin-inline: 0.4rem;
 }
 
@@ -615,6 +637,11 @@
 
 .m-tagdex-grid-4 .m-tagdex-card-main {
     flex: 0 0 100%;
+}
+
+.m-tagdex-grid-4 .m-tagdex-card-list-actions {
+    flex: 1 1 100%;
+    min-width: 0;
 }
 
 /* Four columns can leave less than two 44px targets across. Keep actions below the thumbnail. */
