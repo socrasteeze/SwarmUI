@@ -159,18 +159,18 @@
 }
 
 .m-tagdex-card {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 1fr;
+    gap: 0.25rem;
     width: 100%;
-    min-height: 60px;
-    padding: 0;
+    padding-bottom: 0.25rem;
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
 }
 
 .m-tagdex-card-main {
     display: flex;
-    flex: 1 1 auto;
+    grid-column: 1 / -1;
     align-items: center;
     gap: 0.6rem;
     min-width: 0;
@@ -182,33 +182,25 @@
     text-align: left;
 }
 
-.m-tagdex-favorite-button {
-    flex: 0 0 44px;
-    width: 44px;
+.m-tagdex-favorite-button,
+.m-tagdex-alltags-button {
+    min-width: 0;
     height: 44px;
     padding: 0;
     border: 1px solid var(--border-color);
-    border-radius: 50%;
+    border-radius: 0.35rem;
     background: var(--background-panel);
     color: var(--text-soft);
     font-size: 20px;
+    line-height: 1;
 }
 
-/* Same 44px round target as the star, so the two read as one pair of secondary actions beside the card
-   rather than two unrelated controls. Only rendered when the record actually carries core_tags - the artist
-   datasets and e621 characters ship none, and an always-present button that sometimes inserts nothing is
-   worse than an absent one. */
+.m-tagdex-card-main + .m-tagdex-favorite-button {
+    grid-column: 1 / -1;
+}
+
 .m-tagdex-alltags-button {
-    flex: 0 0 44px;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 50%;
-    background: var(--background-panel);
-    color: var(--text-soft);
     font-size: 22px;
-    line-height: 1;
 }
 
 .m-tagdex-alltags-button:focus-visible {
@@ -226,6 +218,7 @@
 
 .m-tagdex-card-list-actions {
     display: flex;
+    grid-column: 1 / -1;
     gap: 0.25rem;
 }
 
@@ -238,17 +231,6 @@
     min-width: 44px;
     padding: 0 0.2rem;
     font-size: 12px;
-}
-
-@media (max-width: 400px) {
-    .m-tagdex-browse-results:not(.m-tagdex-grid) .m-tagdex-card-with-list-toggle {
-        flex-wrap: wrap;
-        row-gap: 0;
-    }
-
-    .m-tagdex-browse-results:not(.m-tagdex-grid) .m-tagdex-card-with-list-toggle .m-tagdex-card-list-actions {
-        flex: 0 0 100%;
-    }
 }
 
 .m-tagdex-card-image {
@@ -320,39 +302,31 @@
     font-size: 13px;
 }
 
-/* Grid layout. The column count is explicit, not auto-fill: auto-fill puts seven tiles across a desktop window,
-   which is a contact sheet rather than a browsing layout. The cards are the same elements as in list mode - only
-   the container's columns and the tile's internal direction change. */
 .m-tagdex-grid {
+    --m-tagdex-grid-gap: 0.4rem;
+    --m-tagdex-column-width: calc((100% + var(--m-tagdex-grid-gap)) / var(--m-tagdex-columns) - var(--m-tagdex-grid-gap));
     display: grid;
-    gap: 0.4rem;
+    gap: var(--m-tagdex-grid-gap);
+    /* Fit two 44px actions, the gap and the card border. Keep the selected column count as the maximum. */
+    grid-template-columns: repeat(auto-fill, minmax(max(calc(90px + 0.25rem), var(--m-tagdex-column-width)), 1fr));
 }
 
-/* `minmax(0, 1fr)` rather than a bare `1fr`. The `0` floor is the whole point: a bare `1fr` track carries an
-   automatic minimum of the item's min-content width, and the tile's image transfers a minimum through its own
-   aspect-ratio, so one track demanded more than its share and the two columns came out visibly different widths
-   (148px against 224px on a 390px phone) while overflowing the panel. Removing that floor makes the tracks equal
-   at every width. There is no ceiling: the tiles fill the row, which on a wide window means large tiles rather
-   than a centred band with margins either side. */
 .m-tagdex-grid-2 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --m-tagdex-columns: 2;
 }
 
 .m-tagdex-grid-3 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    --m-tagdex-columns: 3;
 }
 
 .m-tagdex-grid-4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    --m-tagdex-columns: 4;
 }
 
 .m-tagdex-grid .m-tagdex-card {
-    position: relative;
     min-width: 0;
-    min-height: 0;
     box-sizing: border-box;
     padding-bottom: 0.4rem;
-    border-bottom: 0;
     border: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
     border-radius: 0.5rem;
 }
@@ -379,34 +353,11 @@
     object-position: 50% 15%;
 }
 
-/* Floated over the image rather than beside it: a 44px button in the tile's own flow would cost more vertical
-   space than the text it sits under. The all-tags button takes the opposite corner for the same reason, and
-   because the two must not overlap at the narrowest (3-column) grid. */
-.m-tagdex-grid .m-tagdex-favorite-button,
-.m-tagdex-grid .m-tagdex-alltags-button {
-    position: absolute;
-    top: 0.5rem;
-    background: color-mix(in srgb, var(--background-panel) 80%, transparent);
-}
-
-.m-tagdex-grid .m-tagdex-favorite-button {
-    right: 0.5rem;
-}
-
-.m-tagdex-grid .m-tagdex-alltags-button {
-    left: 0.5rem;
-}
-
 /* Names wrap to two lines here instead of ellipsing at one: a tile is narrower than a list row, and the second
    line is free vertical space. */
 .m-tagdex-grid .m-tagdex-card-name {
     white-space: normal;
     overflow-wrap: anywhere;
-}
-
-.m-tagdex-grid .m-tagdex-card-with-lists {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
 }
 
 .m-tagdex-grid .m-tagdex-card-list-actions {
@@ -603,12 +554,6 @@
     margin-right: 0;
 }
 
-/* The edit button on a custom character card reuses the round alltags button. In a grid tile that button floats
-   at the top-left, where a card with LoRA tags also has its trigger-only button, so the edit button drops below it. */
-.m-tagdex-grid .m-tagdex-edit-button {
-    top: calc(0.5rem + 48px);
-}
-
 .tagdex-list-checklist {
     min-width: 0;
     margin: 0;
@@ -626,27 +571,6 @@
 
 .tagdex-list-member > button {
     margin-left: auto;
-}
-
-.m-tagdex-grid-4 .m-tagdex-card {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0;
-}
-
-.m-tagdex-grid-4 .m-tagdex-card-main {
-    flex: 0 0 100%;
-}
-
-.m-tagdex-grid-4 .m-tagdex-card-list-actions {
-    flex: 1 1 100%;
-    min-width: 0;
-}
-
-/* Four columns can leave less than two 44px targets across. Keep actions below the thumbnail. */
-.m-tagdex-grid-4 .m-tagdex-card > button {
-    position: static;
 }
 
 .m-tagdex-add-button {

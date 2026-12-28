@@ -162,6 +162,17 @@ class MTagDexClass {
      * there is no way to scroll it into holding thousands of img elements. The panel DOM persists across tab
      * switches (tabs build once). Returning to the tab checks for named-list changes. */
     buildTab(panel) {
+        let scrollToTop = () => {
+            if (panel.classList.contains('m-tab-active')) {
+                panel.scrollTop = 0;
+            }
+        };
+        document.querySelector('.m-nav-item[data-mdest="characters"]')?.addEventListener('click', scrollToTop);
+        document.querySelector('.m-header')?.addEventListener('click', event => {
+            if (!event.target.closest('a, button, .m-header-error, .m-header-error-detail')) {
+                scrollToTop();
+            }
+        });
         let wrap = mUI.el('div', 'm-tagdex-tab');
         let controls = mUI.el('div', 'm-tagdex-browse-controls');
         let source = document.createElement('select');
@@ -695,8 +706,7 @@ class MTagDexClass {
         }
     }
 
-    /** The layouts the toggle cycles through, in order. Explicit column counts rather than an auto-fill grid:
-     * auto-fill gives seven tiles across on a desktop window, which is not a browsing layout anyone asked for. */
+    /** The layout presets in toggle order. The grid fits up to the selected column count. */
     static ViewModes = ['list', 'grid2', 'grid3', 'grid4'];
 
     /** Reads the remembered results layout. An absent or corrupt value falls back to the list, so a bad write
@@ -755,12 +765,15 @@ class MTagDexClass {
         }
     }
 
-    /** Builds one browse result. The main action inserts the trigger plus every core tag at the Create prompt's
-     * remembered caret; the separate star keeps favorite changes from also modifying the prompt. */
+    /** Builds one browse result with an editor or prompt insert as the main action. */
     buildBrowseRow(record, source, onChanged, inSheet = false, listId = '') {
         let row = mUI.el('div', record.custom ? 'm-tagdex-card m-tagdex-custom-card' : 'm-tagdex-card');
         let main = mUI.el('button', 'm-tagdex-card-main');
-        main.setAttribute('aria-label', `Add ${record.display || record.name}`);
+        let name = record.display || record.name;
+        let canManage = typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage');
+        let editCustom = canManage && record.custom;
+        let editTags = canManage && source == 'danbooru_character';
+        main.setAttribute('aria-label', editCustom ? `Edit ${name}` : (editTags ? `Edit tags for ${name}` : `Add ${name}`));
         let image = document.createElement('img');
         image.className = 'm-tagdex-card-image';
         image.src = record.thumb || 'imgs/model_placeholder.jpg';
@@ -785,16 +798,21 @@ class MTagDexClass {
             mCreate.insertIntoPrompt(tagDexCore.escapePromptParens(text));
             mUI.note(note);
         };
-        // The trigger alone is a character's name, not their appearance: on most checkpoints it produces the
-        // right person only where the base model already knows them well. core_tags is the descriptive set the
-        // dataset ships alongside it (hair, eyes, outfit), and it is what makes an unfamiliar character render
-        // as themselves. So the tap inserts the full set, the same as a card click on the desktop tab, and the
-        // secondary button is the name-only case (the desktop menu's "Insert Trigger"). It used to be the other
-        // way round, and "adding a character only adds the main tag" was the result.
         let coreTags = record.core_tags || [];
-        let name = record.display || record.name;
-        main.addEventListener('click', () => {
-            if (coreTags.length > 0) {
+        let refresh = () => {
+            onChanged();
+            if (inSheet && this.tabSearch) {
+                this.tabSearch();
+            }
+        };
+        row.addEventListener('click', () => {
+            if (editCustom) {
+                this.editCharacter(record.custom, onChanged);
+            }
+            else if (editTags) {
+                this.ensureCharacterEditor(() => tagDexCharacterEditor.editTags(record, true, refresh));
+            }
+            else if (coreTags.length > 0) {
                 insert([record.trigger].concat(coreTags).join(', '), `Added ${name} + ${coreTags.length} tags.`);
             }
             else {
@@ -807,47 +825,48 @@ class MTagDexClass {
             let triggerLabel = `Add ${name} trigger only, without its ${coreTags.length} tags`;
             triggerOnly.setAttribute('aria-label', triggerLabel);
             triggerOnly.title = triggerLabel;
-            triggerOnly.addEventListener('click', () => {
+            triggerOnly.addEventListener('click', event => {
+                event.stopPropagation();
                 insert(record.trigger, `Added ${name} (trigger only).`);
             });
             row.appendChild(triggerOnly);
         }
-        let refresh = () => {
-            onChanged();
-            if (inSheet && this.tabSearch) {
-                this.tabSearch();
-            }
+        let list;
+        let canEdit = false;
+        let starPending = false;
+        let favorite = mUI.el('button', 'm-tagdex-favorite-button');
+        /** Renders the star from the active list or the current favorite state. */
+        let renderStar = () => {
+            let starred = list ? list.members.includes(record.name) : record.favorited == true;
+            let readOnly = !!list && !canEdit;
+            let listLabel = readOnly ? 'Member of selected list' : (starred ? 'Remove from list' : 'Add to list');
+            favorite.disabled = starPending || readOnly;
+            favorite.classList.toggle('m-tagdex-favorite-active', starred);
+            favorite.textContent = starred ? '★' : '☆';
+            favorite.setAttribute('aria-label', list ? listLabel : (starred ? 'Remove Favorite' : 'Add Favorite'));
+            favorite.setAttribute('aria-pressed', `${starred}`);
+            favorite.title = list ? listLabel : (starred ? 'Remove from favorites' : 'Add to favorites');
         };
-        let editTags = source == 'danbooru_character' && typeof permissions != 'undefined' && permissions.hasLoaded != false && permissions.hasPermission('tagdex_manage');
-        if (record.custom || editTags) {
-            let edit = mUI.el('button', 'm-tagdex-alltags-button m-tagdex-edit-button', '\u270e');
-            let editLabel = record.custom ? `Edit ${name}` : `Edit tags for ${name}`;
-            edit.setAttribute('aria-label', editLabel);
-            edit.title = editLabel;
-            if (record.custom) {
-                edit.addEventListener('click', () => this.editCharacter(record.custom, onChanged));
+        favorite.addEventListener('click', async event => {
+            event.stopPropagation();
+            if (favorite.disabled) {
+                return;
             }
-            else {
-                edit.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.editTags(record, true, refresh)));
+            starPending = favorite.disabled = true;
+            if (list) {
+                let error = await tagDexCharacterLists.setMember(list.id, record.name, !list.members.includes(record.name));
+                starPending = false;
+                renderStar();
+                if (error) {
+                    mUI.warn(error);
+                }
+                return;
             }
-            row.appendChild(edit);
-        }
-        let favoriteLabel = record.favorited ? 'Remove Favorite' : 'Add Favorite';
-        let favorite = mUI.el('button', `m-tagdex-favorite-button${record.favorited ? ' m-tagdex-favorite-active' : ''}`, record.favorited ? '★' : '☆');
-        favorite.setAttribute('aria-label', favoriteLabel);
-        favorite.setAttribute('aria-pressed', `${record.favorited == true}`);
-        favorite.title = record.favorited ? 'Remove from favorites' : 'Add to favorites';
-        favorite.addEventListener('click', () => {
-            favorite.disabled = true;
             genericRequest('TagDexToggleFavorite', { 'source': source, 'name': record.name }, data => {
                 let favorited = data.favorited == true;
                 record.favorited = favorited;
-                favorite.disabled = false;
-                favorite.classList.toggle('m-tagdex-favorite-active', favorited);
-                favorite.textContent = favorited ? '★' : '☆';
-                favorite.setAttribute('aria-label', favorited ? 'Remove Favorite' : 'Add Favorite');
-                favorite.setAttribute('aria-pressed', `${favorited}`);
-                favorite.title = favorited ? 'Remove from favorites' : 'Add to favorites';
+                starPending = false;
+                renderStar();
                 if (data.favorites_strip) {
                     tagDexCore.reloadIndex();
                     refresh();
@@ -856,7 +875,8 @@ class MTagDexClass {
                     onChanged();
                 }
             }, 0, error => {
-                favorite.disabled = false;
+                starPending = false;
+                renderStar();
                 mUI.warn(`Favorite failed: ${error}`);
             });
         });
@@ -865,12 +885,12 @@ class MTagDexClass {
             let listStatus = mUI.el('span', 'm-tagdex-card-count');
             textWrap.appendChild(listStatus);
             let actions = mUI.el('div', 'm-tagdex-card-list-actions');
+            actions.addEventListener('click', event => event.stopPropagation());
             let lists = mUI.el('button', 'm-tagdex-action m-tagdex-card-lists', 'Lists');
             lists.setAttribute('aria-label', `Lists for ${name}`);
             lists.addEventListener('click', () => this.ensureCharacterEditor(() => tagDexCharacterEditor.characterLists(record, true)));
             let member = mUI.el('button', 'm-tagdex-action m-tagdex-card-lists');
             member.setAttribute('aria-label', 'Member of selected list');
-            let list;
             member.addEventListener('click', async () => {
                 if (member.hidden) {
                     return;
@@ -888,14 +908,13 @@ class MTagDexClass {
                 let snapshot = tagDexCharacterLists.current();
                 list = snapshot?.lists.find(item => item.id == id);
                 let present = list?.members.includes(record.name) == true;
-                let canEdit = !!list && snapshot.canEdit == true;
+                canEdit = !!list && snapshot.canEdit == true;
+                renderStar();
                 actions.hidden = !canEdit;
                 member.hidden = !canEdit;
                 member.textContent = present ? '✓' : '+';
                 member.title = present ? 'Remove from list' : 'Add to list';
                 member.setAttribute('aria-pressed', `${present}`);
-                row.classList.toggle('m-tagdex-card-with-lists', canEdit);
-                row.classList.toggle('m-tagdex-card-with-list-toggle', !member.hidden);
                 let status = list && !canEdit ? (present ? 'In list' : 'Not in list') : '';
                 if (list?.ineligible?.includes(record.name)) {
                     status += status ? ' · Ineligible for list prompts' : 'Ineligible for list prompts';
@@ -904,6 +923,9 @@ class MTagDexClass {
                 listStatus.hidden = !status;
             };
             row.updateListActions(listId);
+        }
+        else {
+            renderStar();
         }
         return row;
     }

@@ -614,7 +614,7 @@ class TagDexTabClass {
         getRequiredElementById('tagdex_batch_generate').addEventListener('click', () => this.startBatchGenerate());
         getRequiredElementById('tagdex_batch_cancel').addEventListener('click', () => this.cancelBatchGenerate());
         let browserContainer = getRequiredElementById('tagdex_browser_container');
-        // Capture the membership click before the Details List text row can select the card.
+        // Capture card controls before the Details List text row can select the card.
         browserContainer.addEventListener('click', event => {
             let member = event.target.closest('.tagdex-list-member-toggle');
             if (member) {
@@ -622,15 +622,14 @@ class TagDexTabClass {
                 let name = member.closest('.tagdex-card').dataset.name;
                 this.setListMember(member.dataset.tagdexlist, name, member.getAttribute('aria-pressed') != 'true', member);
             }
-        }, true);
-        browserContainer.addEventListener('click', event => {
             let favorite = event.target.closest('.tagdex-favorite-button');
             if (favorite) {
                 event.stopPropagation();
                 event.preventDefault();
-                this.toggleFavorite(favorite);
-                return;
+                this.toggleStar(favorite);
             }
+        }, true);
+        browserContainer.addEventListener('click', event => {
             let chip = event.target.closest('.tagdex-chip');
             if (!chip) {
                 return;
@@ -878,12 +877,17 @@ class TagDexTabClass {
     describe(file) {
         let record = file.data;
         let primary = escapeHtmlNoBr(record.display || record.name);
-        let favoriteLabel = record.favorited ? 'Remove Favorite' : 'Add Favorite';
-        let html = `<button type="button" class="tagdex-favorite-button${record.favorited ? ' tagdex-favorite-active' : ''}" data-tagdexfavorite="${escapeHtmlNoBr(record.name)}" aria-label="${favoriteLabel}" aria-pressed="${record.favorited == true}" title="${record.favorited ? 'Remove from favorites' : 'Add to favorites'}">${record.favorited ? '&#9733;' : '&#9734;'}</button>`;
-        let named = this.listId && this.source == TagDexCharacterListsClass.Source && !record.custom && record.kind != 'artist'
-            ? tagDexCharacterLists.current() : null;
+        let listEligible = this.source == TagDexCharacterListsClass.Source && !record.custom && record.kind != 'artist';
+        let named = this.listId && listEligible ? tagDexCharacterLists.current() : null;
         let list = named?.lists.find(item => item.id == this.listId);
         let member = list?.members.includes(record.name) == true;
+        let starred = list ? member : record.favorited == true;
+        let readOnly = list && !named.canEdit;
+        let listLabel = readOnly ? 'Member of selected list' : (member ? 'Remove from list' : 'Add to list');
+        let starLabel = list ? listLabel : (starred ? 'Remove Favorite' : 'Add Favorite');
+        let starTitle = list ? listLabel : (starred ? 'Remove from favorites' : 'Add to favorites');
+        let listData = listEligible ? ` data-tagdexlist="${escapeHtmlNoBr(list?.id || '')}"` : '';
+        let html = `<button type="button" class="tagdex-favorite-button${starred ? ' tagdex-favorite-active' : ''}" data-tagdexfavorite="${escapeHtmlNoBr(record.name)}"${listData} aria-label="${starLabel}" aria-pressed="${starred}" title="${starTitle}"${readOnly ? ' disabled' : ''}>${starred ? '&#9733;' : '&#9734;'}</button>`;
         if (list?.ineligible?.includes(record.name)) {
             html += '<span class="tagdex-card-count">Ineligible for list prompts</span>';
         }
@@ -1017,13 +1021,22 @@ class TagDexTabClass {
         return out.join(', ');
     }
 
-    /** Toggles one card's favorite state. Refresh the results if the filter or core tags require it. */
-    toggleFavorite(button) {
+    /** Toggles the star in the selected list or in main favorites. */
+    toggleStar(button) {
         if (button.disabled) {
             return;
         }
-        button.disabled = true;
+        let id = button.dataset.tagdexlist;
+        // The browser can delay redrawing cards while a search is in flight.
+        if (id != null && id != this.listId) {
+            return;
+        }
         let name = button.dataset.tagdexfavorite;
+        if (id) {
+            this.setListMember(id, name, button.getAttribute('aria-pressed') != 'true', button);
+            return;
+        }
+        button.disabled = true;
         genericRequest('TagDexToggleFavorite', { source: this.source, name: name }, data => {
             button.disabled = false;
             let favorited = data.favorited == true;

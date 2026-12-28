@@ -85,11 +85,11 @@ at least 1,000 distinct core tags supply the allowed vocabulary. New rows exclud
   name-only case, and clicking the same card again removes that whole tag set from the prompt.
 - **The `/simple` Characters sheet.** A separate implementation (`MTagDexClass` in `Assets/m_tagdex.js`) registered
   as its own bottom-nav tab and mirrored as a picker sheet next to the Create panel's model/LoRA pickers, since
-  `/simple` shares no code with the genpage. Tapping a card inserts the trigger plus every core tag, the same
-  as a genpage card click; the small `T` button beside it is the name-only insert. The nav tab pages by offset
-  with Prev/Next; the Create-row sheet pages by offset behind Load More. Neither may re-request from offset 0
-  with a growing limit - `TagDexSearch.MaxPageSize` caps a single request at 250, so that shape silently ends
-  the list a few hundred rows into a dataset that holds tens of thousands.
+  `/simple` shares no code with the genpage. Tap an editable character card to open its editor. When an editor
+  is unavailable, a card tap inserts the trigger and all core tags. The `T` button inserts the trigger alone.
+  While the Characters tab is active, tap its nav button again or tap the header to return to the top.
+  The nav tab pages by offset with Prev/Next. The Create-row sheet pages by offset behind Load More.
+  Both must keep paging by offset because `TagDexSearch.MaxPageSize` caps each request at 250 results.
 
 ## Prompt autocomplete splice
 
@@ -113,8 +113,10 @@ is focused, so a user who never touches the feature pays no request and no memor
 The local operator can create, rename, relabel and fill named lists from the Danbooru Characters pickers on Genpage
 and `/simple`, including the Create sheet. Select a list to browse its members or enter `<characters:list-slug>`
 to pick from its eligible characters. Each list has its own seeded cycle. Empty and unavailable lists expand to
-empty text with a warning. A rename changes the prompt token. Relabeling keeps it. Favorites keep their existing
-star controls and `<characters:favorite>` / `<characters:favorites>` tokens. Membership is independent of stars.
+empty text with a warning. A rename changes the prompt token. Relabeling keeps it. When a list is selected,
+the star on a Danbooru character shows membership and adds or removes that character in one tap. On a read-only
+list, the star shows membership only. Otherwise, the star controls main favorites, which have their own
+`<characters:favorite>` / `<characters:favorites>` tokens.
 
 The hub stores a separate `tagdex/character_lists_v1` operator item. AnimaDex integration can use the normal
 Swarm session with `TagDexGetCharacterLists`, `TagDexCreateCharacterList`, `TagDexUpdateCharacterList` and
@@ -181,7 +183,7 @@ or additional secret is needed. Spoke favorites are managed by the hub and the s
 
 ## Danbooru character tags
 
-Choose **Edit tags** from a Danbooru character card in Classic or use the pencil on its Simple card.
+Choose **Edit tags** from a Danbooru character card in Classic or tap its card in Simple.
 The first **Save** creates `Data/TagDex/character_overrides.json` under the Swarm data directory.
 Opening the editor, loading the CSV and resetting a character do not create the file.
 The rules apply to all users and all Danbooru characters, including non-favorites.
@@ -254,8 +256,9 @@ Sort offers the same modes as the genpage tab, with the same server values: Best
 dataset carries scores, and Series is hidden for artist datasets, since artist rows have no copyright to sort on.
 Selecting a hidden mode's dataset falls back to Best Match rather than sorting by a field of nulls.
 
-The layout toggle cycles list, two columns and three columns. Both the sort mode and the layout persist in
-browser storage under `m_client_tagdex_sort` and `m_client_tagdex_view`.
+The layout toggle cycles list and grids of up to two, three or four columns. The grid fits fewer columns when
+space is tight to keep the card actions large enough to tap. Both the sort mode and the layout persist in browser
+storage under `m_client_tagdex_sort` and `m_client_tagdex_view`.
 
 ## My Characters
 
@@ -270,12 +273,12 @@ sixth dataset (`custom_character`, "My Characters") that is present once the fir
 
 A card looks and behaves like any other: thumbnail, name, series, tag chips, star, Generate Reference and Use
 Current Image. The trigger is your tags. The core tags are each LoRA's `<lora:NAME:WEIGHT>` followed by that
-LoRA's own tags, in order, so a card click inserts exactly "my tags, LoRA tag, LoRA tags" through the normal
-insert path. `TagDexCustom.cs` owns the store, the validation and the loader.
+LoRA's own tags, in order. A genpage card click inserts the trigger and core tags through the normal insert path.
+`TagDexCustom.cs` owns the store, the validation and the loader.
 
 - **Add, edit, delete.** Genpage has an **Add Character** button beside Datasets; the card menu gains Edit
-  Character and Delete Character. `/simple` has **More > Add Character**, a **+ Add** button on the Characters tab,
-  and a pencil button on each custom card. Both surfaces share `Assets/tagdex_editor.js`, which suggests LoRA names
+  Character and Delete Character. `/simple` has **More > Add Character** and a **+ Add** button on the Characters tab.
+  Tap a custom card in `/simple` to edit it. Both surfaces share `Assets/tagdex_editor.js`, which suggests LoRA names
   from the LoRAs already loaded on the page. Routes: `TagDexSaveCustomCharacter` and
   `TagDexDeleteCustomCharacter`, both `tagdex_manage`. The save route reads its fields flat off the payload (a
   `JObject` parameter is the whole payload).

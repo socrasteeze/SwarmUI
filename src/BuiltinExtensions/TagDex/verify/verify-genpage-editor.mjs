@@ -71,7 +71,7 @@ try {
     await page.evaluate(() => {
         // A stand-in for the core browser: the tab only ever asks it to refresh.
         window.__refreshes = 0;
-        tagDexTab.browser = { lightRefresh: () => window.__refreshes++, refresh: () => window.__refreshes++ };
+        tagDexTab.browser = { lightRefresh: () => window.__refreshes++, refresh: () => window.__refreshes++, update() {} };
         tagDexTab.buildControls();
     });
 
@@ -208,33 +208,24 @@ try {
             }
             callback(200, snapshot);
         };
-        tagDexTab.browser.navigate = () => {};
+        tagDexTab.source = 'danbooru_character';
+        let redraws = 0;
+        tagDexTab.browser.update = () => redraws++;
         await tagDexCharacterLists.refresh();
         let filter = document.querySelector('.tagdex-list-filter');
-        let literalLabel = filter.options[2].textContent.includes('<b>Rain</b>');
         filter.value = id;
+        let literalLabel = filter.selectedOptions[0]?.textContent.includes('<b>Rain</b>');
+        let before = redraws;
         filter.dispatchEvent(new Event('change'));
-        let query;
-        let original = window.genericRequest;
-        window.genericRequest = (route, data, callback, ...args) => {
-            if (route == 'TagDexSearchEntries') {
-                query = data;
-                callback({ results: [], total: 0, took_ms: 0 });
-            }
-            else {
-                original(route, data, callback, ...args);
-            }
-        };
-        await new Promise(resolve => tagDexTab.listEntries('', false, resolve, 0));
+        let redraw = tagDexTab.listId == id && redraws == before + 1;
         let record = { name: 'fixture_subject_(variant)', display: 'Fixture Subject', trigger: 'fixture subject', count: 9, kind: 'character' };
         tagDexTab.describe({ data: record }).buttons.find(button => button.label == 'Lists').onclick();
         document.querySelector('dialog[open] .tagdex-list-checklist input').click();
         await Promise.resolve();
         let completion = tagDexCharacterLists.modes('ra', true, false).find(option => option.raw);
-        return { id, literalLabel, query, request, completion };
+        return { id, literalLabel, redraw, request, completion };
     });
-    check('a named filter keeps its label literal and searches Danbooru by ID', named.literalLabel && named.query?.listId == named.id
-        && named.query.source == 'danbooru_character' && named.query.favoritesOnly === false);
+    check('a named filter keeps its label literal and redraws the cached cards for the selected ID', named.literalLabel && named.redraw);
     check('the Lists card checklist uses UUID, explicit Boolean and expected revision', named.request?.id == named.id
         && named.request.name == 'fixture_subject_(variant)' && named.request.present === true && named.request.revision == 'base');
     check('named autocomplete inserts the slug and escapes the display label', named.completion?.name == '<characters:rain>'
