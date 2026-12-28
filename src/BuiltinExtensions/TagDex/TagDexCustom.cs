@@ -8,6 +8,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
+using FavoriteJsonException = System.Text.Json.JsonException;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
@@ -503,23 +504,38 @@ public partial class TagDexExtension
         // A JObject API parameter is bound to the WHOLE request payload minus session_id, not to a field named
         // 'raw', so every field is read straight off it.
         string original = $"{raw["original"]}".Trim();
-        (string slug, string error) = TagDexCustom.Save(original, TagDexCustom.FromJson(raw));
-        if (error is not null)
-        {
-            return new JObject() { ["error"] = error };
-        }
+        TagDexCustomCharacter record = TagDexCustom.FromJson(raw);
         string originalSlug = TagDexCustom.Slug(original);
-        if (originalSlug.Length == 0)
+        try
         {
-            // A new character starts favorited so it shows under the Characters tab's favorites filter.
-            TagDexFavorites.Set(session, TagDexCustom.SourceId, slug, true);
+            lock (session.User)
+            {
+                bool carryFavorite = false;
+                if (originalSlug.Length == 0 || originalSlug != TagDexCustom.Slug(record.Name))
+                {
+                    HashSet<string> favorites = TagDexFavorites.ReadForWrite(session.User).Favorites;
+                    carryFavorite = TagDexFavorites.IsFavorite(favorites, TagDexCustom.SourceId, originalSlug);
+                }
+                (string slug, string error) = TagDexCustom.Save(original, record);
+                if (error is not null)
+                {
+                    return new JObject() { ["error"] = error };
+                }
+                if (carryFavorite)
+                {
+                    TagDexFavorites.Set(session, TagDexCustom.SourceId, originalSlug, false);
+                }
+                if (originalSlug.Length == 0 || carryFavorite)
+                {
+                    TagDexFavorites.Set(session, TagDexCustom.SourceId, slug, true);
+                }
+                return new JObject() { ["success"] = true, ["name"] = slug };
+            }
         }
-        else if (originalSlug != slug && TagDexFavorites.Set(session, TagDexCustom.SourceId, originalSlug, false))
+        catch (FavoriteJsonException ex)
         {
-            // Carry the saving user's star across a rename. Other users' stars on the old name are left behind.
-            TagDexFavorites.Set(session, TagDexCustom.SourceId, slug, true);
+            return new JObject() { ["error"] = ex.Message };
         }
-        return new JObject() { ["success"] = true, ["name"] = slug };
     }
 
     /// <summary>API route: deletes one custom character and its reference image.</summary>
@@ -527,11 +543,22 @@ public partial class TagDexExtension
     public async Task<JObject> TagDexDeleteCustomCharacter(Session session,
         [API.APIParameter("Slug of the character to delete.")] string name)
     {
-        if (!TagDexCustom.Delete(name))
+        try
         {
-            return new JObject() { ["error"] = $"No character named '{name}'." };
+            lock (session.User)
+            {
+                TagDexFavorites.ReadForWrite(session.User);
+                if (!TagDexCustom.Delete(name))
+                {
+                    return new JObject() { ["error"] = $"No character named '{name}'." };
+                }
+                TagDexFavorites.Set(session, TagDexCustom.SourceId, TagDexCustom.Slug(name), false);
+                return new JObject() { ["success"] = true };
+            }
         }
-        TagDexFavorites.Set(session, TagDexCustom.SourceId, TagDexCustom.Slug(name), false);
-        return new JObject() { ["success"] = true };
+        catch (FavoriteJsonException ex)
+        {
+            return new JObject() { ["error"] = ex.Message };
+        }
     }
 }

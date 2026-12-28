@@ -7,6 +7,7 @@ using SwarmUI.Utils;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
@@ -142,9 +143,7 @@ public static class TagDexAnimaDex
         }, "tagdex-animadex-favorite-push");
     }
 
-    /// <summary>Unions one user's local favorites with AnimaDex and writes each missing side once.
-    /// <para>Reconciliation repairs missed additions. It can restore a removed favorite if the other side still
-    /// holds it.</para></summary>
+    /// <summary>Repairs missed additions and propagates TagDex removals to AnimaDex.</summary>
     public static async Task<JObject> ReconcileFavoritesAsync(Session session, string sourceId)
     {
         if (Program.IsSpokeMode)
@@ -173,17 +172,26 @@ public static class TagDexAnimaDex
             {
                 return new JObject() { ["error"] = fetchError };
             }
-            int localUnavailable = remoteNames.RemoveWhere(name => !list.ByName.ContainsKey(name));
+            int localUnavailable = 0;
             int localAdded = 0;
             HashSet<string> localNames;
+            HashSet<string> remoteRemovals;
             lock (session.User)
             {
-                HashSet<string> allLocal = TagDexFavorites.For(session);
+                (HashSet<string> allLocal, HashSet<string> allRemovals) = TagDexFavorites.ReadForWrite(session.User);
+                HashSet<string> removedNames = TagDexFavorites.ForSource(allRemovals, sourceId);
+                remoteRemovals = new(removedNames, StringComparer.Ordinal);
+                remoteRemovals.IntersectWith(remoteNames);
                 localNames = TagDexFavorites.ForSource(allLocal, sourceId);
                 localNames.RemoveWhere(name => !list.ByName.ContainsKey(name));
+                localNames.ExceptWith(removedNames);
                 foreach (string name in remoteNames)
                 {
-                    if (localNames.Add(name))
+                    if (!list.ByName.ContainsKey(name))
+                    {
+                        localUnavailable++;
+                    }
+                    else if (!removedNames.Contains(name) && localNames.Add(name))
                     {
                         allLocal.Add(TagDexFavorites.Key(sourceId, name));
                         localAdded++;
@@ -196,17 +204,13 @@ public static class TagDexAnimaDex
             }
             int remoteAdded = 0;
             int remoteUnavailable = 0;
-            foreach (string name in localNames)
+            foreach (string name in remoteRemovals.Concat(localNames.Except(remoteNames)))
             {
-                if (remoteNames.Contains(name))
-                {
-                    continue;
-                }
-                (bool success, int status, string text) = await SetFavoriteAsync(cfg, mode, name, true);
+                bool favorited = !remoteRemovals.Contains(name);
+                (bool success, int status, string text) = await SetFavoriteAsync(cfg, mode, name, favorited);
                 if (success)
                 {
-                    remoteNames.Add(name);
-                    remoteAdded++;
+                    remoteAdded += favorited ? 1 : 0;
                 }
                 else if (status == 404)
                 {
@@ -253,18 +257,20 @@ public static class TagDexAnimaDex
         {
             return (null, $"AnimaDex favorites API failed: HTTP {(int)response.StatusCode} {text.Trim()}");
         }
-        JObject data = JObject.Parse(text);
-        JArray values = data["favorites"] as JArray ?? [];
-        HashSet<string> favorites = new(StringComparer.Ordinal);
-        foreach (JToken token in values)
+        try
         {
-            string name = $"{token}";
-            if (!string.IsNullOrWhiteSpace(name))
+            using JsonDocument data = JsonDocument.Parse(text);
+            if (data.RootElement.ValueKind != JsonValueKind.Object || !data.RootElement.TryGetProperty("favorites", out JsonElement values))
             {
-                favorites.Add(name);
+                throw new JsonException("Expected an AnimaDex favorites property.");
             }
+            return (TagDexFavorites.ParseNames(values), null);
         }
-        return (favorites, null);
+        catch (JsonException)
+        {
+            Logs.Error("[TagDex] AnimaDex returned an invalid favorites response. Favorites were not reconciled.");
+            return (null, "AnimaDex returned an invalid favorites response.");
+        }
     }
 
     /// <summary>Writes one favorite state to AnimaDex and returns the raw HTTP outcome.</summary>

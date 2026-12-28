@@ -156,10 +156,11 @@ fallback for an entry with no override.
 ## Favorites and the AnimaDex sync
 
 TagDex stores each user's favorites as `source:name` keys in one generic-data blob (`tagdex/favorites`).
+Explicit removals are stored in `tagdex/favorite_removals`. Adding a favorite clears its removal record.
 Favorites work without AnimaDex. If the server has AnimaDex configured in `TagDexLocal.AnimaDex()`,
 both apps relay live additions and removals for `danbooru_character` and `danbooru_artist`.
-`TagDexReconcileFavorites` adds missing favorites to both lists. If either app misses a live removal,
-this union can restore the favorite.
+`TagDexReconcileFavorites` adds missing favorites to both lists and sends stored TagDex removals to AnimaDex.
+An empty AnimaDex list leaves TagDex favorites in place. Malformed stored data blocks favorite updates.
 
 The AnimaDex desktop app calls `TagDexToggleFavorite` with an explicit `favorited` value and `syncBack=false`.
 `TagDexSetFavorite` also accepts this request. Both routes apply the state without sending it back to AnimaDex.
@@ -232,7 +233,7 @@ Registered in `TagDexExtension.cs` via `API.RegisterAPICall`:
 | `TagDexGenerateThumbnail` | Generates a reference thumbnail with the caller's own model, streaming progress. |
 | `TagDexSetThumbnail` | Sets a reference thumbnail from an image the caller already has. |
 | `TagDexDeleteThumbnail` | Deletes a generated thumbnail. |
-| `TagDexReconcileFavorites` | Unions the caller's local favorites with the configured AnimaDex instance. |
+| `TagDexReconcileFavorites` | Syncs the caller's favorites and propagates TagDex removals to AnimaDex. |
 | `TagDexSaveCustomCharacter` | Creates or edits one of your own characters. |
 | `TagDexDeleteCustomCharacter` | Deletes one of your own characters and its reference image. |
 

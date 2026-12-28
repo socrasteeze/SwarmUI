@@ -1,10 +1,10 @@
 using FreneticUtilities.FreneticExtensions;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Core;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
+using System.Text.Json;
 
 namespace SwarmUI.Builtin_TagDexExtension;
 
@@ -19,7 +19,10 @@ public static class TagDexFavorites
     /// <summary>Generic-data item name for the favorites array.</summary>
     public const string StoreName = "favorites";
 
-    /// <summary>All local and inbound changes pass through Save.</summary>
+    /// <summary>Generic-data item name for explicitly removed favorites.</summary>
+    internal const string RemovalsStoreName = "favorite_removals";
+
+    /// <summary>Invalidates the read-time character strip after favorite changes.</summary>
     internal static int Revision;
 
     /// <summary>Read stored favorites even for users without a live session.</summary>
@@ -62,24 +65,75 @@ public static class TagDexFavorites
         {
             return Read(session.User);
         }
+        catch (JsonException)
+        {
+            return [];
+        }
         catch (Exception ex)
         {
-            Logs.Debug($"[TagDex] Could not read favorites for '{session.User.UserID}', using an empty set: {ex.ReadableString()}");
+            Logs.Error($"[TagDex] Could not read favorites for display ({ex.GetType().Name}).");
             return [];
         }
     }
 
     /// <summary>Reads stored favorites without hiding read or format errors from sync callers.</summary>
-    internal static HashSet<string> Read(User user)
+    internal static HashSet<string> Read(User user) => Read(user, StoreName);
+
+    /// <summary>Reads both stored sets before any favorite mutation.</summary>
+    internal static (HashSet<string> Favorites, HashSet<string> Removals) ReadForWrite(User user)
     {
-        return Parse(user?.GetGenericData(DataName, StoreName));
+        return (Read(user), Read(user, RemovalsStoreName));
+    }
+
+    /// <summary>Reports a malformed stored item without logging its contents.</summary>
+    private static HashSet<string> Read(User user, string item)
+    {
+        string raw = user.GetGenericData(DataName, item);
+        try
+        {
+            return Parse(raw);
+        }
+        catch (JsonException ex)
+        {
+            string error = $"Stored TagDex {item} is malformed. Favorites cannot be updated.";
+            Logs.Error($"[TagDex] {error}");
+            throw new JsonException(error, ex);
+        }
     }
 
     /// <summary>Decode one user's stored keys.</summary>
     private static HashSet<string> Parse(string raw)
     {
-        return string.IsNullOrWhiteSpace(raw) ? [] : JArray.Parse(raw).Select(t => t.ToString())
-            .Where(key => !string.IsNullOrWhiteSpace(key)).ToHashSet(StringComparer.Ordinal);
+        if (raw is null)
+        {
+            return new(StringComparer.Ordinal);
+        }
+        using JsonDocument data = JsonDocument.Parse(raw);
+        HashSet<string> keys = ParseNames(data.RootElement);
+        foreach (string key in keys)
+        {
+            int separator = key.IndexOf(':');
+            if (separator <= 0 || separator == key.Length - 1)
+            {
+                throw new JsonException("Expected a source:name favorite key.");
+            }
+        }
+        return keys;
+    }
+
+    /// <summary>Parses a favorites array without coercing invalid elements into names.</summary>
+    internal static HashSet<string> ParseNames(JsonElement array)
+    {
+        if (array.ValueKind != JsonValueKind.Array)
+        {
+            throw new JsonException("Expected a favorites array.");
+        }
+        string[] names = array.Deserialize<string[]>();
+        if (names.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new JsonException("Expected nonempty favorite names.");
+        }
+        return names.ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>Returns the favorited entry names belonging to one source.</summary>
@@ -106,9 +160,14 @@ public static class TagDexFavorites
     /// <summary>Saves favorites and invalidates the read-time character strip without any outbound relay.</summary>
     internal static void Save(User user, HashSet<string> favorites)
     {
-        JArray data = new(favorites.OrderBy(key => key, StringComparer.Ordinal));
-        user.SaveGenericData(DataName, StoreName, data.ToString(Formatting.None));
+        user.SaveGenericData(DataName, StoreName, Serialize(favorites));
         Interlocked.Increment(ref Revision);
+    }
+
+    /// <summary>Serializes keys in deterministic order.</summary>
+    private static string Serialize(HashSet<string> keys)
+    {
+        return new JArray(keys.OrderBy(key => key, StringComparer.Ordinal)).ToString(Newtonsoft.Json.Formatting.None);
     }
 
     /// <summary>Returns whether one canonical entry is favorited in a preloaded set.</summary>
@@ -120,38 +179,49 @@ public static class TagDexFavorites
     /// <summary>Atomically toggles one favorite for a user and returns the new state.</summary>
     public static bool Toggle(Session session, string source, string name)
     {
-        lock (session.User)
-        {
-            HashSet<string> favorites = For(session);
-            string key = Key(source, name);
-            bool favorited;
-            if (favorites.Remove(key))
-            {
-                favorited = false;
-            }
-            else
-            {
-                favorites.Add(key);
-                favorited = true;
-            }
-            Save(session, favorites);
-            return favorited;
-        }
+        return Change(session.User, Key(source, name), null).Favorited;
     }
 
     /// <summary>Atomically sets one favorite to a desired state. Returns whether stored state changed.</summary>
     public static bool Set(Session session, string source, string name, bool favorited)
     {
-        lock (session.User)
+        return Change(session.User, Key(source, name), favorited).Changed;
+    }
+
+    /// <summary>Applies the desired state, or toggles when no state is supplied.</summary>
+    private static (bool Favorited, bool Changed) Change(User user, string key, bool? desired)
+    {
+        lock (user)
         {
-            HashSet<string> favorites = For(session);
-            string key = Key(source, name);
+            (HashSet<string> favorites, HashSet<string> removals) = ReadForWrite(user);
+            bool favorited = desired ?? !favorites.Contains(key);
             bool changed = favorited ? favorites.Add(key) : favorites.Remove(key);
-            if (changed)
+            bool removalChanged = favorited ? removals.Remove(key) : removals.Add(key);
+            if (changed || removalChanged)
             {
-                Save(session, favorites);
+                SaveChange(user, favorites, removals);
             }
-            return changed;
+            return (favorited, changed);
+        }
+    }
+
+    /// <summary>Persists favorites and tombstones in one LiteDB bulk write.</summary>
+    private static void SaveChange(User user, HashSet<string> favorites, HashSet<string> removals)
+    {
+        SessionHandler sessions = user.SessionHandlerSource;
+        lock (sessions.DBLock)
+        {
+            if (Program.NoPersist || !user.MayCreateSessions)
+            {
+                return;
+            }
+            string prefix = $"{user.UserID}///${DataName}///";
+            sessions.GenericData.Upsert(new SessionHandler.GenericDataStore[]
+            {
+                new() { ID = prefix + StoreName, Data = Serialize(favorites) },
+                new() { ID = prefix + RemovalsStoreName, Data = Serialize(removals) }
+            });
+            Interlocked.Increment(ref Revision);
         }
     }
 }
@@ -202,17 +272,24 @@ public partial class TagDexExtension
             return new JObject() { ["error"] = $"Unknown entry '{name}' in dataset '{source}'." };
         }
         bool finalState;
-        if (!string.IsNullOrWhiteSpace(favorited))
+        try
         {
-            if (!bool.TryParse(favorited, out finalState))
+            if (!string.IsNullOrWhiteSpace(favorited))
             {
-                return new JObject() { ["error"] = "Favorite state must be true or false." };
+                if (!bool.TryParse(favorited, out finalState))
+                {
+                    return new JObject() { ["error"] = "Favorite state must be true or false." };
+                }
+                TagDexFavorites.Set(session, source, name, finalState);
             }
-            TagDexFavorites.Set(session, source, name, finalState);
+            else
+            {
+                finalState = TagDexFavorites.Toggle(session, source, name);
+            }
         }
-        else
+        catch (JsonException ex)
         {
-            finalState = TagDexFavorites.Toggle(session, source, name);
+            return new JObject() { ["error"] = ex.Message };
         }
         if (syncBack)
         {
@@ -234,8 +311,8 @@ public partial class TagDexExtension
         return new JObject() { ["favorites"] = new JArray(names.OrderBy(name => name, StringComparer.Ordinal)) };
     }
 
-    /// <summary>API route: unions the caller's local favorites with the configured AnimaDex instance.</summary>
-    [API.APIDescription("Reconciles TagDex and AnimaDex favorites by union.", "\"success\": true, \"total\": 42")]
+    /// <summary>API route: reconciles the caller's favorites and propagates their stored removals to AnimaDex.</summary>
+    [API.APIDescription("Reconciles TagDex and AnimaDex favorites and propagates TagDex removals.", "\"success\": true, \"total\": 42")]
     public async Task<JObject> TagDexReconcileFavorites(Session session,
         [API.APIParameter("Dataset ID. Only danbooru character and artist datasets have AnimaDex counterparts.")] string source)
     {

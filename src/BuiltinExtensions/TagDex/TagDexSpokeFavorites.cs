@@ -157,7 +157,7 @@ internal static class TagDexSpokeFavorites
             User user = Program.Sessions.GetUser(SessionHandler.LocalUserID);
             lock (user)
             {
-                HashSet<string> current = TagDexFavorites.Read(user);
+                HashSet<string> current = TagDexFavorites.ReadForWrite(user).Favorites;
                 favorites.UnionWith(current.Where(key => !IsMirrored(key)));
                 if (!current.SetEquals(favorites))
                 {
