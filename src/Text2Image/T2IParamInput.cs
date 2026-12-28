@@ -227,6 +227,9 @@ public class T2IParamInput
     /// <summary>Named-list occurrences local to this image, keyed by immutable list ID.</summary>
     internal Dictionary<string, int> TagDexListOccurrences;
 
+    /// <summary>Wildcard picks on this image, keyed by resolved file name.</summary>
+    internal Dictionary<string, int> WildcardOccurrences;
+
     /// <summary>Gets the explicit wildcard seed or the locked image seed, falling back to a supplied locked seed if needed.</summary>
     internal long GetTagDexBatchSeed(long fallbackSeed = -1)
     {
@@ -387,6 +390,10 @@ public class T2IParamInput
         if (TagDexListOccurrences is not null)
         {
             toret.TagDexListOccurrences = new(TagDexListOccurrences);
+        }
+        if (WildcardOccurrences is not null)
+        {
+            toret.WildcardOccurrences = new(WildcardOccurrences);
         }
         toret.SectionParamOverrides = [];
         foreach ((int key, T2IParamSet val) in SectionParamOverrides)

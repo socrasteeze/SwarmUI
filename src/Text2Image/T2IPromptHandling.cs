@@ -1,7 +1,11 @@
 using FreneticUtilities.FreneticExtensions;
 using FreneticUtilities.FreneticToolkit;
+using SwarmUI.Builtin_TagDexExtension;
 using SwarmUI.Core;
 using SwarmUI.Utils;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace SwarmUI.Text2Image;
 
@@ -393,16 +397,32 @@ public class T2IPromptHandling
             }
             List<string> vals = [.. options];
             string result = "";
+            T2IParamInput input = context.Input;
+            int batchPick = -1;
             for (int i = 0; i < count; i++)
             {
                 int index;
-                if (context.Input.Get(T2IParamTypes.WildcardSeedBehavior, "Random") == "Index")
+                if (input.Get(T2IParamTypes.WildcardSeedBehavior, "Random") == "Index")
                 {
-                    index = context.Input.GetWildcardSeed() % vals.Count;
+                    index = input.GetWildcardSeed() % vals.Count;
                 }
                 else
                 {
-                    index = context.Input.GetWildcardRandom().Next(vals.Count);
+                    // Keep the seed metadata and the draw that precedes any nested tags.
+                    index = input.GetWildcardRandom().Next(vals.Count);
+                    if (i == 0 && input.TagDexBatchIndex >= 0)
+                    {
+                        long salt = BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(card)));
+                        input.WildcardOccurrences ??= [];
+                        int occurrence = input.WildcardOccurrences.GetValueOrDefault(card);
+                        input.WildcardOccurrences[card] = occurrence + count;
+                        batchPick = TagDexPromptTags.BatchPickIndex(options.Length, input.TagDexBatchIndex, input.TagDexBatchSeed ^ salt, occurrence % options.Length);
+                    }
+                    if (batchPick >= 0)
+                    {
+                        // Removal moves the next option into the same slot. Wrap at the end of the list.
+                        index = batchPick < vals.Count ? batchPick : 0;
+                    }
                 }
                 string choice = vals[index];
                 result += context.Parse(LegacyPromptParser.EscapeLiteralParens(choice, InsertedParenEscape)).Trim() + partSeparator;

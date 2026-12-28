@@ -220,12 +220,18 @@ public static class TagDexPromptTags
         }
     }
 
-    /// <summary>Reconstructs a cycle by position so concurrent images can resolve in any order.</summary>
+    /// <summary>Separates TagDex pools by kind and favorite mode.</summary>
     internal static int BatchPickIndex(int count, int index, long seed, TagDexKind kind, bool favorites, int occurrence)
+    {
+        return BatchPickIndex(count, index, seed ^ ((long)kind << 63) ^ (favorites ? 1L << 62 : 0), occurrence);
+    }
+
+    /// <summary>Reconstructs a cycle by position so concurrent images can resolve in any order.</summary>
+    internal static int BatchPickIndex(int count, int index, long seed, int occurrence)
     {
         // Two entries can only alternate if the cycle boundary must never repeat.
         int cycle = count <= 2 ? 0 : index / count;
-        ulong batch = (ulong)seed ^ ((ulong)kind << 63) ^ (favorites ? 1UL << 62 : 0);
+        ulong batch = (ulong)seed;
         ulong state = batch ^ ((ulong)cycle << 31);
         int[] order = Enumerable.Range(0, count).ToArray();
         for (int i = count - 1; i > 0; i--)
