@@ -29,7 +29,7 @@ internal static class TagDexSpokeFavorites
         string authorization = context.Request.Headers.Authorization.FirstOrDefault();
         if (Program.IsSpokeMode || string.IsNullOrWhiteSpace(authorization)
             || Program.Backends?.AllBackends.Values.Any(data => data.AbstractBackend is SwarmSwarmBackend
-            { IsReal: true, IsEnabled: true, Settings.RequireSpokeMode: true } backend
+            { IsReal: true, Settings.RequireSpokeMode: true } backend
                 && string.Equals(authorization, backend.Settings.AuthorizationHeader, StringComparison.Ordinal)) != true)
         {
             return false;

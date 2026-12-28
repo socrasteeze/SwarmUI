@@ -177,9 +177,10 @@ snapshot replaces both sources in the spoke's local account. Other sources stay 
 the last local set. The normal read-time character tag strip applies to the pulled favorites.
 
 The request sends the spoke's `Network.RequiredAuthorization` as the `Authorization` header. The hub's
-read-only `/TagDexSpokeFavorites` endpoint accepts the matching `AuthorizationHeader` of an enabled Swarm-API
-backend configured with `RequireSpokeMode`. The hub's normal HTTP authorization rules also apply. No session
-or additional secret is needed. Spoke favorites are managed by the hub and the spoke does not relay them.
+read-only `/TagDexSpokeFavorites` and `/TagDexSpokeCharacterLists` endpoints accept the matching
+`AuthorizationHeader` of a real Swarm-API backend configured with `RequireSpokeMode`, even when that backend
+is disabled. The hub's normal HTTP authorization rules also apply. No session or additional secret is needed.
+Spoke favorites are managed by the hub and the spoke does not relay them.
 
 ## Danbooru character tags
 

@@ -227,8 +227,9 @@ public class TagDexSpokeFavoritesTests
     }
 
     /// <summary>The hub snapshot requires the paired backend credential and contains only mirrored sources.</summary>
-    [Test]
-    public void HubSnapshotRequiresPairedControllerAuthorization()
+    [TestCase(true)]
+    [TestCase(false)]
+    public void HubSnapshotRequiresPairedControllerAuthorization(bool isEnabled)
     {
         using MemoryStream store = new();
         using LiteDatabase database = new(store);
@@ -243,7 +244,8 @@ public class TagDexSpokeFavoritesTests
             Program.Backends = (BackendHandler)RuntimeHelpers.GetUninitializedObject(typeof(BackendHandler));
             Program.Backends.AllBackends = new();
             SwarmSwarmBackend.SwarmSwarmBackendSettings settings = new() { RequireSpokeMode = true, AuthorizationHeader = TestAuthorization };
-            Program.Backends.AllBackends[1] = new() { AbstractBackend = new SwarmSwarmBackend { SettingsRaw = settings } };
+            SwarmSwarmBackend backend = new() { SettingsRaw = settings, IsEnabled = isEnabled };
+            Program.Backends.AllBackends[1] = new() { AbstractBackend = backend };
             DefaultHttpContext context = new();
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
@@ -265,7 +267,12 @@ public class TagDexSpokeFavoritesTests
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
             settings.RequireSpokeMode = true;
+            backend.IsReal = false;
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
+            backend.IsReal = true;
             SetSpokeMode(true);
+            Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.Serve(context)).StatusCode, Is.EqualTo(401));
             Assert.That(((IStatusCodeHttpResult)TagDexSpokeFavorites.ServeCharacterLists(context)).StatusCode, Is.EqualTo(401));
         }
         finally
