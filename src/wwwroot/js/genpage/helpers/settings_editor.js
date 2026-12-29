@@ -163,7 +163,7 @@ function getUserSetting(id, def = 'require') {
 }
 
 function aggressivelySetTheme(them_id) {
-    let themeSelectorElement = getRequiredElementById('usersettings_theme');
+    let themeSelectorElement = getRequiredElementById('usersettings_ui.theme');
     themeSelectorElement.value = them_id;
     triggerChangeFor(themeSelectorElement);
     save_user_settings();
@@ -171,7 +171,7 @@ function aggressivelySetTheme(them_id) {
 
 function applyThemeSetting(theme_info) {
     setTimeout(() => {
-        let themeSelectorElement = getRequiredElementById('usersettings_theme');
+        let themeSelectorElement = getRequiredElementById('usersettings_ui.theme');
         function setTheme() {
             let theme_id = themeSelectorElement.value;
             let theme = theme_info[theme_id];
@@ -201,11 +201,14 @@ function loadUserSettings(callback = null, errorCallback = null) {
                 data.settings.vaes.value[setting].values = ['None'].concat(coreModelMap['VAE']);
             }
         }
+        let languageDropdown = findParentOfClass(getRequiredElementById('language_dropdown_link'), 'auto-input');
         buildSettingsMenu(userSettingsContainer, data.settings, 'usersettings_', userSettingsData);
         applyThemeSetting(data.themes);
         // Build a second time to self-apply settings
         buildSettingsMenu(userSettingsContainer, data.settings, 'usersettings_', userSettingsData);
-        findParentOfClass(getRequiredElementById('usersettings_language'), 'auto-input').style.display = 'none';
+        let languageInput = findParentOfClass(getRequiredElementById('usersettings_ui.language'), 'auto-input');
+        languageInput.style.display = 'none';
+        languageInput.before(languageDropdown);
         if (callback) {
             callback();
         }

@@ -780,7 +780,7 @@ class GenTabLayout {
             elem.style.height = height;
             let growth = elem.scrollHeight - elem.clientHeight - overflow;
             if (growth > 0) {
-                let maxLines = parseInt(internalSiteJsGetUserSetting('maxpromptlines', '10'));
+                let maxLines = parseInt(internalSiteJsGetUserSetting('ui.parameters.maxpromptlines', '10'));
                 elem.style.height = `max(${height}, min(${maxLines}rem, calc(${height} + ${growth}px)))`;
             }
         }
@@ -1357,7 +1357,7 @@ class GenTabLayout {
             });
         }
         this.altText.addEventListener('keydown', (e) => {
-            if (e.key == 'Enter' && !e.shiftKey && internalSiteJsGetUserSetting('enterkeygenerates', true)) {
+            if (e.key == 'Enter' && !e.shiftKey && internalSiteJsGetUserSetting('ui.generate.enterkeygenerates', true)) {
                 this.altText.dispatchEvent(new Event('change'));
                 getRequiredElementById('alt_generate_button').click();
                 e.preventDefault();
@@ -1366,7 +1366,7 @@ class GenTabLayout {
             }
         });
         this.altNegText.addEventListener('keydown', (e) => {
-            if (e.key == 'Enter' && !e.shiftKey && internalSiteJsGetUserSetting('enterkeygenerates', true)) {
+            if (e.key == 'Enter' && !e.shiftKey && internalSiteJsGetUserSetting('ui.generate.enterkeygenerates', true)) {
                 this.altNegText.dispatchEvent(new Event('change'));
                 getRequiredElementById('alt_generate_button').click();
                 e.preventDefault();

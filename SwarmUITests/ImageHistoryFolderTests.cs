@@ -90,7 +90,7 @@ public class ImageHistoryFolderTests : SwarmUITest
         {
             User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
             user.Data = new User.DatabaseEntry() { ID = "history-folder-test" };
-            user.Settings = new SwarmUI.Core.Settings.User() { MaxImagesInHistory = 1, MaxImagesScannedInHistory = 1 };
+            user.Settings = new SwarmUI.Core.Settings.User() { UI = { History = { MaxImages = 1, MaxImagesScanned = 1 } } };
             Session session = new() { User = user };
             MethodInfo listing = typeof(T2IAPI).GetMethod("GetListAPIInternal", BindingFlags.NonPublic | BindingFlags.Static);
             JObject result = (JObject)listing.Invoke(null, [session, "", root, T2IAPI.HistoryExtensions, (Func<string, bool>)(_ => true), 1, T2IAPI.ImageHistorySortMode.Name, false, null]);

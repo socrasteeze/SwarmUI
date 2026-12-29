@@ -446,7 +446,7 @@ document.addEventListener('click', e => {
 });
 
 function getParamMemoryDays() {
-    return parseFloat(getUserSetting('parametermemorydurationhours', '6')) / 24;
+    return parseFloat(getUserSetting('ui.parameters.parametermemorydurationhours', '6')) / 24;
 }
 
 let readyToPersistPromptArea = false;
@@ -470,7 +470,7 @@ function persistPromptMediaParams() {
 
 /** Re-persist stored parameter values - to avoid some disappearing and others staying */
 function autoRepersistParams() {
-    let hrs = getUserSetting('parametermemorydurationhours', 'none');
+    let hrs = getUserSetting('ui.parameters.parametermemorydurationhours', 'none');
     if (hrs == 'none') { // (Avoid repersisting if the user setting isn't loaded)
         return;
     }
@@ -821,7 +821,7 @@ function genInputs(delay_final = false, includePresets = true) {
             }
         }
         let inputBatchSize = document.getElementById('input_batchsize');
-        let shouldResetBatch = getUserSetting('resetbatchsizetoone', false);
+        let shouldResetBatch = getUserSetting('ui.parameters.resetbatchsizetoone', false);
         if (inputBatchSize && shouldResetBatch) {
             inputBatchSize.value = 1;
             triggerChangeFor(inputBatchSize);
@@ -1010,7 +1010,7 @@ function genInputs(delay_final = false, includePresets = true) {
         }
         let revisionGroup = document.getElementById('input_group_content_imageprompting');
         if (revisionGroup && !currentBackendFeatureSet.includes('ipadapter')) {
-            revisionGroup.append(createDiv(`revision_install_ipadapter`, null, `<button class="basic-button" onclick="installFeatureById('ipadapter', 'revision_install_ipadapter')">Install IP Adapter</button>`));
+            revisionGroup.append(createDiv(`revision_install_ipadapter`, 'wide_block', `<button class="basic-button" onclick="installFeatureById('ipadapter', 'revision_install_ipadapter')">Install IP Adapter</button>`));
         }
         let advancedVideoGroup = document.getElementById('input_group_content_advancedvideo');
         if (advancedVideoGroup && !currentBackendFeatureSet.includes('frameinterps')) {
@@ -1535,6 +1535,9 @@ function hideUnsupportableParams() {
     let ipadapterInstallButton = document.getElementById('revision_install_ipadapter');
     if (ipadapterInstallButton && currentBackendFeatureSet.includes('ipadapter')) {
         ipadapterInstallButton.remove();
+    }
+    else if (ipadapterInstallButton) {
+        ipadapterInstallButton.style.display = currentBackendFeatureSet.includes('model_has_ipadapter') ? '' : 'none';
     }
     let controlnetInstallButton = document.getElementById('controlnet_install_preprocessors');
     if (controlnetInstallButton && currentBackendFeatureSet.includes('controlnetpreprocessors')) {

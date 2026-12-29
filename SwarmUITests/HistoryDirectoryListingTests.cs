@@ -149,7 +149,7 @@ public class HistoryDirectoryListingTests : SwarmUITest
         {
             User user = (User)RuntimeHelpers.GetUninitializedObject(typeof(User));
             user.Data = new User.DatabaseEntry() { ID = "history-listing-test" };
-            user.Settings = new SwarmUI.Core.Settings.User() { MaxImagesInHistory = 20, MaxImagesScannedInHistory = 20 };
+            user.Settings = new SwarmUI.Core.Settings.User() { UI = { History = { MaxImages = 20, MaxImagesScanned = 20 } } };
             Session session = new() { User = user };
             MethodInfo listing = typeof(T2IAPI).GetMethod("GetListAPIInternal", BindingFlags.NonPublic | BindingFlags.Static);
             JObject result = (JObject)listing.Invoke(null, [session, "", root, T2IAPI.HistoryExtensions, (Func<string, bool>)(_ => true), 2, T2IAPI.ImageHistorySortMode.Name, false, null]);

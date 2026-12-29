@@ -193,7 +193,7 @@ class MImages {
                 // a mobile Safari tab dies silently with no error. The server already renders a downscaled
                 // preview for exactly this (WebServer.cs, ?preview=true) and the desktop history browser has
                 // always used it (outputhistory.js); only this client was asking for originals.
-                // Safe to always append: the server honours it only when the user's ImageHistoryUsePreviews
+                // Safe to always append: the server honours it only when the user's UI.History.UsePreviews
                 // setting is on, and falls through to the original bytes for any file it cannot preview
                 // (audio, unsupported formats), so this degrades to the previous behaviour rather than breaking.
                 return { 'src': f.src, 'fullsrc': fullsrc, 'url': url, 'thumb': `${url}?preview=true`, 'metadata': f.metadata || '' };
