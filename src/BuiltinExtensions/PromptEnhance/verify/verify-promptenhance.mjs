@@ -60,6 +60,12 @@ let getInputVal = input => input.value;
 // Generation input the writer-mode image check reads. Null unless a test sets a function.
 let getGenInput = null;
 let makeWSRequest = () => null;
+let setTimeout = (...args) => globalThis.setTimeout(...args).unref();
+class EventTargetWithClose extends EventTarget {
+    close() {
+        this.dispatchEvent(new Event('close'));
+    }
+}
 // Read by refreshStatus() (genericRequest('ListPromptEnhanceStatus', ...)). Reassigned per test the same way
 // makeWSRequest is above, so a test can capture the dispatched callbacks and invoke them in whatever order it
 // wants to exercise.
@@ -120,6 +126,12 @@ function extractMethod(src, name) {
  * close over whatever fake globals (document, triggerChangeFor) this file has declared at the point of call. */
 function buildHost(methodNames, extraProps, methodSource = source) {
     methodNames = [...methodNames];
+    if (methodSource == source && methodNames.some(name => name == 'open' || name == 'runAutoEnhance')) {
+        methodNames.push('requestEnhancement');
+    }
+    if (methodSource == simpleSource && methodNames.includes('startRun')) {
+        methodNames.push('watchRun', 'showFailure');
+    }
     if (methodNames.some(name => name == 'handleFrame' || name == 'applyResult' || name == 'runAutoEnhance')
         && !methodNames.includes('unwrapEnhanceResult')) {
         methodNames.push('unwrapEnhanceResult');
@@ -409,8 +421,12 @@ function check(name, pass, detail) {
         applyEnabled: false,
         lastResult: null
     });
-    host.handleFrame({ passthrough: true, reason: 'writer endpoint unreachable' });
-    check('a passthrough frame shows the "Not enhanced: <reason>" marker', host.passthroughBlock.innerText == 'Not enhanced: writer endpoint unreachable', `marker="${host.passthroughBlock.innerText}"`);
+    host.running = true;
+    host.statusLine.innerText = 'Enhancing...';
+    host.previewArea.value = 'partial result';
+    host.handleFrame({ passthrough: true, reason: 'Example Writer (HTTP 500): runner exited. Try Another Writer.' });
+    check('a failed writer shows its name, HTTP status and diagnostic', host.passthroughBlock.innerText == 'Not enhanced: Example Writer (HTTP 500): runner exited. Try Another Writer.', `marker="${host.passthroughBlock.innerText}"`);
+    check('a failed writer clears the busy text and partial preview', !host.running && !host.statusLine.innerText && !host.previewArea.value);
     check('...and the marker is shown (display is not "none")', host.passthroughBlock.style.display != 'none', `display="${host.passthroughBlock.style.display}"`);
     check('...and passthrough never enables Apply', host.applyEnabled === false, `applyEnabled=${host.applyEnabled}`);
 }
@@ -563,7 +579,7 @@ function check(name, pass, detail) {
     makeWSRequest = (url, inData, onFrame) => {
         capturedInData = inData;
         capturedOnFrame = onFrame;
-        return { fake: true };
+        return new EventTargetWithClose();
     };
     getRequiredElementById = () => ({ value: 'some_model.safetensors' });
 
@@ -598,7 +614,7 @@ function check(name, pass, detail) {
     let capturedOnFrame = null;
     makeWSRequest = (url, inData, onFrame) => {
         capturedOnFrame = onFrame;
-        return { fake: true };
+        return new EventTargetWithClose();
     };
     getRequiredElementById = () => ({ value: 'some_model.safetensors' });
 
@@ -620,7 +636,7 @@ function check(name, pass, detail) {
     let capturedOnFrame = null;
     makeWSRequest = (url, inData, onFrame) => {
         capturedOnFrame = onFrame;
-        return { fake: true };
+        return new EventTargetWithClose();
     };
     getRequiredElementById = () => ({ value: 'some_model.safetensors' });
 
@@ -634,11 +650,33 @@ function check(name, pass, detail) {
     let host2 = buildAutoEnhanceHost({ promptBox: promptBox2 });
     makeWSRequest = (url, inData, onFrame, depth, onError) => {
         onError('connection refused');
-        return { fake: true };
+        return new EventTargetWithClose();
     };
     host2.onGenerateClick(makeFakeClickEvent(false));
     check('a transport error in auto mode also fails open: generates anyway with the original prompt', host2.generateButton.dispatched.length == 1 && host2.promptBox.value == 'a dog', `dispatched=${host2.generateButton.dispatched.length}, promptBox.value="${host2.promptBox.value}"`);
-    check('...and shows the "Not enhanced" marker carrying the error text', host2.passthroughBlock.innerText == 'Not enhanced: connection refused', `passthroughBlock="${host2.passthroughBlock.innerText}"`);
+    check('...and shows the "Not enhanced" marker carrying the error text', host2.passthroughBlock.innerText == 'Not enhanced: Writer: connection refused', `passthroughBlock="${host2.passthroughBlock.innerText}"`);
+}
+
+{
+    let socket = new EventTargetWithClose();
+    let timer;
+    let sendFrame;
+    let host = buildAutoEnhanceHost({ writerEndpoints: [{ id: 'orca-27b', label: 'Example Writer' }] });
+    host.promptBox.value = 'a dog';
+    makeWSRequest = (route, data, onFrame) => {
+        sendFrame = onFrame;
+        return socket;
+    };
+    let originalSetTimeout = setTimeout;
+    setTimeout = callback => { timer = callback; };
+    host.onGenerateClick(makeFakeClickEvent(false));
+    sendFrame({ heartbeat: true });
+    timer();
+    setTimeout = originalSetTimeout;
+    sendFrame({ result: 'late reply' });
+    check('a lost heartbeat settles Classic Auto once and discards a late reply', !host.autoRunning
+        && host.promptBox.value == 'a dog' && host.generateButton.dispatched.length == 1
+        && host.passthroughBlock.innerText == 'Not enhanced: Example Writer: Writer not responding.');
 }
 
 // ====================================================================================================
@@ -841,7 +879,7 @@ function check(name, pass, detail) {
     let capturedInData = null;
     makeWSRequest = (url, inData) => {
         capturedInData = inData;
-        return { addEventListener: () => {} };
+        return new EventTargetWithClose();
     };
     getRequiredElementById = () => ({ value: 'some_model.safetensors' });
     localStorage.setItem('promptenhance_endpoint', 'orca-27b');
@@ -954,7 +992,7 @@ function check(name, pass, detail) {
     check('the three edit profiles are registered as edit profiles', profiles.includes('"flux2-klein-9b.edit"') && profiles.includes('"qwen-image-2.1.edit"') && profiles.includes('"krea-2.reference"'), '');
     check('a non-video base profile without an edit file gets the generic edit appendix', profiles.includes('profile.Text + GenericEditAppendix'), '');
     check('enhance keeps the 5m fallback and selects 0 for Ollama unload', client.includes('EnhanceKeepAlive = "5m"') && client.includes('endpoint.Kind == "ollama" && unloadAfter ? "0" : EnhanceKeepAlive'), '');
-    check('enhance dispatch sends the selected keep_alive in Ollama chat', api.includes('PromptEnhanceClient.KeepAliveFor(target)') && client.includes('["keep_alive"] = request.KeepAlive'), '');
+    check('enhance dispatch sends the selected keep_alive in Ollama chat', api.includes('PromptEnhanceClient.KeepAliveFor(endpoint)') && client.includes('["keep_alive"] = request.KeepAlive'), '');
     check('reference images are capped at 4 and 768px', client.includes('MaxReferenceImages = 4') && client.includes('MaxReferenceSide = 768'), '');
     check('ollama messages carry an images field', client.includes('user["images"] = images'), '');
     check('generation hooks the unload on PreGenerateEvent', extension.includes('PreGenerateEvent += PromptEnhanceUnload.OnPreGenerate'), '');
@@ -981,7 +1019,7 @@ function check(name, pass, detail) {
     check('unshield takes a profile id and both api paths pass it', client.includes('Unshield(string reply, List<string> extracted, string profileId = null)') && api.includes('Unshield(cachedUnwrapped, extracted, profile.ID)') && api.includes('Unshield(promptPart, extracted, profile.ID)'), '');
     check('ideogram 4 maps by class and compat', profiles.includes('["ideogram-4"] = "ideogram-4"') && profiles.includes('public const string DefaultCaptionStyle = "json"'), '');
     check('ideogram json edit is a known edit profile', profiles.includes('"ideogram-4.edit"') && profiles.includes('["ideogram-4"] = "ideogram-4.edit"'), '');
-    check('ideogram json replies skip unwrap and prepend tags', api.includes('CanonicalizeIdeogramJson') && api.includes('PrependIdeogramTokens') && api.includes('The writer returned no usable JSON caption'), '');
+    check('ideogram json replies skip unwrap and prepend tags', api.includes('CanonicalizeIdeogramJson') && api.includes('PrependIdeogramTokens') && api.includes('Writer returned no usable JSON caption'), '');
     let ideogramJson = readFileSync(`${root}/Assets/profiles/ideogram-4.system.md`, 'utf8');
     let ideogramProse = readFileSync(`${root}/Assets/profiles/ideogram-4.prose.system.md`, 'utf8');
     let ideogramEdit = readFileSync(`${root}/Assets/profiles/ideogram-4.edit.system.md`, 'utf8');
@@ -1231,7 +1269,7 @@ function check(name, pass, detail) {
     let calls = [];
     makeWSRequest = (url, inData) => {
         calls.push(inData);
-        return { addEventListener() {} };
+        return new EventTargetWithClose();
     };
     let host = buildHost(['applyWriterEndpoints', 'onWriterChanged', 'open', 'close', 'resetPanel', 'showPanel', 'setStatus', 'setApplyEnabled'], {
         endpointSelect: select,

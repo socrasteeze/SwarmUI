@@ -209,13 +209,13 @@ public static class PromptEnhanceAPI
             }
             int? backendId = PromptEnhanceEndpoints.BackendId(exactBackendId);
             List<PromptEnhanceEndpoint> scoped = PromptEnhanceEndpoints.ForBackend(backendId);
-            PromptEnhanceEndpoint endpoint = await PromptEnhanceEndpoints.FirstHealthy(scoped.OrderByDescending(candidate => candidate.ID == endpointOverride));
-            disconnected.ThrowIfCancellationRequested();
+            PromptEnhanceEndpoint endpoint = scoped.FirstOrDefault(candidate => candidate.ID == endpointOverride) ?? scoped.FirstOrDefault();
             if (endpoint is null)
             {
-                output(Unavailable(backendId));
+                output(WriterFailure(null, "No writer configured for the selected backend.", errorId: "prompt_enhance_unavailable"));
                 return;
             }
+            string alternate = scoped.FirstOrDefault(candidate => candidate.Model != endpoint.Model)?.DisplayName;
             bool h3 = string.Equals(profile.ID, "minimax-h3", StringComparison.OrdinalIgnoreCase);
             string originalPrompt = prompt;
             if (h3)
@@ -262,7 +262,7 @@ public static class PromptEnhanceAPI
             // written against the old wording. The resolved mode and the image digest keep an edit of the same
             // words, or the same words over different reference pixels, from colliding with a text-to-image rewrite.
             string key = PromptEnhanceCache.Key(directed, profile.ID, PromptEnhanceProfiles.PackVersion, endpoint.Model, effectiveStrength, resolvedMode, imageDigest, endpoint.Url);
-            if (seed == 0 && PromptEnhanceCache.TryGet(key, out string cachedPromptPart))
+            if (seed == 0 && PromptEnhanceCache.TryGet(key, out string cachedPromptPart) && await PromptEnhanceEndpoints.ProbeHealth(endpoint))
             {
                 // Notes are not cached (only the prompt part is), so a cache hit never carries notes.
                 // Ideogram JSON is stored canonical and is not unwrapped or dash-sanitized. A stale entry
@@ -284,71 +284,51 @@ public static class PromptEnhanceAPI
                     return;
                 }
             }
-            bool emittedChunk = false;
-            async Task<string> RunChat(PromptEnhanceEndpoint target)
-            {
-                disconnected.ThrowIfCancellationRequested();
-                output(new JObject() { ["status"] = "running", ["profile"] = profile.ID, ["writer_model"] = target.Model, ["endpoint"] = target.ID, ["strength"] = effectiveStrength });
-                PromptEnhanceRequest request = new(target.Url, target.Kind, target.Model, PromptEnhanceClient.KeepAliveFor(target), target.TimeoutSeconds, profile.Text, directed, preparedImages, target.NumCtx, seed == 0 ? PromptEnhanceClient.DefaultSeed : seed);
-                using CancellationTokenSource requestCancel = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, session.SessInterrupt.Token, disconnected);
-                try
-                {
-                    // Enqueue heartbeats alongside chunks. Only the API send loop writes to the socket.
-                    TimeSpan interval = TimeSpan.FromSeconds(10);
-                    await using Timer heartbeat = new(_ => output(new JObject() { ["heartbeat"] = true }), null, interval, interval);
-                    string result = await PromptEnhanceClient.ChatStream(request, chunk =>
-                    {
-                        emittedChunk = true;
-                        output(new JObject() { ["chunk"] = chunk });
-                    }, requestCancel.Token);
-                    PromptEnhanceUnload.RememberWriter(session, target);
-                    PromptEnhanceEndpoints.RememberHealth(target, true);
-                    return result;
-                }
-                catch (SwarmReadableErrorException ex) when (!PromptEnhanceEndpoints.IsUnreachable(ex))
-                {
-                    output(new JObject() { ["passthrough"] = true, ["reason"] = ex.Message });
-                    return null;
-                }
-            }
-            string reply = null;
+            output(new JObject() { ["status"] = "running", ["profile"] = profile.ID, ["writer_model"] = endpoint.Model, ["writer_label"] = endpoint.DisplayName, ["endpoint"] = endpoint.ID, ["strength"] = effectiveStrength });
+            PromptEnhanceRequest request = new(endpoint.Url, endpoint.Kind, endpoint.Model, PromptEnhanceClient.KeepAliveFor(endpoint), endpoint.TimeoutSeconds, profile.Text, directed, preparedImages, endpoint.NumCtx, seed == 0 ? PromptEnhanceClient.DefaultSeed : seed);
+            using CancellationTokenSource requestCancel = CancellationTokenSource.CreateLinkedTokenSource(Program.GlobalProgramCancel, session.SessInterrupt.Token, disconnected);
+            string reply;
             try
             {
-                reply = await RunChat(endpoint);
+                // Only the API send loop writes to the socket.
+                TimeSpan interval = TimeSpan.FromSeconds(10);
+                await using Timer heartbeat = new(_ => output(new JObject() { ["heartbeat"] = true }), null, interval, interval);
+                reply = await PromptEnhanceClient.ChatStream(request, chunk => output(new JObject() { ["chunk"] = chunk }), requestCancel.Token);
+                PromptEnhanceUnload.RememberWriter(session, endpoint);
+                PromptEnhanceEndpoints.RememberHealth(endpoint, true);
             }
-            catch (SwarmReadableErrorException ex) when (PromptEnhanceEndpoints.IsUnreachable(ex))
+            catch (PromptEnhanceWriterException ex)
             {
-                PromptEnhanceEndpoints.RememberHealth(endpoint, false);
-                PromptEnhanceEndpoint alternate = emittedChunk ? null
-                    : await PromptEnhanceEndpoints.FirstHealthy(scoped.Where(candidate => candidate.Url != endpoint.Url));
-                if (alternate is null)
+                string errorId = null;
+                if (requestCancel.IsCancellationRequested)
                 {
-                    output(Unavailable(backendId));
-                    return;
+                    errorId = "prompt_enhance_cancelled";
                 }
-                endpoint = alternate;
-                try
-                {
-                    reply = await RunChat(endpoint);
-                }
-                catch (SwarmReadableErrorException retryEx) when (PromptEnhanceEndpoints.IsUnreachable(retryEx))
+                else if (ex.Status is null && PromptEnhanceEndpoints.IsUnreachable(ex))
                 {
                     PromptEnhanceEndpoints.RememberHealth(endpoint, false);
-                    output(Unavailable(backendId));
-                    return;
+                    errorId = "prompt_enhance_unavailable";
                 }
-            }
-            if (reply is null)
-            {
+                string detail = ex.Message;
+                foreach (string sentText in new[] { directed, shielded, originalPrompt })
+                {
+                    if (!string.IsNullOrWhiteSpace(sentText))
+                    {
+                        detail = detail.Replace(sentText, "[prompt removed]", StringComparison.Ordinal);
+                    }
+                }
+                JObject failure = WriterFailure(endpoint, detail, ex.Status, alternate, errorId);
+                if (!disconnected.IsCancellationRequested)
+                {
+                    output(failure);
+                }
                 return;
             }
-            // A retry may have moved to a different writer. Cache under the endpoint that actually answered.
-            key = PromptEnhanceCache.Key(directed, profile.ID, PromptEnhanceProfiles.PackVersion, endpoint.Model, effectiveStrength, resolvedMode, imageDigest, endpoint.Url);
             if (PromptEnhanceClient.IsHardStop(reply, out string kind, out string line))
             {
                 if (kind == "needs_input")
                 {
-                    Logs.Warning($"Prompt Enhance profile miss ({profile.ID}, {endpoint.Model}): {line}");
+                    Logs.Warning($"Prompt Enhance profile miss ({profile.ID}, {endpoint.Model}): writer requested input.");
                     output(new JObject() { ["needs_input"] = line });
                 }
                 else
@@ -367,7 +347,7 @@ public static class PromptEnhanceAPI
                 string canonical = PromptEnhanceClient.CanonicalizeIdeogramJson(promptPart, profile.IsEdit);
                 if (canonical is null)
                 {
-                    output(new JObject() { ["passthrough"] = true, ["reason"] = "The writer returned no usable JSON caption" });
+                    output(WriterFailure(endpoint, "Writer returned no usable JSON caption.", 200, alternate));
                     return;
                 }
                 promptPart = canonical;
@@ -379,7 +359,7 @@ public static class PromptEnhanceAPI
                 if (string.IsNullOrWhiteSpace(promptPart))
                 {
                     // An empty (or notes-only) reply is not a success: never cache it, fail open instead.
-                    output(new JObject() { ["passthrough"] = true, ["reason"] = "The writer returned an empty reply" });
+                    output(WriterFailure(endpoint, "Writer returned an empty reply.", 200, alternate));
                     return;
                 }
                 finished = FinishPrompt(PromptEnhanceClient.Unshield(promptPart, extracted, profile.ID), h3);
@@ -395,18 +375,25 @@ public static class PromptEnhanceAPI
         }
         catch (Exception ex)
         {
-            // Anything unexpected (not the transport's own fail-open exception, already handled above) is a
-            // genuine bug, not a "writer host asleep" case - report it as an error rather than passing an
-            // un-enhanced prompt through silently.
-            Logs.Error($"[PromptEnhance] EnhancePrompt failed for {session.User.UserID}: {ex.ReadableString()}");
-            output(new JObject() { ["error"] = ex.Message });
+            Logs.Error($"[PromptEnhance] EnhancePrompt failed: {ex.GetType().Name}");
+            output(new JObject() { ["error"] = "Prompt Enhance failed. Check the Swarm log." });
         }
     }
 
-    /// <summary>A terminal error for an unavailable writer on the selected machine.</summary>
-    private static JObject Unavailable(int? backendId)
+    /// <summary>Logs the writer diagnostic and builds a terminal frame without applying the reply.</summary>
+    private static JObject WriterFailure(PromptEnhanceEndpoint endpoint, string detail, int? status = null, string alternate = null, string errorId = null)
     {
-        return new JObject() { ["error"] = PromptEnhanceEndpoints.UnreachableMessage(backendId), ["error_id"] = "prompt_enhance_unavailable" };
+        detail = detail.ReplaceLineEndings(" ").Trim();
+        if (detail.Length > 2000)
+        {
+            detail = detail[..2000] + "...";
+        }
+        Logs.Warning($"[PromptEnhance] Writer failed | model={endpoint?.Model ?? "none"} | status={status?.ToString() ?? "none"} | error={detail}");
+        string http = status.HasValue ? $" (HTTP {status})" : "";
+        string suggestion = alternate is null ? "" : $" Try {alternate}.";
+        string reason = $"{endpoint?.DisplayName ?? "Prompt Enhance"}{http}: {detail}{suggestion}";
+        return errorId is null ? new JObject() { ["passthrough"] = true, ["reason"] = reason }
+            : new JObject() { ["error"] = reason, ["error_id"] = errorId, ["writer_model"] = endpoint?.Model };
     }
 
     /// <summary>Builds the terminal result frame shared by the cache-hit and fresh-completion paths. Adds

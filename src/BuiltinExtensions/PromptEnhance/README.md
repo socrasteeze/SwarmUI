@@ -65,10 +65,10 @@ owned here.
    that exceeds 32,000 characters. The server rejects prompts over 20,000 characters before shielding
    or caching.
 4. **Routing and cache.** The server scopes writer selection to the generation's Exact Backend ID and
-   probes the selected writer before looking up a cached reply. The cache key includes the directed
+   probes the selected writer before serving a cached reply. The cache key includes the directed
    prompt, profile and version, writer host and model, strength, resolved mode, and reference-image
-   digest. If the connection fails before any text arrives, the server can retry once at another URL
-   in the same backend scope. An empty or notes-only reply is never cached.
+   digest. A failed chat ends the request and can suggest another configured writer. An empty or
+   notes-only reply is never cached.
 5. **Provenance.** Applying a result writes one hidden T2I param, `Prompt Enhance Provenance`
    (id `promptenhanceprovenance`) as JSON: `original`, `profile`, `pack_version`, `writer_model`, `endpoint`,
    `cached`, `strength` (the effective strength actually used - see "Strength" below). It is registered
@@ -84,13 +84,14 @@ owned here.
 
 | Condition | Behavior |
 |---|---|
-| No scoped endpoint is configured or reachable | **Error.** The UI shows `Can't enhance: <machine> Ollama is unavailable`. Auto mode stops before generation. |
+| No scoped endpoint is configured or the writer is unreachable | The error banner explains the failure. Auto mode stops before generation. |
 | No profile resolves for the loaded model | Enhance button disabled, reason in its tooltip. Nothing is sent. |
 | Reply begins `CONFLICT:` | Hard stop. Red block, the line shown verbatim, no Apply. |
 | Reply begins `NEEDS INPUT:` | Hard stop, same red block treatment, plus a logged profile miss (`Logs.Warning`) - a non-interactive profile should never emit this. |
-| Reply is empty or whitespace-only after `NOTES:` lines are split off | Treated as passthrough, not cached. |
-| Ollama sends an error or ends before `done: true` | Show a readable reason. Discard the incomplete reply from the result and cache. |
-| Panel closed mid-stream | Close the socket and cancel the writer call silently. |
+| Reply is empty or whitespace-only after `NOTES:` lines are split off | Show an error banner and keep the original prompt. |
+| Writer HTTP error, stream error, or early end | Show the writer name, HTTP status and available diagnostic. Discard the incomplete reply. |
+| Writer request times out or is canceled | Stop progress and show the reason. The writer timeout defaults to 120 seconds. The client also detects loss of the WebSocket heartbeat. |
+| Panel closed mid-stream | Close the socket and cancel the writer call. The Swarm log records the cancellation. |
 
 ## Strength
 

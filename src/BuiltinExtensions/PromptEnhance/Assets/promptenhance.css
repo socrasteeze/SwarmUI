@@ -223,7 +223,8 @@
     word-break: break-word;
 }
 
-.prompt-enhance-conflict {
+.prompt-enhance-conflict,
+.prompt-enhance-passthrough {
     background-color: color-mix(in srgb, transparent 80%, var(--danger-button-background));
     color: var(--danger-button-foreground);
     border: 1px solid var(--danger-button-border);
@@ -234,13 +235,6 @@
 }
 
 .prompt-enhance-passthrough {
-    background-color: var(--background-soft);
-    color: var(--text-soft);
-    border: 1px dashed var(--light-border);
-    border-radius: 4px;
-    padding: 0.4rem;
-    white-space: pre-wrap;
-    word-break: break-word;
     cursor: pointer;
 }
 

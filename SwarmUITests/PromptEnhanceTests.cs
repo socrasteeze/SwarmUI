@@ -726,13 +726,23 @@ public class PromptEnhanceTests : SwarmUITest
         Assert.That(server.State, Is.EqualTo(WebSocketState.Closed));
     }
 
-    /// <summary>An Ollama error field takes precedence over the completion marker and stays private.</summary>
+    /// <summary>An Ollama error field takes precedence over the completion marker and preserves the diagnostic.</summary>
     [TestCase("""{"error":"synthetic backend detail"}""")]
     [TestCase("""{"error":"synthetic backend detail","done":true}""")]
-    public void ParseOllamaLine_ErrorFrame_ThrowsSafeMessage(string line)
+    public void ParseOllamaLine_ErrorFrame_PreservesDiagnostic(string line)
     {
         SwarmReadableErrorException error = Assert.Throws<SwarmReadableErrorException>(() => PromptEnhanceClient.ParseOllamaLine(line));
-        Assert.That(error.Message, Is.EqualTo("The Ollama writer reported an error while streaming its reply."));
+        Assert.That(error.Message, Is.EqualTo("synthetic backend detail"));
+    }
+
+    /// <summary>HTTP error bodies retain the writer diagnostic without returning the whole JSON envelope.</summary>
+    [TestCase("""{"error":"runner exited"}""", "runner exited")]
+    [TestCase("""{"error":{"message":"runner exited"}}""", "runner exited")]
+    [TestCase("runner exited", "runner exited")]
+    [TestCase("""{"error":[]}""", "Writer reported an error without details.")]
+    public void ReadErrorBody_KeepsDiagnostic(string body, string expected)
+    {
+        Assert.That(PromptEnhanceClient.ReadErrorBody(body), Is.EqualTo(expected));
     }
 
     /// <summary>Ollama EOF without a boolean completion marker must fail, even after content.</summary>
@@ -759,7 +769,7 @@ public class PromptEnhanceTests : SwarmUITest
         SwarmReadableErrorException error = Assert.ThrowsAsync<SwarmReadableErrorException>(async () =>
             await PromptEnhanceClient.ReadReplyStream(reader, true, chunks.Add, CancellationToken.None));
         Assert.That(chunks, Is.EqualTo(new[] { "partial" }));
-        Assert.That(error.Message, Is.EqualTo("The Ollama writer reported an error while streaming its reply."));
+        Assert.That(error.Message, Is.EqualTo("synthetic backend detail"));
     }
 
     /// <summary>Ollama streams all content through the terminal frame and tolerates malformed lines.</summary>

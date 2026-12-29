@@ -27,6 +27,9 @@ namespace SwarmUI.Builtin_PromptEnhanceExtension;
 /// <param name="UnloadAfter">Optional override for Ollama writer unload after Enhance. Null defaults to true for desktop.</param>
 public record class PromptEnhanceEndpoint(string ID, string Url, string Kind, string Model, string KeepAlive, int TimeoutSeconds, bool Enabled, int? NumCtx = null, string Label = null, int[] Backends = null, string Machine = null, bool? UnloadAfter = null)
 {
+    /// <summary>Writer name shown in the client.</summary>
+    public string DisplayName => !string.IsNullOrWhiteSpace(Label) ? Label : !string.IsNullOrWhiteSpace(Model) ? Model : ID;
+
     /// <summary>Whether the endpoint serves this backend, including legacy desktop loopback entries.</summary>
     public bool ServesBackend(int backendId)
     {
@@ -36,7 +39,7 @@ public record class PromptEnhanceEndpoint(string ID, string Url, string Kind, st
 
 /// <summary>Loads and holds the ordered list of configured writer-host endpoints, and probes them for
 /// reachability.
-/// <para>The first healthy endpoint within the selected backend's scope wins. The config lives under
+/// <para>The config lives under
 /// <see cref="Program.DataDir"/> so a user's writer-host address is never committed.</para></summary>
 public static class PromptEnhanceEndpoints
 {
@@ -47,8 +50,7 @@ public static class PromptEnhanceEndpoints
     public static string ConfigPath => $"{Program.DataDir}/PromptEnhance/endpoints.json";
 
     /// <summary>How long a health probe result is trusted before it is re-checked, in milliseconds.
-    /// A failed or successful writer call records into the same cache, so a retry does not probe a host
-    /// that just answered or just refused.</summary>
+    /// A writer call can also record whether the host answered.</summary>
     private const long HealthCacheMs = 5000;
 
     /// <summary>Cached health by writer service, with the <see cref="Environment.TickCount64"/> it was taken at.</summary>
@@ -301,7 +303,7 @@ public static class PromptEnhanceEndpoints
 
     /// <summary>Actually sends the health-probe request. Never throws: any failure (unreachable host,
     /// timeout, bad response) simply means "not healthy".</summary>
-    private static async Task<bool> ProbeHealth(PromptEnhanceEndpoint endpoint)
+    internal static async Task<bool> ProbeHealth(PromptEnhanceEndpoint endpoint)
     {
         try
         {
@@ -314,20 +316,6 @@ public static class PromptEnhanceEndpoints
         {
             return false;
         }
-    }
-
-    /// <summary>Finds the first eligible writer that answers a fresh health probe.</summary>
-    public static async Task<PromptEnhanceEndpoint> FirstHealthy(IEnumerable<PromptEnhanceEndpoint> scoped)
-    {
-        HashSet<(string Url, string Kind)> checkedHosts = [];
-        foreach (PromptEnhanceEndpoint endpoint in scoped)
-        {
-            if (checkedHosts.Add((endpoint.Url, endpoint.Kind)) && await IsHealthy(endpoint, false))
-            {
-                return endpoint;
-            }
-        }
-        return null;
     }
 
     /// <summary>Health for scoped status rows. A lone writer uses its cached result, if any.</summary>

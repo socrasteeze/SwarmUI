@@ -32,6 +32,13 @@ namespace SwarmUI.Builtin_PromptEnhanceExtension;
 /// <param name="Seed">Writer sampling seed. A reroll sends a different one to get a different rewrite.</param>
 public record class PromptEnhanceRequest(string Url, string Kind, string Model, string KeepAlive, int TimeoutSeconds, string SystemPrompt, string UserPrompt, IReadOnlyList<string> Images = null, int? NumCtx = null, int Seed = PromptEnhanceClient.DefaultSeed);
 
+/// <summary>A writer failure with the HTTP status, when the writer sent one.</summary>
+internal class PromptEnhanceWriterException(string message, int? status = null) : SwarmReadableErrorException(message)
+{
+    /// <summary>HTTP status of the writer response, if received.</summary>
+    public int? Status { get; } = status;
+}
+
 /// <summary>Transport client for talking to a writer endpoint (Ollama or an OpenAI-compatible server), plus the
 /// pure text-shaping helpers (Swarm-syntax shielding and hard-stop detection) the caller needs around it.</summary>
 public static class PromptEnhanceClient
@@ -190,10 +197,11 @@ public static class PromptEnhanceClient
     {
         if (request.Kind != "ollama" && request.Kind != "openai")
         {
-            throw new SwarmReadableErrorException($"Prompt Enhance endpoint '{request.Url}' has an unsupported transport kind '{request.Kind}'.");
+            throw new PromptEnhanceWriterException("Unsupported writer transport.");
         }
         using CancellationTokenSource timeoutCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeoutCancel.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
+        int? status = null;
         try
         {
             string route = request.Kind == "ollama" ? "/api/chat" : "/v1/chat/completions";
@@ -203,30 +211,58 @@ public static class PromptEnhanceClient
                 Content = new StringContent(body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json")
             };
             using HttpResponseMessage response = await Client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutCancel.Token);
-            response.EnsureSuccessStatusCode();
+            status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode)
+            {
+                string errorBody = await response.Content.ReadAsStringAsync(timeoutCancel.Token);
+                throw new PromptEnhanceWriterException(ReadErrorBody(errorBody), status);
+            }
             await using Stream stream = await response.Content.ReadAsStreamAsync(timeoutCancel.Token);
             using StreamReader reader = new(stream);
             return await ReadReplyStream(reader, request.Kind == "ollama", onChunk, timeoutCancel.Token);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is null)
-        {
-            throw new SwarmReadableErrorException($"Prompt Enhance endpoint '{request.Url}' could not be reached: {ex.Message}");
-        }
         catch (HttpRequestException ex)
         {
-            throw new SwarmReadableErrorException($"The writer returned HTTP {(int)ex.StatusCode.Value}.");
+            throw new PromptEnhanceWriterException($"Writer connection failed: {ex.Message}", status);
+        }
+        catch (SwarmReadableErrorException ex) when (ex is not PromptEnhanceWriterException)
+        {
+            throw new PromptEnhanceWriterException(ex.Message, status);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw new PromptEnhanceWriterException("Writer request canceled.", status);
+        }
+        catch (OperationCanceledException) when (timeoutCancel.IsCancellationRequested)
+        {
+            throw new PromptEnhanceWriterException($"Writer not responding after {request.TimeoutSeconds} seconds.", status);
         }
         catch (OperationCanceledException)
         {
-            if (cancel.IsCancellationRequested)
-            {
-                throw;
-            }
-            throw new SwarmReadableErrorException($"Prompt Enhance endpoint '{request.Url}' timed out after {request.TimeoutSeconds} seconds.");
+            throw new PromptEnhanceWriterException("Writer connection failed: connection timed out.", status);
         }
         catch (IOException ex)
         {
-            throw new SwarmReadableErrorException($"Prompt Enhance endpoint '{request.Url}' connection failed: {ex.Message}");
+            throw new PromptEnhanceWriterException($"Writer connection failed: {ex.Message}", status);
+        }
+    }
+
+    /// <summary>Reads the diagnostic from a JSON error envelope or a plain-text HTTP error body.</summary>
+    internal static string ReadErrorBody(string body)
+    {
+        try
+        {
+            JToken error = JObject.Parse(body)["error"];
+            JToken message = error is JObject ? error["message"] : error;
+            if (message?.Type == JTokenType.String && !string.IsNullOrWhiteSpace(message.Value<string>()))
+            {
+                return message.Value<string>();
+            }
+            return "Writer reported an error without details.";
+        }
+        catch (JsonException)
+        {
+            return string.IsNullOrWhiteSpace(body) ? "Writer rejected the request." : body;
         }
     }
 
@@ -490,7 +526,7 @@ public static class PromptEnhanceClient
             JObject parsed = JObject.Parse(line);
             if (parsed.ContainsKey("error"))
             {
-                throw new SwarmReadableErrorException("The Ollama writer reported an error while streaming its reply.");
+                throw new SwarmReadableErrorException(ReadErrorBody(line));
             }
             JToken content = parsed["message"]?["content"];
             JToken doneFlag = parsed["done"];
@@ -525,10 +561,14 @@ public static class PromptEnhanceClient
         try
         {
             JObject parsed = JObject.Parse(data);
+            if (parsed.ContainsKey("error"))
+            {
+                throw new SwarmReadableErrorException(ReadErrorBody(data));
+            }
             JToken content = parsed["choices"]?[0]?["delta"]?["content"];
             return (content is null ? "" : $"{content}", false);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not SwarmReadableErrorException)
         {
             return ("", false);
         }

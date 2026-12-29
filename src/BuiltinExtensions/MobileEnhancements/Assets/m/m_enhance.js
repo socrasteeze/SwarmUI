@@ -575,6 +575,10 @@ class MEnhance {
         progress.setAttribute('role', 'progressbar');
         progress.setAttribute('aria-label', 'Prompt Enhance progress');
         content.appendChild(progress);
+        let passthrough = mUI.el('div', 'm-enhance-passthrough');
+        passthrough.setAttribute('role', 'alert');
+        passthrough.style.display = 'none';
+        content.appendChild(passthrough);
 
         // Mode, Profile and Strength share one row, three equal columns.
         let controls = mUI.el('div', 'm-enhance-controls');
@@ -636,9 +640,6 @@ class MEnhance {
         let conflict = mUI.el('div', 'm-enhance-conflict');
         conflict.style.display = 'none';
         content.appendChild(conflict);
-        let passthrough = mUI.el('div', 'm-enhance-passthrough');
-        passthrough.style.display = 'none';
-        content.appendChild(passthrough);
 
         let actions = mUI.el('div', 'm-enhance-actions');
         let applyBtn = mUI.el('button', 'm-enhance-apply m-enhance-apply-disabled', 'Apply');
@@ -750,35 +751,37 @@ class MEnhance {
     startRun(s, seed) {
         let model = this.effectiveModel();
         this.syncProfileOverride(model);
-        let run = this.run = { sheet: s, phase: 'Contacting writer', started: performance.now(), socket: null };
+        let run = this.run = { sheet: s, phase: 'Contacting writer', started: performance.now(), socket: null, writer: 'Writer' };
         s.content.setAttribute('aria-busy', 'true');
         s.progress.hidden = false;
         this.renderProgress(run);
         run.timer = setInterval(() => this.renderProgress(run), 1000);
         this.renderPill();
+        this.watchRun(run, 150000);
         let socket;
         try {
+            let endpoint = this.writerEndpointId();
+            let selected = this.writerEndpoints.find(writer => writer.id == endpoint) || this.writerEndpoints[0];
+            run.writer = selected?.label || selected?.model || run.writer;
             let payload = {
                 'prompt': this.currentPrompt(),
                 'model': model,
                 'exactbackendid': this.effectiveBackend(),
                 'profile_override': this.profileOverride,
-                'endpoint_override': this.writerEndpointId(),
+                'endpoint_override': endpoint,
                 'strength': this.strength,
                 'seed': seed,
                 ...this.videoRequestFields(),
                 ...this.enhanceRequestFields()
             };
-            socket = makeWSRequest('EnhancePrompt', payload, data => this.handleFrame(run, data), 0, (error, data) => {
-                if (!this.finishRun(run)) {
-                    return;
+            // An invalid session must settle this request instead of opening an untracked socket.
+            socket = makeWSRequest('EnhancePrompt', payload, data => this.handleFrame(run, data), Number.POSITIVE_INFINITY, (error, data) => {
+                let message = `${error?.get?.() || error}`;
+                let detail = data?.error_id == 'prompt_enhance_unavailable' || data?.writer_model ? message : `${run.writer}: ${message}`;
+                if (this.showFailure(run, detail)) {
+                    this.lastError = message;
+                    showError(message);
                 }
-                let text = `${error || ''}`;
-                s.passthrough.style.display = '';
-                s.passthrough.textContent = data?.error_id == 'prompt_enhance_unavailable' || text.startsWith('Prompt enhance:')
-                    ? text : `Not enhanced: ${text}`;
-                this.lastError = text;
-                showError(error);
             });
         }
         catch (e) {
@@ -789,20 +792,37 @@ class MEnhance {
             return;
         }
         if (!socket) {
-            this.finishRun(run);
-            s.status.textContent = 'Could not start Prompt Enhance. Try again.';
+            this.showFailure(run, `${run.writer}: Could not start Prompt Enhance.`);
             return;
         }
         run.socket = socket;
         socket.addEventListener('close', () => {
             run.socket = null;
-            if (this.finishRun(run)) {
-                let message = 'The Prompt Enhance connection closed with no result. Check the server logs.';
-                s.status.textContent = message;
+            let message = `${run.writer}: The Prompt Enhance connection closed before a result.`;
+            if (this.showFailure(run, message)) {
                 this.lastError = message;
                 showError(message);
             }
         });
+    }
+
+    /** Detects a lost connection even when the browser has not dispatched a close event. */
+    watchRun(run, delay) {
+        clearTimeout(run.watchdog);
+        run.watchdog = setTimeout(() => this.showFailure(run, `${run.writer}: Writer not responding.`), delay);
+    }
+
+    /** Settles the run and keeps the failure visible at the top of its sheet. */
+    showFailure(run, reason) {
+        if (!this.finishRun(run)) {
+            return false;
+        }
+        let s = run.sheet;
+        s.preview.value = '';
+        s.passthrough.textContent = `Not enhanced: ${reason}`;
+        s.passthrough.style.display = '';
+        this.setApplyEnabled(false);
+        return true;
     }
 
     /** Updates the elapsed time and current writer phase while the run owns the sheet. */
@@ -820,6 +840,7 @@ class MEnhance {
         }
         this.run = null;
         clearInterval(run.timer);
+        clearTimeout(run.watchdog);
         run.sheet.status.textContent = '';
         run.sheet.progress.hidden = true;
         run.sheet.content.removeAttribute('aria-busy');
@@ -888,11 +909,17 @@ class MEnhance {
 
     /** Displays stream frames from the active request. */
     handleFrame(run, data) {
-        if (this.run != run || !data || data.heartbeat == true) {
+        if (this.run != run || !data) {
+            return;
+        }
+        // The server sends a heartbeat every ten seconds during a cold load.
+        this.watchRun(run, 35000);
+        if (data.heartbeat == true) {
             return;
         }
         let s = run.sheet;
         if (data.status == 'running') {
+            run.writer = data.writer_label || data.writer_model || run.writer;
             if (run.phase == 'Contacting writer') {
                 run.phase = 'Waiting for first token';
                 this.renderProgress(run);
@@ -908,14 +935,12 @@ class MEnhance {
             return;
         }
         if (data.result != null) {
-            this.finishRun(run);
             data.result = this.unwrapEnhanceResult(data.result);
             if ((data.result + '').trim() == '') {
-                s.passthrough.style.display = '';
-                s.passthrough.textContent = 'Not enhanced: The writer returned an empty reply';
-                this.setApplyEnabled(false);
+                this.showFailure(run, `${data.writer_model || run.writer} returned an empty reply.`);
                 return;
             }
+            this.finishRun(run);
             this.lastResult = data;
             s.preview.value = data.result;
             if (data.notes) {
@@ -947,10 +972,7 @@ class MEnhance {
             return;
         }
         if (data.passthrough != null) {
-            this.finishRun(run);
-            s.passthrough.style.display = '';
-            s.passthrough.textContent = `Not enhanced: ${data.reason}`;
-            this.setApplyEnabled(false);
+            this.showFailure(run, data.reason);
         }
     }
 

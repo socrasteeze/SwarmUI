@@ -1627,21 +1627,15 @@ details[open] > summary > .m-caret,
     font-size: var(--m-caption);
     white-space: pre-wrap;
 }
-.m-enhance-conflict {
+.m-enhance-conflict,
+.m-enhance-passthrough {
     color: var(--m-on-image);
     background: var(--m-danger);
     border-radius: var(--m-radius);
     padding: var(--m-gap);
     font-size: var(--m-body-size);
     white-space: pre-wrap;
-}
-.m-enhance-passthrough {
-    color: var(--text-soft);
-    background: var(--background-panel);
-    border: 1px dashed var(--border-color);
-    border-radius: var(--m-radius);
-    padding: var(--m-gap);
-    font-size: var(--m-body-size);
+    overflow-wrap: anywhere;
 }
 .m-enhance-actions {
     display: grid;

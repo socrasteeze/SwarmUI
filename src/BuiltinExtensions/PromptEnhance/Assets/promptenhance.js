@@ -47,13 +47,10 @@ class PromptEnhanceHelperClass {
         this.applyEnabled = false;
         /** The most recent terminal 'result' frame from the server, or null. */
         this.lastResult = null;
-        /** The in-flight WebSocket, or null. */
-        this.socket = null;
+        /** Cancels the current review request when the panel closes. */
+        this.cancelRequest = null;
         /** True while a request is in flight. */
         this.running = false;
-        /** True once the in-flight request has reached a terminal frame (or been deliberately closed), so
-         * the socket's 'close' listener can tell a normal finish apart from a dropped connection. */
-        this.settled = false;
         /** Pending debounce timer id for refreshStatus(), or null. */
         this.statusTimer = null;
         /** Timestamp (ms) of the last refreshStatus() call actually made, for the one-call-per-second debounce. */
@@ -355,6 +352,7 @@ class PromptEnhanceHelperClass {
         panel.innerHTML = `
             <div class="prompt-enhance-panel-inner">
                 <div class="prompt-enhance-status"></div>
+                <div class="prompt-enhance-passthrough" role="alert" style="display:none"></div>
                 <div class="prompt-enhance-profile-row">
                     <label class="prompt-enhance-profile-label translate">Mode</label>
                     <select class="auto-dropdown prompt-enhance-write-select"></select>
@@ -378,7 +376,6 @@ class PromptEnhanceHelperClass {
                 <textarea class="prompt-enhance-preview" rows="6" readonly></textarea>
                 <div class="prompt-enhance-notes" style="display:none"></div>
                 <div class="prompt-enhance-conflict" style="display:none"></div>
-                <div class="prompt-enhance-passthrough" style="display:none"></div>
                 <div class="prompt-enhance-buttons">
                     <span class="basic-button prompt-enhance-apply prompt-enhance-disabled translate">Apply</span>
                     <span class="basic-button prompt-enhance-reroll translate" title="Write it again with a new seed">Reroll</span>
@@ -648,12 +645,8 @@ class PromptEnhanceHelperClass {
     /** Hides the panel and closes any in-flight socket. */
     close() {
         this.panel.classList.remove('prompt-enhance-panel-open');
-        if (this.socket && this.running) {
-            // Set before close() so the 'close' listener registered in open() does not mistake this
-            // deliberate mid-stream close for a dropped connection and raise a spurious error.
-            this.settled = true;
-            this.socket.close();
-        }
+        this.cancelRequest?.();
+        this.cancelRequest = null;
         this.running = false;
         this.setEnhanceBusy(false);
     }
@@ -668,6 +661,8 @@ class PromptEnhanceHelperClass {
 
     /** Renders the fail-open marker for a 'passthrough' terminal frame. No Apply; closes on acknowledgement. */
     showPassthrough(reason) {
+        this.setStatus('');
+        this.previewArea.value = '';
         this.passthroughBlock.style.display = '';
         let text = `${reason || ''}`;
         if (text.indexOf('Prompt enhance:') != 0) {
@@ -743,7 +738,7 @@ class PromptEnhanceHelperClass {
             data.result = this.unwrapEnhanceResult(data.result);
             if (data.result.trim() == '') {
                 // An empty result is not a success - never enable Apply on it, treat it like passthrough.
-                this.showPassthrough('The writer returned an empty reply');
+                this.showPassthrough(`${data.writer_model || 'Writer'} returned an empty reply.`);
                 return;
             }
             this.lastResult = data;
@@ -782,6 +777,70 @@ class PromptEnhanceHelperClass {
         }
     }
 
+    /** Owns one Enhance socket and settles it on a terminal frame, failure or deliberate close. */
+    requestEnhancement(prompt, model, seed, onFrame, onFailure) {
+        let writer = 'Writer';
+        let socket;
+        let finished = false;
+        let timer;
+        let finish = () => {
+            finished = true;
+            clearTimeout(timer);
+            socket?.close();
+        };
+        let fail = (reason, data) => {
+            if (!finished) {
+                finish();
+                let message = reason?.get?.() || reason;
+                onFailure(data?.error_id == 'prompt_enhance_unavailable' || data?.writer_model ? message : `${writer}: ${message}`, data);
+            }
+        };
+        let watch = delay => {
+            clearTimeout(timer);
+            timer = setTimeout(() => fail('Writer not responding.'), delay);
+        };
+        watch(150000);
+        try {
+            let endpoint = this.writerEndpointId();
+            let selected = this.writerEndpoints?.find(writer => writer.id == endpoint) || this.writerEndpoints?.[0];
+            writer = selected?.label || selected?.model || writer;
+            let payload = { 'prompt': prompt, 'model': model, 'exactbackendid': this.effectiveBackend(), 'profile_override': this.profileOverride, 'endpoint_override': endpoint, 'strength': this.strength, 'seed': seed, ...this.videoRequestFields(), ...this.enhanceRequestFields() };
+            // An invalid session must settle this request instead of opening an untracked socket.
+            socket = makeWSRequest('EnhancePrompt', payload, data => {
+                if (finished) {
+                    return;
+                }
+                if (data.status == 'running') {
+                    writer = data.writer_label || data.writer_model || writer;
+                }
+                if (data.result != null || data.conflict != null || data.needs_input != null || data.passthrough != null) {
+                    finish();
+                }
+                else {
+                    watch(35000); // The server sends a heartbeat every ten seconds during a cold load.
+                }
+                onFrame(data);
+            }, Number.POSITIVE_INFINITY, fail);
+        }
+        catch {
+            fail('Could not start Prompt Enhance.');
+        }
+        if (finished) {
+            socket?.close();
+        }
+        else if (socket) {
+            socket.addEventListener('close', () => fail('The Prompt Enhance connection closed before a result.'));
+        }
+        else {
+            fail('Could not start Prompt Enhance.');
+        }
+        return () => {
+            if (!finished) {
+                finish();
+            }
+        };
+    }
+
     /** Opens the panel and starts an EnhancePrompt request for the current prompt box and selected model.
      * A non-zero seed is a reroll. */
     open(seed = 0) {
@@ -796,33 +855,11 @@ class PromptEnhanceHelperClass {
         this.running = true;
         this.setEnhanceBusy(true);
         this.setStatus('Enhancing...');
-        this.settled = false;
-        this.socket = makeWSRequest('EnhancePrompt', { 'prompt': prompt, 'model': model, 'exactbackendid': this.effectiveBackend(), 'profile_override': this.profileOverride, 'endpoint_override': this.writerEndpointId(), 'strength': this.strength, 'seed': seed, ...this.videoRequestFields(), ...this.enhanceRequestFields() }, data => {
-            if (data.result != null || data.conflict != null || data.needs_input != null || data.passthrough != null) {
-                this.settled = true;
-            }
-            this.handleFrame(data);
-        }, 0, (error, data) => {
-            this.settled = true;
+        this.cancelRequest = this.requestEnhancement(prompt, model, seed, data => this.handleFrame(data), error => {
             this.running = false;
             this.setEnhanceBusy(false);
-            if (data && data.error_id == 'prompt_enhance_unavailable') {
-                this.showConflict(error, false);
-                return;
-            }
             this.showPassthrough(error);
-            showError(error);
         });
-        if (this.socket) {
-            this.socket.addEventListener('close', () => {
-                if (!this.settled) {
-                    this.settled = true;
-                    this.running = false;
-                    this.setEnhanceBusy(false);
-                    showError('The Prompt Enhance connection closed with no result. Check the server logs.');
-                }
-            });
-        }
     }
 
     /** Applies the last result: writes the prompt box, then records provenance in the hidden T2I param. */
@@ -1341,16 +1378,18 @@ class PromptEnhanceHelperClass {
         this.autoRunning = true;
         this.setEnhanceBusy(true);
         this.setGenerateButtonBusy(true);
-        let failOpen = reason => {
+        let showFailure = (reason, generate = true) => {
             this.autoRunning = false;
             this.setEnhanceBusy(false);
             this.setGenerateButtonBusy(false);
             this.resetPanel();
             this.showPanel();
             this.showPassthrough(reason);
-            this.dispatchGenerateClick(altKey);
+            if (generate) {
+                this.dispatchGenerateClick(altKey);
+            }
         };
-        let socket = makeWSRequest('EnhancePrompt', { 'prompt': prompt, 'model': model, 'exactbackendid': this.effectiveBackend(), 'profile_override': this.profileOverride, 'endpoint_override': this.writerEndpointId(), 'strength': this.strength, ...this.videoRequestFields(), ...this.enhanceRequestFields() }, data => {
+        this.requestEnhancement(prompt, model, 0, data => {
             if (data.status != null || data.chunk != null) {
                 return;
             }
@@ -1358,7 +1397,7 @@ class PromptEnhanceHelperClass {
                 data.result = this.unwrapEnhanceResult(data.result);
                 if (data.result.trim() == '') {
                     // An empty result is not a success - fail open exactly like a passthrough.
-                    failOpen('The writer returned an empty reply');
+                    showFailure(`${data.writer_model || 'Writer'} returned an empty reply.`);
                     return;
                 }
                 this.autoRunning = false;
@@ -1378,23 +1417,11 @@ class PromptEnhanceHelperClass {
                 return;
             }
             if (data.passthrough != null) {
-                failOpen(data.reason);
+                showFailure(data.reason);
             }
-        }, 0, (error, data) => {
-            if (data && data.error_id == 'prompt_enhance_unavailable') {
-                this.autoRunning = false;
-                this.setEnhanceBusy(false);
-                this.setGenerateButtonBusy(false);
-                this.resetPanel();
-                this.showPanel();
-                this.showConflict(error, false);
-                return;
-            }
-            failOpen(`${error}`);
+        }, (error, data) => {
+            showFailure(error, data?.error_id != 'prompt_enhance_unavailable' && data?.error_id != 'prompt_enhance_cancelled');
         });
-        if (!socket) {
-            failOpen('Failed to open the Prompt Enhance connection.');
-        }
     }
 
     /** Shows/clears the 'Enhancing...' state on the generate button while an auto-enhance request runs, so

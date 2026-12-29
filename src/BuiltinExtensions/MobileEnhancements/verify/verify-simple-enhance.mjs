@@ -448,7 +448,7 @@ const race = await page.evaluate(() => {
     let cleared = !errorText();
     socket.dispatchEvent(new Event('close'));
     let closed = !mEnhance.run && mEnhance.sheet.progress.hidden && !mEnhance.pillEl.disabled
-        && errorText().includes('closed with no result');
+        && errorText().includes('closed before a result');
     showError('unrelated error');
     mEnhance.open();
     let preserved = errorText() == 'unrelated error';
@@ -465,6 +465,44 @@ check('backdrop and grip dismiss immediately and ignore late socket events', rac
 check('active error and unexpected close both clear the loader', race.error && race.closed, JSON.stringify(race));
 check('retry clears only the previous Enhance error in the header', race.cleared && race.preserved);
 check('needs input shows a conflict and clears the loader', race.needsInput);
+
+const writerFailure = await page.evaluate(() => {
+    mEnhance.open();
+    let sheet = mEnhance.sheet;
+    let socket = window.__enhanceCalls.at(-1);
+    let original = mCreate.promptBox.value;
+    socket.frame({ chunk: 'partial reply' });
+    socket.frame({ passthrough: true, reason: 'Example Writer (HTTP 500): runner exited. Try Another Writer.' });
+    let alert = sheet.passthrough;
+    return !mEnhance.run && !mEnhance.applyEnabled && sheet.progress.hidden && !sheet.preview.value
+        && mCreate.promptBox.value == original && alert.getAttribute('role') == 'alert'
+        && alert.textContent.includes('Example Writer (HTTP 500): runner exited. Try Another Writer.')
+        && alert.getBoundingClientRect().bottom < sheet.profileSelect.getBoundingClientRect().top;
+});
+check('a writer failure shows a named HTTP error above the controls and keeps the prompt', writerFailure);
+
+const writerTimeout = await page.evaluate(() => {
+    mEnhance.open();
+    let sheet = mEnhance.sheet;
+    let socket = window.__enhanceCalls.at(-1);
+    let expire;
+    let original = window.setTimeout;
+    window.setTimeout = (callback, delay) => {
+        if (delay == 35000) {
+            expire = callback;
+            return;
+        }
+        return original(callback, delay);
+    };
+    socket.frame({ status: 'running', writer_label: 'Example Writer' });
+    socket.frame({ heartbeat: true });
+    window.setTimeout = original;
+    expire();
+    socket.frame({ result: 'late reply' });
+    return !mEnhance.run && sheet.progress.hidden && !sheet.preview.value
+        && sheet.passthrough.textContent.includes('Example Writer: Writer not responding.');
+});
+check('lost heartbeats stop progress and show an error even without a close event', writerTimeout);
 
 await browser.close();
 
