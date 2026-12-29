@@ -1649,7 +1649,7 @@ details[open] > summary > .m-caret,
     gap: var(--m-gap);
 }
 @media (max-width: 480px) {
-    .m-enhance-actions {
+    .m-enhance-actions, .m-enhance-controls {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
