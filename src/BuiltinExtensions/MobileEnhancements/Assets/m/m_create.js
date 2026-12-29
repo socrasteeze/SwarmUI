@@ -815,12 +815,12 @@ class MCreate {
     /** How long a press on Generate is held before the grid sheet opens, in milliseconds. */
     static GridHoldMs = 600;
 
-    /** Locks both buttons until this action settles or the safety timer expires. */
-    beginAction(stopping = false, onTimeout = null) {
+    /** Locks both buttons until this action settles or its safety timer expires. Prompt Enhance owns its timeout. */
+    beginAction(stopping = false, onTimeout = null, enhancing = false) {
         if (this.actionLock) {
             return null;
         }
-        let action = { stopping };
+        let action = { stopping, enhancing };
         action.finish = () => {
             if (this.actionLock != action) {
                 return;
@@ -829,7 +829,7 @@ class MCreate {
             this.actionLock = null;
             this.updateActionButtons();
         };
-        let timer = setTimeout(() => {
+        let timer = enhancing ? null : setTimeout(() => {
             action.finish();
             onTimeout?.();
         }, 12000);
@@ -937,14 +937,34 @@ class MCreate {
         this.genButton.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
-    /** Fires one generation batch. Stays on this tab - the preview is right here.
-     * For FL2VA same-frame presets, m_frame_prep.js scales Start/End to shortest-768 / *32 without padding
-     * before the request is built so the phone does not have to pre-size frames by hand. */
+    /** Enhances a typed idea for a -A preset before handing it to the batch or grid. */
     doGenerate() {
         if (this.actionLock) {
             return;
         }
         this.flushPromptSave();
+        let prompt = this.promptBox?.value || '';
+        if (prompt.trim() && mState.activePresets.some(title => title.toLowerCase().endsWith('-a')) && prompt != mEnhance.appliedEnhancedText) {
+            if (mEnhance.run) {
+                return;
+            }
+            let action = this.beginAction(false, null, true);
+            this.renderGenTarget();
+            mEnhance.startRun(null, 0, result => {
+                action.finish();
+                this.renderGenTarget();
+                if (result) {
+                    mEnhance.applyResult(result);
+                    this.generateBatchOrGrid();
+                }
+            });
+            return;
+        }
+        this.generateBatchOrGrid();
+    }
+
+    /** Runs the saved grid or sends one batch after preparing any FL2VA frames. */
+    generateBatchOrGrid() {
         if (typeof mGrid != 'undefined' && mGrid.isOn()) {
             mUI.clearError();
             mAutoComplete.hide();
@@ -1070,7 +1090,7 @@ class MCreate {
         this.genTargetLabel.textContent = grid ? `Grid ${name}` : name;
         this.genTargetButton.title = `Generating on ${name}`;
         // The count is on the button because a tap now starts every image in the grid.
-        this.genButton.textContent = !grid ? 'Generate'
+        this.genButton.textContent = this.actionLock?.enhancing ? 'Enhancing...' : !grid ? 'Generate'
             : mGrid.isReady() ? `Run Grid (${mGrid.totalImages()})` : 'Set Up Grid';
         let down = target.kind != 'auto' && mState.backendTargets.length > 0 && !mState.findBackendTarget(target);
         this.genTargetButton.classList.toggle('m-gen-target-down', down);

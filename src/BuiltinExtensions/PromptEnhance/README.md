@@ -191,11 +191,15 @@ It persists
 per user the same way `interrogate.js` persists its own preferences (a prefixed `localStorage` key, read on
 load and written on change - see `PromptEnhanceHelperClass.pref`/`setPref`).
 
-- **Off** - no enhancement at all. The Enhance Prompt entry is hidden (the mode control itself stays visible, so
-  switching back is always possible) and every generate path is completely untouched.
-- **Review** - the default, and exactly the behavior described above: the button opens the panel, the user
-  reviews the rewrite, and Apply writes the prompt. Generate is never touched.
+- **Off** - the Enhance Prompt entry is hidden. The mode control stays visible.
+- **Review** - the default. The button opens the panel for review, and Apply writes the prompt.
 - **Auto** - generate enhances silently first. The button still works for manual review at any time.
+
+In Classic and `/simple`, an active preset whose title ends in `-A` (case-insensitive) makes Generate
+enhance the prompt once per tap. This applies in every Classic mode and also when the `/simple` Generate
+button runs a grid. Empty prompts and already-applied rewrites skip the writer. Generate applies a successful
+rewrite and records provenance. If the writer fails or no profile resolves, the client shows the reason and
+blocks generation.
 
 **Auto mode's mechanism.** `alt_generate_button` is the one element every generate path clicks through -
 the main `generate_button` (`onclick="getRequiredElementById('alt_generate_button').click()"`), the
@@ -204,8 +208,8 @@ Ctrl+Enter handler in `currentimagehandler.js`, and the Enter-in-prompt-box hand
 Capture-phase listeners always run before an element's own bubble/target-phase listeners (its `onclick=`
 attribute included), *regardless of which was registered first* - verified directly against a live browser
 before relying on it, since this extension's script loads after `GenerateTab.cshtml`'s markup has already
-set the button's `onclick` attribute. When mode is `auto` and a profile resolves (`buttonEnabled`) and the
-current prompt is not already the applied-enhanced text, the interceptor calls `stopPropagation()` and
+set the button's `onclick` attribute. For a `-A` preset, or when mode is `auto` and a profile resolves
+(`buttonEnabled`), the interceptor checks the prompt, calls `stopPropagation()` and
 `preventDefault()`, then runs one `EnhancePrompt` request:
 
 - On `result`: writes the prompt box and records provenance (the same `applyResult` step manual Apply uses),
@@ -213,8 +217,8 @@ current prompt is not already the applied-enhanced text, the interceptor calls `
   (`this.reentryGuard`). The interceptor's first line is `if (this.reentryGuard) { return; }`, so that one
   synthetic click passes straight through to the real generate handler instead of being intercepted again.
 - A conflict, request for input, or unavailable writer stops the pending generation and shows the reason.
-- A passthrough, other transport error, or empty result shows the "Not enhanced" marker and generates
-  with the original prompt.
+- A passthrough, other transport error, or empty result shows the "Not enhanced" marker. Regular Auto can
+  generate with the original prompt. A `-A` preset blocks generation.
 - The generate button shows a brief "Enhancing..." busy state for the duration (cold start on the writer
   host is roughly 7-8 seconds), restored to its original text once the request settles.
 

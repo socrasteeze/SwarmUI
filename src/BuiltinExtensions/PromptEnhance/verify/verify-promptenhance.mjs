@@ -680,6 +680,59 @@ function check(name, pass, detail) {
 }
 
 // ====================================================================================================
+// A -A preset overrides the Classic mode and requires a successful rewrite.
+{
+    let provenance = makeFakeElement();
+    document = { getElementById: () => provenance };
+    let calls = [];
+    makeWSRequest = (route, payload, frame, depth, error) => {
+        calls.push({ payload, frame, error });
+        return new EventTargetWithClose();
+    };
+    currentPresets = [{ title: 'fixtures/example-A', param_map: { model: 'example.safetensors' } }];
+    let host = buildAutoEnhanceHost({ mode: 'off', buttonEnabled: false });
+    host.promptBox.value = 'a blue kite';
+    host.onGenerateClick(makeFakeClickEvent(false));
+    let extra = makeFakeClickEvent(false);
+    host.onGenerateClick(extra);
+    check('-A overrides Off and awaits one request for the preset model', calls.length == 1
+        && calls[0].payload.prompt == 'a blue kite' && calls[0].payload.model == 'example.safetensors'
+        && host.generateButton.innerText == 'Enhancing...' && extra.preventedCount == 1);
+    calls[0].frame({ result: '{"positive_prompt":"A blue kite over dunes."}', original: 'a blue kite' });
+    host.onGenerateClick(makeFakeClickEvent(false));
+    host.promptBox.value = ' ';
+    host.onGenerateClick(makeFakeClickEvent(false));
+    check('-A applies the result and provenance before generating, and skips applied or empty prompts',
+        calls.length == 1 && host.generateButton.dispatched.length == 1
+        && host.appliedEnhancedText == 'A blue kite over dunes.' && JSON.parse(provenance.value).original == 'a blue kite');
+
+    currentPresets = [{ title: 'fixtures\\example-a', param_map: {} }];
+    for (let [name, reply, reason] of [
+        ['writer crash', call => call.frame({ passthrough: true, reason: 'Example Writer: runner exited' }), 'Example Writer: runner exited'],
+        ['no profile', call => call.frame({ passthrough: true, reason: 'No writer profile for this model' }), 'No writer profile'],
+        ['empty result', call => call.frame({ result: ' ', writer_model: 'Example Writer' }), 'Example Writer returned an empty reply'],
+        ['transport error', call => call.error('Connection lost'), 'Writer: Connection lost'],
+        ['unavailable', call => call.error('Example Writer: offline', { error_id: 'prompt_enhance_unavailable' }), 'Example Writer: offline'],
+        ['cancelled', call => call.error('Example Writer: cancelled', { error_id: 'prompt_enhance_cancelled', writer_model: 'fixture' }), 'Example Writer: cancelled']
+    ]) {
+        let failedHost = buildAutoEnhanceHost({ mode: 'review' });
+        failedHost.promptBox.value = 'raw idea';
+        failedHost.onGenerateClick(makeFakeClickEvent(false));
+        reply(calls.at(-1));
+        check(`-A overrides Review and blocks generation on ${name}`, !failedHost.autoRunning
+            && failedHost.generateButton.dispatched.length == 0 && failedHost.promptBox.value == 'raw idea'
+            && failedHost.passthroughBlock.innerText.includes(reason));
+    }
+    currentPresets = [{ title: 'fixtures-A/example', param_map: {} }];
+    let plainHost = buildAutoEnhanceHost({ mode: 'review' });
+    plainHost.promptBox.value = 'raw idea';
+    let plainClick = makeFakeClickEvent(false);
+    plainHost.onGenerateClick(plainClick);
+    check('a suffix on a preset folder leaves Review alone', plainClick.preventedCount == 0);
+    currentPresets = null;
+    document = { getElementById: () => null };
+}
+
 // Part 11: the profile-override dropdown enables the button when automatic resolution returned null
 // ====================================================================================================
 {

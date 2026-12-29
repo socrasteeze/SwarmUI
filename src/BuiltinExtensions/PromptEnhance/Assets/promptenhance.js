@@ -12,7 +12,7 @@
  * instead of the viewport. PromptTabCompleteClass's popover in prompttools.js documents the same trap and
  * roots at document.body for the same reason.
  *
- * A tri-state mode control ('off'/'review'/'auto') sits beside the button. In 'auto' mode, a single
+ * A tri-state mode control ('off'/'review'/'auto') sits beside the button. In 'auto' mode or with a -A preset, a single
  * capture-phase click listener on 'alt_generate_button' - the one element every generate path clicks through
  * ('generate_button', Ctrl+Enter, Enter-in-prompt-box, tool overrides) - intercepts the click, runs one
  * EnhancePrompt request, applies the result, then re-dispatches the click under a re-entry guard so the
@@ -876,8 +876,8 @@ class PromptEnhanceHelperClass {
      * clear-on-edit listener, and remembers the applied text so a later generate click is never re-enhanced
      * against its own output. */
     applyResult(data) {
-        let promptText = this.unwrapEnhanceResult(data.result);
-        this.promptBox.value = promptText;
+        this.promptBox.value = this.unwrapEnhanceResult(data.result);
+        let promptText = this.promptBox.value;
         triggerChangeFor(this.promptBox);
         this.recordProvenance({
             'original': data.original,
@@ -1340,9 +1340,8 @@ class PromptEnhanceHelperClass {
     /** Capture-phase interceptor on 'alt_generate_button' - the single funnel every generate path clicks
      * through ('generate_button', Ctrl+Enter, Enter-in-prompt-box, and the tool-override buttons all call
      * '.click()' on this same element). Runs at most once per real user click; the re-entry guard lets this
-     * feature's own re-dispatched click pass straight through instead of looping back into itself. Only
-     * 'auto' mode with a resolved profile and a prompt that is not already the applied-enhanced text
-     * intercepts anything - 'off' and 'review' leave every generate click completely untouched. */
+     * feature's own re-dispatched click pass straight through instead of looping back into itself.
+     * A preset ending in -A requires enhancement even when the status check found no profile. */
     onGenerateClick(e) {
         if (this.reentryGuard) {
             return;
@@ -1354,7 +1353,9 @@ class PromptEnhanceHelperClass {
             e.preventDefault();
             return;
         }
-        if (this.mode != 'auto' || !this.buttonEnabled) {
+        let presetAuto = typeof currentPresets != 'undefined'
+            && currentPresets?.some(preset => preset.title?.toLowerCase().endsWith('-a'));
+        if (!presetAuto && (this.mode != 'auto' || !this.buttonEnabled)) {
             return;
         }
         let prompt = this.promptBox.value;
@@ -1363,16 +1364,16 @@ class PromptEnhanceHelperClass {
         }
         e.stopPropagation();
         e.preventDefault();
-        this.runAutoEnhance(prompt, e.altKey);
+        this.runAutoEnhance(prompt, e.altKey, presetAuto);
     }
 
     /** Runs one EnhancePrompt request ahead of generating, for the 'auto' mode interceptor above.
      * <p>On a successful result: applies it (prompt box + provenance, same as manual Apply) and re-dispatches
      * the generate click. On conflict/needs_input: shows the existing red block and does not generate at
-     * all. On passthrough/error/an empty result: shows the existing 'Not enhanced' marker and generates
-     * anyway with the original, un-enhanced prompt (fail open).</p>
+     * all. On writer failure: shows the existing 'Not enhanced' marker. A -A preset blocks generation
+     * even in cases where regular Auto would use the original prompt.</p>
      */
-    runAutoEnhance(prompt, altKey) {
+    runAutoEnhance(prompt, altKey, presetAuto) {
         let model = this.effectiveModel();
         this.syncProfileOverride(model);
         this.autoRunning = true;
@@ -1385,7 +1386,7 @@ class PromptEnhanceHelperClass {
             this.resetPanel();
             this.showPanel();
             this.showPassthrough(reason);
-            if (generate) {
+            if (generate && !presetAuto) {
                 this.dispatchGenerateClick(altKey);
             }
         };
@@ -1396,7 +1397,6 @@ class PromptEnhanceHelperClass {
             if (data.result != null) {
                 data.result = this.unwrapEnhanceResult(data.result);
                 if (data.result.trim() == '') {
-                    // An empty result is not a success - fail open exactly like a passthrough.
                     showFailure(`${data.writer_model || 'Writer'} returned an empty reply.`);
                     return;
                 }

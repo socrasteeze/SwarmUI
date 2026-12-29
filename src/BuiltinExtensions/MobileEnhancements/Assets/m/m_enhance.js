@@ -747,15 +747,17 @@ class MEnhance {
         this.startRun(s, seed);
     }
 
-    /** Sends one request for the current sheet settings. */
-    startRun(s, seed) {
+    /** Sends one request for review or, without a sheet, ahead of Generate. */
+    startRun(s, seed, onComplete = null) {
         let model = this.effectiveModel();
         this.syncProfileOverride(model);
-        let run = this.run = { sheet: s, phase: 'Contacting writer', started: performance.now(), socket: null, writer: 'Writer' };
-        s.content.setAttribute('aria-busy', 'true');
-        s.progress.hidden = false;
-        this.renderProgress(run);
-        run.timer = setInterval(() => this.renderProgress(run), 1000);
+        let run = this.run = { sheet: s, onComplete, phase: 'Contacting writer', started: performance.now(), socket: null, writer: 'Writer' };
+        if (s) {
+            s.content.setAttribute('aria-busy', 'true');
+            s.progress.hidden = false;
+            this.renderProgress(run);
+            run.timer = setInterval(() => this.renderProgress(run), 1000);
+        }
         this.renderPill();
         this.watchRun(run, 150000);
         let socket;
@@ -778,7 +780,7 @@ class MEnhance {
             socket = makeWSRequest('EnhancePrompt', payload, data => this.handleFrame(run, data), Number.POSITIVE_INFINITY, (error, data) => {
                 let message = `${error?.get?.() || error}`;
                 let detail = data?.error_id == 'prompt_enhance_unavailable' || data?.writer_model ? message : `${run.writer}: ${message}`;
-                if (this.showFailure(run, detail)) {
+                if (this.showFailure(run, detail) && s) {
                     this.lastError = message;
                     showError(message);
                 }
@@ -799,7 +801,7 @@ class MEnhance {
         socket.addEventListener('close', () => {
             run.socket = null;
             let message = `${run.writer}: The Prompt Enhance connection closed before a result.`;
-            if (this.showFailure(run, message)) {
+            if (this.showFailure(run, message) && s) {
                 this.lastError = message;
                 showError(message);
             }
@@ -812,12 +814,17 @@ class MEnhance {
         run.watchdog = setTimeout(() => this.showFailure(run, `${run.writer}: Writer not responding.`), delay);
     }
 
-    /** Settles the run and keeps the failure visible at the top of its sheet. */
+    /** Settles the run and shows the failure in the sheet or the header. */
     showFailure(run, reason) {
         if (!this.finishRun(run)) {
             return false;
         }
         let s = run.sheet;
+        if (!s) {
+            this.lastError = `Not enhanced: ${reason}`;
+            mUI.error(this.lastError);
+            return true;
+        }
         s.preview.value = '';
         s.passthrough.textContent = `Not enhanced: ${reason}`;
         s.passthrough.style.display = '';
@@ -827,25 +834,28 @@ class MEnhance {
 
     /** Updates the elapsed time and current writer phase while the run owns the sheet. */
     renderProgress(run) {
-        if (this.run == run) {
+        if (this.run == run && run.sheet) {
             let seconds = Math.floor((performance.now() - run.started) / 1000);
             run.sheet.status.textContent = `${run.phase} · ${seconds}s`;
         }
     }
 
-    /** Invalidates the current run before closing its socket so late events cannot update the sheet. */
-    finishRun(run) {
+    /** Invalidates the current run before closing its socket and settling the pending Generate, if any. */
+    finishRun(run, result = null) {
         if (!run || this.run != run) {
             return false;
         }
         this.run = null;
         clearInterval(run.timer);
         clearTimeout(run.watchdog);
-        run.sheet.status.textContent = '';
-        run.sheet.progress.hidden = true;
-        run.sheet.content.removeAttribute('aria-busy');
+        if (run.sheet) {
+            run.sheet.status.textContent = '';
+            run.sheet.progress.hidden = true;
+            run.sheet.content.removeAttribute('aria-busy');
+        }
         this.renderPill();
         run.socket?.close();
+        run.onComplete?.(result);
         return true;
     }
 
@@ -931,13 +941,19 @@ class MEnhance {
                 run.phase = 'Writing';
                 this.renderProgress(run);
             }
-            s.preview.value += data.chunk;
+            if (s) {
+                s.preview.value += data.chunk;
+            }
             return;
         }
         if (data.result != null) {
             data.result = this.unwrapEnhanceResult(data.result);
             if ((data.result + '').trim() == '') {
                 this.showFailure(run, `${data.writer_model || run.writer} returned an empty reply.`);
+                return;
+            }
+            if (!s) {
+                this.finishRun(run, data);
                 return;
             }
             this.finishRun(run);
@@ -953,6 +969,10 @@ class MEnhance {
             }
             s.status.textContent = `${data.profile} \u00B7 ${data.writer_model} \u00B7 ${data.endpoint}${data.cached ? ' (cached)' : ''}`;
             this.setApplyEnabled(true);
+            return;
+        }
+        if (!s && (data.conflict != null || data.needs_input != null)) {
+            this.showFailure(run, `${run.writer}: ${data.conflict ?? data.needs_input}`);
             return;
         }
         if (data.conflict != null) {
@@ -978,13 +998,14 @@ class MEnhance {
 
     applyResult(data) {
         let promptText = this.unwrapEnhanceResult(data.result);
-        mState.params['prompt'] = promptText;
         if (typeof mCreate != 'undefined' && mCreate.promptBox) {
             mCreate.promptBox.value = promptText;
+            promptText = mCreate.promptBox.value;
             if (typeof mCreate.autoGrow == 'function') {
                 mCreate.autoGrow(mCreate.promptBox);
             }
         }
+        mState.params['prompt'] = promptText;
         mState.save();
         this.recordProvenance({
             'original': data.original,

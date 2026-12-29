@@ -504,6 +504,84 @@ const writerTimeout = await page.evaluate(() => {
 });
 check('lost heartbeats stop progress and show an error even without a close event', writerTimeout);
 
+const auto = await page.evaluate(() => {
+    mEnhance.sheet.close();
+    window.__enhanceCalls.length = 0;
+    let batches = [], grids = [];
+    mGen.generate = (input, done) => { batches.push(input); done(); };
+    mGen.runGrid = (input, axes, options, done) => { grids.push(input); done(); };
+    let tap = () => {
+        for (let event of ['pointerdown', 'pointerup']) {
+            mCreate.genButton.dispatchEvent(new PointerEvent(event, { button: 0, pointerId: 1 }));
+        }
+    };
+    let type = text => {
+        mCreate.promptBox.value = text;
+        mCreate.promptBox.dispatchEvent(new Event('input'));
+    };
+    let reply = (text, original) => ({ result: JSON.stringify({ positive_prompt: text }), original });
+    let title = 'fixtures/example-A';
+    mState.presets = [{ title, param_map: { model: 'example.safetensors' } }];
+    mState.activePresets = [title];
+    mState.params.images = '3';
+    type('a blue kite');
+    tap();
+    tap();
+    let socket = window.__enhanceCalls.at(-1);
+    let busy = window.__enhanceCalls.length == 1 && !batches.length && !mEnhance.sheet
+        && mCreate.genButton.disabled && mCreate.genButton.textContent == 'Enhancing...'
+        && socket.payload.prompt == 'a blue kite' && socket.payload.model == 'example.safetensors';
+    socket.frame({ status: 'running', writer_label: 'Example Writer' });
+    socket.frame({ chunk: 'partial' });
+    socket.frame(reply('A blue kite over dunes.\r\nLow sun.', 'a blue kite'));
+    let batch = batches.length == 1 && batches[0].images == 3 && batches[0].prompt == 'A blue kite over dunes.\nLow sun.'
+        && JSON.parse(batches[0].promptenhanceprovenance).original == 'a blue kite'
+        && mCreate.promptBox.value == batches[0].prompt && mCreate.genButton.textContent == 'Generate';
+    tap();
+    type(' ');
+    tap();
+    mState.activePresets = ['fixtures-A/plain'];
+    type('plain idea');
+    tap();
+    let skips = window.__enhanceCalls.length == 1 && batches.length == 4;
+
+    mState.activePresets = ['fixtures\\example-a'];
+    mGrid.active = true;
+    mGrid.selected = { steps: ['8', '16'] };
+    mCreate.renderGenTarget();
+    type('a paper boat');
+    tap();
+    socket = window.__enhanceCalls.at(-1);
+    socket.frame(reply('A paper boat in a puddle.', 'a paper boat'));
+    let grid = window.__enhanceCalls.length == 2 && grids.length == 1 && grids[0].prompt == 'A paper boat in a puddle.'
+        && mCreate.genButton.textContent == 'Run Grid (2)';
+
+    let failures = [];
+    for (let [send, reason] of [
+        [s => s.frame({ passthrough: true, reason: 'Example Writer: runner exited' }), 'Example Writer: runner exited'],
+        [s => s.frame({ passthrough: true, reason: 'No writer profile for this model' }), 'No writer profile'],
+        [s => s.frame({ result: ' ', writer_model: 'Example Writer' }), 'Example Writer returned an empty reply'],
+        [s => s.error('Example Writer: offline', { error_id: 'prompt_enhance_unavailable' }), 'Example Writer: offline'],
+        [s => s.error('Example Writer: cancelled', { error_id: 'prompt_enhance_cancelled', writer_model: 'fixture' }), 'Example Writer: cancelled'],
+        [s => s.frame({ needs_input: 'Add a subject.' }), 'Add a subject.']
+    ]) {
+        type('raw idea');
+        tap();
+        socket = window.__enhanceCalls.at(-1);
+        send(socket);
+        socket.frame(reply('Late reply.', 'raw idea'));
+        let error = mUI.errorBar();
+        failures.push(!mCreate.genButton.disabled && grids.length == 1 && batches.length == 4
+            && mCreate.promptBox.value == 'raw idea' && error.bar.style.display != 'none' && error.line.textContent.includes(reason));
+    }
+    return { busy, batch, skips, grid, failures };
+});
+check('a -A Generate tap locks the button and sends one writer request for the preset model', auto.busy);
+check('success applies the prompt and provenance before sending the full batch', auto.batch);
+check('applied, empty and ordinary preset prompts skip automatic enhancement', auto.skips);
+check('the Generate button enhances once for the entire grid', auto.grid);
+check('writer failures and requests for input show the header error and block generation', auto.failures.every(Boolean), JSON.stringify(auto.failures));
+
 await browser.close();
 
 const failed = results.filter(r => !r.pass);
