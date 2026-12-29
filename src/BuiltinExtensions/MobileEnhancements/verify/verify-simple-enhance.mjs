@@ -504,6 +504,52 @@ const writerTimeout = await page.evaluate(() => {
 });
 check('lost heartbeats stop progress and show an error even without a close event', writerTimeout);
 
+await page.setViewportSize({ width: 320, height: HEIGHT });
+const toggle = await page.evaluate(async () => {
+    mEnhance.sheet.close();
+    mState.presets = ['fixtures/example-a', 'fixtures-A/plain'].map(title => ({ title, param_map: {} }));
+    mCreate.renderPresets();
+    let select = async title => {
+        mCreate.presetSelect.value = title;
+        mCreate.presetSelect.dispatchEvent(new Event('change'));
+        await new Promise(requestAnimationFrame);
+    };
+    let read = () => {
+        let { autoToggle } = mEnhance.sheet;
+        return [autoToggle.textContent, autoToggle.getAttribute('aria-checked'), autoToggle.disabled];
+    };
+    mEnhance.open();
+    await new Promise(requestAnimationFrame);
+    let { content, writerSelect, autoToggle } = mEnhance.sheet;
+    await Promise.all(content.parentElement.getAnimations().map(animation => animation.finished));
+    let writer = writerSelect.getBoundingClientRect(), auto = autoToggle.getBoundingClientRect();
+    let layout = writer.right < auto.left && writer.top == auto.top && Math.abs(writer.width - auto.width) < 1
+        && writer.height == auto.height && auto.height >= 44 && autoToggle.getAttribute('role') == 'switch'
+        && autoToggle.getAttribute('aria-label') == 'Auto' && auto.right <= innerWidth && auto.bottom <= innerHeight;
+    let none = read();
+    await select('fixtures/example-a');
+    let suffix = read();
+    autoToggle.click();
+    await select('fixtures-A/plain');
+    let plain = read();
+    autoToggle.click();
+    await select('fixtures/example-a');
+    let savedOff = read();
+    mEnhance.sheet.close();
+    await select('fixtures-A/plain');
+    mEnhance.open();
+    let savedOn = read();
+    return { layout, writer, auto, none, suffix, plain, savedOff, savedOn };
+});
+await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+check('Writer and Auto share a row with equal phone-size controls and an accessible switch', toggle.layout,
+    toggle.layout ? '' : JSON.stringify([toggle.writer, toggle.auto]));
+check('Auto defaults to On for a case-insensitive -A suffix and Off for other or no presets',
+    JSON.stringify([toggle.suffix, toggle.plain, toggle.none]) == '[["On","true",false],["Off","false",false],["Off","false",true]]',
+    JSON.stringify(toggle));
+check('Auto retains each preset setting across switches and sheet reopen',
+    JSON.stringify([toggle.savedOff, toggle.savedOn]) == '[["Off","false",false],["On","true",false]]', JSON.stringify(toggle));
+
 const auto = await page.evaluate(() => {
     mEnhance.sheet.close();
     window.__enhanceCalls.length = 0;
@@ -521,7 +567,7 @@ const auto = await page.evaluate(() => {
     };
     let reply = (text, original) => ({ result: JSON.stringify({ positive_prompt: text }), original });
     let title = 'fixtures/example-A';
-    mState.presets = [{ title, param_map: { model: 'example.safetensors' } }];
+    mState.presets.push({ title, param_map: { model: 'example.safetensors' } });
     mState.activePresets = [title];
     mState.params.images = '3';
     type('a blue kite');
@@ -540,12 +586,12 @@ const auto = await page.evaluate(() => {
     tap();
     type(' ');
     tap();
-    mState.activePresets = ['fixtures-A/plain'];
+    mState.activePresets = ['fixtures/example-a'];
     type('plain idea');
     tap();
-    let skips = window.__enhanceCalls.length == 1 && batches.length == 4;
+    let skips = window.__enhanceCalls.length == 1 && batches.length == 4 && batches.at(-1).prompt == 'plain idea';
 
-    mState.activePresets = ['fixtures\\example-a'];
+    mState.activePresets = ['fixtures-A/plain'];
     mGrid.active = true;
     mGrid.selected = { steps: ['8', '16'] };
     mCreate.renderGenTarget();
@@ -563,6 +609,7 @@ const auto = await page.evaluate(() => {
         [s => s.frame({ result: ' ', writer_model: 'Example Writer' }), 'Example Writer returned an empty reply'],
         [s => s.error('Example Writer: offline', { error_id: 'prompt_enhance_unavailable' }), 'Example Writer: offline'],
         [s => s.error('Example Writer: cancelled', { error_id: 'prompt_enhance_cancelled', writer_model: 'fixture' }), 'Example Writer: cancelled'],
+        [s => s.frame({ conflict: 'Prompt conflict.' }), 'Prompt conflict.'],
         [s => s.frame({ needs_input: 'Add a subject.' }), 'Add a subject.']
     ]) {
         type('raw idea');
@@ -574,13 +621,47 @@ const auto = await page.evaluate(() => {
         failures.push(!mCreate.genButton.disabled && grids.length == 1 && batches.length == 4
             && mCreate.promptBox.value == 'raw idea' && error.bar.style.display != 'none' && error.line.textContent.includes(reason));
     }
-    return { busy, batch, skips, grid, failures };
+    let failedCleanly = reason => {
+        let error = mUI.errorBar();
+        return !mEnhance.run && !mCreate.genButton.disabled && mCreate.genButton.textContent == 'Run Grid (2)'
+            && grids.length == 1 && batches.length == 4 && mCreate.promptBox.value == 'raw idea'
+            && error.bar.style.display != 'none' && error.line.textContent.includes(reason);
+    };
+    let effectiveModel = mEnhance.effectiveModel;
+    mEnhance.effectiveModel = () => { throw new Error('Setup failed'); };
+    try {
+        tap();
+    }
+    finally {
+        mEnhance.effectiveModel = effectiveModel;
+    }
+    let setupFailed = failedCleanly('Could not start Prompt Enhance.');
+    let expire;
+    let setTimer = window.setTimeout;
+    window.setTimeout = (callback, delay, ...args) => {
+        if (delay == 150000) {
+            expire = callback;
+            return;
+        }
+        return setTimer(callback, delay, ...args);
+    };
+    try {
+        tap();
+    }
+    finally {
+        window.setTimeout = setTimer;
+    }
+    expire?.();
+    window.__enhanceCalls.at(-1).frame(reply('Late reply.', 'raw idea'));
+    return { busy, batch, skips, grid, failures, setupFailed, timedOut: failedCleanly('Writer not responding.') };
 });
 check('a -A Generate tap locks the button and sends one writer request for the preset model', auto.busy);
 check('success applies the prompt and provenance before sending the full batch', auto.batch);
-check('applied, empty and ordinary preset prompts skip automatic enhancement', auto.skips);
-check('the Generate button enhances once for the entire grid', auto.grid);
+check('already-applied prompts, empty prompts, and presets with Auto Off generate directly', auto.skips);
+check('Auto On enhances a preset without the suffix once for the entire grid', auto.grid);
 check('writer failures and requests for input show the header error and block generation', auto.failures.every(Boolean), JSON.stringify(auto.failures));
+check('a synchronous setup failure releases Generate and blocks generation', auto.setupFailed);
+check('a silent writer times out, releases Generate and ignores late results', auto.timedOut);
 
 await browser.close();
 

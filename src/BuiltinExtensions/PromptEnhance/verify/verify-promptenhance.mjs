@@ -1245,7 +1245,7 @@ function check(name, pass, detail) {
         payload = data;
         return { addEventListener: () => {} };
     };
-    let host = buildHost(['open', 'startRun', 'renderProgress'], {
+    let host = buildHost(['open', 'startRun', 'renderProgress', 'renderAutoToggle', 'autoEnabled'], {
         writeMode: 'first_frame', profileOverride: 'minimax-h3', strength: 'full',
         fillProfileSelect: () => {}, applyStrengthOptions: () => {}, renderPill: () => {}, currentPrompt: () => 'A synthetic prompt'
     }, simpleSource);

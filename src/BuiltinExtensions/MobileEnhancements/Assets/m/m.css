@@ -140,7 +140,7 @@ html:has(.m-body) {
     font-family: inherit;
     font-variant-numeric: tabular-nums;
 }
-:where(.m-body) :where(input, textarea, select):not([type="checkbox"], [type="range"]) {
+:where(.m-body) :where(input, textarea, select, .m-enhance-auto):not([type="checkbox"], [type="range"]) {
     box-sizing: border-box;
     font-size: max(16px, 100%);
     color: var(--text);
@@ -149,7 +149,7 @@ html:has(.m-body) {
     border-radius: var(--m-radius);
     line-height: 1.3;
 }
-:where(.m-body) :where(input, select):not([type="checkbox"], [type="range"]) {
+:where(.m-body) :where(input, select, .m-enhance-auto):not([type="checkbox"], [type="range"]) {
     min-height: var(--m-control);
     padding: 0 var(--m-gap);
 }
@@ -1604,10 +1604,16 @@ details[open] > summary > .m-caret,
 }
 .m-enhance-controls .m-enhance-writer {
     grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--m-gap);
 }
 .m-enhance-controls .m-enhance-select {
     width: 100%;
     min-width: 0;
+}
+.m-enhance-auto {
+    text-align: left;
 }
 .m-enhance-title {
     margin-bottom: 0;
@@ -1643,11 +1649,8 @@ details[open] > summary > .m-caret,
     gap: var(--m-gap);
 }
 @media (max-width: 480px) {
-    .m-enhance-actions, .m-enhance-controls {
+    .m-enhance-actions {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .m-enhance-controls .m-enhance-writer {
-        grid-column: auto;
     }
 }
 .m-coach-lora-actions > *,

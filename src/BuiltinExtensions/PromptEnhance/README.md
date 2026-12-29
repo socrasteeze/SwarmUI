@@ -195,11 +195,16 @@ load and written on change - see `PromptEnhanceHelperClass.pref`/`setPref`).
 - **Review** - the default. The button opens the panel for review, and Apply writes the prompt.
 - **Auto** - generate enhances silently first. The button still works for manual review at any time.
 
-In Classic and `/simple`, an active preset whose title ends in `-A` (case-insensitive) makes Generate
-enhance the prompt once per tap. This applies in every Classic mode and also when the `/simple` Generate
-button runs a grid. Empty prompts and already-applied rewrites skip the writer. Generate applies a successful
-rewrite and records provenance. If the writer fails or no profile resolves, the client shows the reason and
-blocks generation.
+In Classic, a preset whose title ends in `-A` (case-insensitive) makes Generate enhance the prompt first in
+every Classic mode.
+
+In `/simple`, the **Auto** switch beside **Writer** in the Prompt Enhance sheet controls this behavior.
+The browser saves the setting by preset title. It defaults to On for titles ending in `-A` (case-insensitive)
+and Off for other presets. With no preset selected, Auto is Off and the switch is disabled.
+
+Generate enhances once per tap, including for a batch or grid. Empty prompts and already-applied rewrites
+skip the writer. Generate applies a successful rewrite and records provenance. If the writer fails or no
+profile resolves, the client shows the reason and blocks generation.
 
 **Auto mode's mechanism.** `alt_generate_button` is the one element every generate path clicks through -
 the main `generate_button` (`onclick="getRequiredElementById('alt_generate_button').click()"`), the

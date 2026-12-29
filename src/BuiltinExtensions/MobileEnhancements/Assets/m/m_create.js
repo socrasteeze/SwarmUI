@@ -937,14 +937,14 @@ class MCreate {
         this.genButton.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
-    /** Enhances a typed idea for a -A preset before handing it to the batch or grid. */
+    /** Applies the selected preset's Auto setting before handing the prompt to the batch or grid. */
     doGenerate() {
         if (this.actionLock) {
             return;
         }
         this.flushPromptSave();
         let prompt = this.promptBox?.value || '';
-        if (prompt.trim() && mState.activePresets.some(title => title.toLowerCase().endsWith('-a')) && prompt != mEnhance.appliedEnhancedText) {
+        if (prompt.trim() && mEnhance.autoEnabled() && prompt != mEnhance.appliedEnhancedText) {
             if (mEnhance.run) {
                 return;
             }

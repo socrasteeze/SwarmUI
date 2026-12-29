@@ -73,6 +73,28 @@ class MEnhance {
         localStorage.setItem(`promptenhance_${key}`, value);
     }
 
+    /** Uses the saved Simple Auto setting or the selected preset's suffix default. */
+    autoEnabled(title = mState.activePresets[0]) {
+        if (!title) {
+            return false;
+        }
+        let fallback = title.toLowerCase().endsWith('-a') ? 'on' : 'off';
+        return this.pref(`simple_auto_${title}`, fallback) == 'on';
+    }
+
+    /** Shows the selected preset's setting while the sheet is open. */
+    renderAutoToggle() {
+        let toggle = this.sheet?.autoToggle;
+        if (!toggle) {
+            return;
+        }
+        let title = mState.activePresets[0];
+        let enabled = this.autoEnabled(title);
+        toggle.disabled = !title;
+        toggle.setAttribute('aria-checked', String(enabled));
+        toggle.textContent = enabled ? 'On' : 'Off';
+    }
+
     /** Effective checkpoint the same way Coach / Create resolve it. */
     effectiveModel() {
         try {
@@ -290,7 +312,10 @@ class MEnhance {
         this.renderPill();
         if (!this.pillListenerBound) {
             this.pillListenerBound = true;
-            mState.onChange(() => this.scheduleStatusRefresh());
+            mState.onChange(() => {
+                this.renderAutoToggle();
+                this.scheduleStatusRefresh();
+            });
         }
         this.scheduleStatusRefresh();
         return pill;
@@ -616,14 +641,24 @@ class MEnhance {
         strengthRow.appendChild(strengthSelect);
         controls.appendChild(strengthRow);
 
-        let writerRow = mUI.el('div', 'm-enhance-row m-enhance-writer');
-        writerRow.appendChild(mUI.el('label', 'm-enhance-label', 'Writer'));
+        let writerRow = mUI.el('div', 'm-enhance-writer');
+        let writerField = mUI.el('div', 'm-enhance-row');
+        writerField.appendChild(mUI.el('label', 'm-enhance-label', 'Writer'));
         let writerSelect = document.createElement('select');
         writerSelect.className = 'm-enhance-select';
         writerSelect.setAttribute('aria-label', 'Writer');
         this.endpointSelect = writerSelect;
         this.fillWriterSelect();
-        writerRow.appendChild(writerSelect);
+        writerField.appendChild(writerSelect);
+        writerRow.appendChild(writerField);
+        let autoField = mUI.el('div', 'm-enhance-row');
+        autoField.appendChild(mUI.el('span', 'm-enhance-label', 'Auto'));
+        let autoToggle = mUI.el('button', 'm-enhance-select m-enhance-auto');
+        autoToggle.type = 'button';
+        autoToggle.setAttribute('role', 'switch');
+        autoToggle.setAttribute('aria-label', 'Auto');
+        autoField.appendChild(autoToggle);
+        writerRow.appendChild(autoField);
         controls.appendChild(writerRow);
         content.appendChild(controls);
 
@@ -659,8 +694,9 @@ class MEnhance {
 
         let s = this.sheet = {
             content, status, progress, preview, notes, conflict, passthrough, applyBtn,
-            profileSelect, strengthSelect, writeSelect, writerSelect
+            profileSelect, strengthSelect, writeSelect, writerSelect, autoToggle
         };
+        this.renderAutoToggle();
         this.lastResult = null;
         this.applyEnabled = false;
         s.close = mUI.openSheet(content, () => {
@@ -743,25 +779,32 @@ class MEnhance {
             }
             restart();
         });
+        autoToggle.addEventListener('click', () => {
+            let title = mState.activePresets[0];
+            if (this.sheet == s && title) {
+                this.setPref(`simple_auto_${title}`, this.autoEnabled(title) ? 'off' : 'on');
+                this.renderAutoToggle();
+            }
+        });
 
         this.startRun(s, seed);
     }
 
     /** Sends one request for review or, without a sheet, ahead of Generate. */
     startRun(s, seed, onComplete = null) {
-        let model = this.effectiveModel();
-        this.syncProfileOverride(model);
         let run = this.run = { sheet: s, onComplete, phase: 'Contacting writer', started: performance.now(), socket: null, writer: 'Writer' };
-        if (s) {
-            s.content.setAttribute('aria-busy', 'true');
-            s.progress.hidden = false;
-            this.renderProgress(run);
-            run.timer = setInterval(() => this.renderProgress(run), 1000);
-        }
-        this.renderPill();
-        this.watchRun(run, 150000);
         let socket;
         try {
+            let model = this.effectiveModel();
+            this.syncProfileOverride(model);
+            if (s) {
+                s.content.setAttribute('aria-busy', 'true');
+                s.progress.hidden = false;
+                this.renderProgress(run);
+                run.timer = setInterval(() => this.renderProgress(run), 1000);
+            }
+            this.renderPill();
+            this.watchRun(run, 150000);
             let endpoint = this.writerEndpointId();
             let selected = this.writerEndpoints.find(writer => writer.id == endpoint) || this.writerEndpoints[0];
             run.writer = selected?.label || selected?.model || run.writer;
