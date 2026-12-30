@@ -39,6 +39,13 @@
     window.instanceTitle = "@pageModel.InstanceTitle";
     window.comfy_features = {};
     window.checkForUpdatesAutomatically = @doCheckForUpdates;
+    // translator.js is deferred, so register these once deferred scripts have run.
+    document.addEventListener('DOMContentLoaded', () => {
+        @foreach (string message in Program.Backends.StatusMessages.Values)
+        {
+            <text>translatable("@(new HtmlString(Utilities.EscapeJsonString(message)))");</text>
+        }
+    });
     @foreach (InstallableFeatures.ComfyInstallableFeature feature in InstallableFeatures.ComfyFeatures.Values)
     {
         <text>

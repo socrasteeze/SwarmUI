@@ -61,6 +61,7 @@ try {
         function escapeHtmlNoBr(text) { return escapeHtml(text); }
         function stripHtmlToText(text) { return String(text == null ? '' : text); }
         function translate(text) { return text; }
+function translatable(key) { return { key, get: () => key }; }
         function convertRemToPixels() { return 320; }
         function applyTranslations() {}
         function showError(message) { window.__errors.push(String(message)); }
