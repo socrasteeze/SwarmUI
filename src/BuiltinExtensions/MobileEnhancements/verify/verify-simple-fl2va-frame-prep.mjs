@@ -60,6 +60,33 @@ assert(mState.videoEndImage && mState.videoEndImage.value === 'raw/a.png', 'end 
 assert(mState.videoEndImage !== mState.initImage, 'end is a clone, not same object');
 assert(mFramePrep.mirrorStartToEnd() === false, 'second mirror is a no-op');
 
+let decoded = 0;
+mFramePrep.loadEntryImage = async entry => {
+    decoded++;
+    return { naturalWidth: entry.width, naturalHeight: entry.height };
+};
+MFramePrep.scaleToCanvas = () => ({ toDataURL: () => 'data:image/jpeg;base64,xx' });
+let rawFrame = { kind: 'path', value: 'frame.png', width: 1200, height: 900 };
+mState.activePresets = ['minimax/FL2VA_Something_Orbit'];
+let prepared768 = await mFramePrep.scaleEntry(rawFrame);
+assert(prepared768.width == 1024 && prepared768.height == 768, 'other same-frame preset still scales to a short side of 768');
+
+mState.activePresets = ['minimax/FL2VA_360_Orbit'];
+let prepared1024 = await mFramePrep.scaleEntry(rawFrame);
+assert(prepared1024.width == 1376 && prepared1024.height == 1024, '360 Orbit attach scales to a short side of 1024');
+let beforeGenerate = decoded;
+mState.initImage = prepared1024;
+await mFramePrep.prepareFramesForGenerate();
+assert(decoded == beforeGenerate && mState.videoEndImage.height == 1024, 'Generate reuses the attached 1024 frame and mirrors it to End');
+
+mState.activePresets = ['minimax/FL2VA_360_Orbit_Eros'];
+sandbox.localStorage = { getItem: () => '0' };
+mState.initImage = prepared768;
+mState.videoEndImage = rawFrame;
+await mFramePrep.prepareFramesForGenerate();
+assert(mState.initImage.height == 1024 && mState.videoEndImage.height == 1024,
+    'Generate resizes both the previously prepared 768 frame and a separate End frame for Orbit Eros');
+
 
 const refs = { '1:1': [512, 512], '16:9': [672, 384], '4:3': [576, 448] };
 assert(MFramePrep.sideLengthForClosest('1:1', 1024, 1024, refs, {}) === 1024, 'square 1024 stays 1024, not forced up');

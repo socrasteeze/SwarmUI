@@ -558,7 +558,7 @@ class MState {
             && typeof MFramePrep != 'undefined' && MFramePrep.isLowResAspectContext();
         if (firstFrameVideoAspect && this.aspectPinned && this.params['aspectratio']) {
             input['aspectratio'] = this.params['aspectratio'];
-            if (this.params['sidelength'] != null && `${this.params['sidelength']}` != '') {
+            if (!MFramePrep.is360OrbitPreset() && this.params['sidelength'] != null && `${this.params['sidelength']}` != '') {
                 input['sidelength'] = this.params['sidelength'];
             }
         }

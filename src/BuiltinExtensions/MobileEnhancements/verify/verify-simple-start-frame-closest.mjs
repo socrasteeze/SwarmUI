@@ -93,6 +93,36 @@ create.applyImageRatio(false);
 assert(mState.params.aspectratio == "3:4" && mState.params.sidelength == "1024",
     "Use closest ratio on the start frame matches the auto apply, got " + mState.params.aspectratio + " / " + mState.params.sidelength);
 
+let smallPortrait = { ...portrait, width: 768, height: 1024 };
+for (let title of ["minimax/FL2VA_360_Orbit", "minimax/FL2VA_360_Orbit_Eros"]) {
+    armEros();
+    mState.clearUserTouched();
+    mState.activePresets = [title];
+    mState.presets = [{ title, param_map: { aspectratio: "1:1", sidelength: "1024" } }];
+    mState.initImage = smallPortrait;
+    create.applyStartFrameAspect(smallPortrait, 1, create.startAspectGen);
+    assert(mState.params.aspectratio == "3:4" && mState.params.sidelength == "1024",
+        title + " snaps on attach and leaves side length at 1024");
+
+    mState.params.aspectratio = "1:1";
+    create.applyImageRatio(false);
+    assert(mState.params.aspectratio == "3:4" && mState.params.sidelength == "1024",
+        title + " snaps with Use closest ratio and leaves side length at 1024");
+
+    mState.params.sidelength = "768";
+    assert(mState.buildGenInput().sidelength == "1024", title + " sends the preset size over a carried-over size");
+    assert(create.currentSideLength() == "1024", title + " shows the preset size over a carried-over size");
+    create.adjustSideLength(1);
+    create.applyImageRatio(false);
+    assert(create.currentSideLength() == "1152" && mState.buildGenInput().sidelength == "1152",
+        title + " steps from the preset size and preserves the manual size on closest ratio");
+}
+
+armEros();
+mState.initImage = smallPortrait;
+create.applyImageRatio(false);
+assert(mState.params.sidelength == "896", "ordinary Eros still derives side length from the image");
+
 armEros();
 mState.initImage = portrait;
 create.startFrameSeq = 4;

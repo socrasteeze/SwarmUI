@@ -5,7 +5,7 @@
  *      optional localStorage extras) and default a "Same as start" toggle ON for them so
  *      End mirrors Start whenever Start is set or changes.
  *   2. Before submit (and on attach when the preset qualifies), scale Start (and
- *      End when mirrored) so the shortest side is 768 and both dims are multiples of 32 -
+ *      End when set) so the shortest side is 768 (1024 for 360_Orbit) and both dims are multiples of 32 -
  *      preserving aspect ratio, then rounding each dimension to the nearest multiple of 32.
  *
  * Client-side canvas resize is intentional: Swarm has no Init-image preprocess hook that
@@ -37,6 +37,11 @@ class MFramePrep {
     /** localStorage key: '0' forces Same-as-start off even on matching presets; '1' forces on;
      * absent means use the preset default (ON for same-frame, OFF otherwise). */
     static SameAsStartKey = 'm_client_same_as_start';
+
+    /** True when the active Create preset keeps its 360-orbit frame size. */
+    static is360OrbitPreset() {
+        return ((mState.activePresets || [])[0] || '').toLowerCase().includes('360_orbit');
+    }
 
     /** True when the active Create preset is a same-frame / 360-orbit FL2VA style preset. */
     isSameFramePreset() {
@@ -108,7 +113,7 @@ class MFramePrep {
         return Math.max(multiple, Math.round(n / multiple) * multiple);
     }
 
-    /** Target width/height after scaling the shortest side to 768 and rounding to *32. */
+    /** Target width/height after scaling to the requested shortest side and rounding to *32. */
     static targetDims(srcW, srcH, shortest, multiple) {
         shortest = shortest || MFramePrep.Shortest;
         multiple = multiple || MFramePrep.Multiple;
@@ -159,12 +164,14 @@ class MFramePrep {
         });
     }
 
-    /** Returns a scaled data-URI entry, or the original when it already matches PrepTag / is already sized. */
+    /** Returns a scaled entry, reusing frames already prepared for this target. */
     async scaleEntry(entry) {
         if (!entry) {
             return null;
         }
-        if (entry.prep == MFramePrep.PrepTag) {
+        let shortest = MFramePrep.is360OrbitPreset() ? 1024 : MFramePrep.Shortest;
+        let prepTag = shortest == MFramePrep.Shortest ? MFramePrep.PrepTag : 'fl2va1024v2';
+        if (entry.prep == prepTag) {
             return entry;
         }
         let img = await this.loadEntryImage(entry);
@@ -173,20 +180,17 @@ class MFramePrep {
         if (!srcW || !srcH) {
             return entry;
         }
-        let [tw, th] = MFramePrep.targetDims(srcW, srcH);
+        let [tw, th] = MFramePrep.targetDims(srcW, srcH, shortest);
         // Already exact - keep the original path entry so localStorage persistence still works.
         if (srcW == tw && srcH == th && entry.kind == 'path') {
-            return Object.assign({}, entry, { 'prep': MFramePrep.PrepTag, 'width': tw, 'height': th });
-        }
-        if (srcW == tw && srcH == th && entry.kind == 'data' && entry.prep == MFramePrep.PrepTag) {
-            return entry;
+            return Object.assign({}, entry, { 'prep': prepTag, 'width': tw, 'height': th });
         }
         let canvas = MFramePrep.scaleToCanvas(img, tw, th);
         // JPEG keeps payload small for phone uploads; FL2VA frames are photographs.
         return {
             'kind': 'data',
             'value': canvas.toDataURL('image/jpeg', 0.95),
-            'prep': MFramePrep.PrepTag,
+            'prep': prepTag,
             'width': tw,
             'height': th
         };

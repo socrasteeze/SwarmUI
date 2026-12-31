@@ -2085,8 +2085,8 @@ class MCreate {
      * auto-opens the first time either slot BECOMES filled (reuse/state restore) but never force-closes.
      * Same-as-start (m_frame_prep.js) defaults ON for FL2VA 360-orbit / same-frame presets so End mirrors
      * Start; the toggle allows an override without leaving /simple. On MiniMax hybrid / FL2VA / Eros,
-     * setting or pasting Start also snaps aspect to that frame's closest ratio (short side at least 768,
-     * x32). End does not. The aspect stepper still overrides after the frame is set. */
+     * setting or pasting Start also snaps aspect to that frame's closest ratio. End does not.
+     * The aspect stepper still overrides after the frame is set. */
     buildFramesSection() {
         let wrap = mUI.el('details', 'm-neg-wrap');
         let summary = mUI.el('summary', 'm-neg-summary', 'Start / end frame');
@@ -2361,7 +2361,7 @@ class MCreate {
     }
 
     /** Writes a measured box the same way "Use closest ratio" does: snap to the picker ladder,
-     * and for MiniMax hybrid / FL2VA set the side length from the image (short side at least 768, x32).
+     * and for MiniMax hybrid / FL2VA outside 360_Orbit set the side length from the image (at least 768, x32).
      * Pins so the pick beats a preset 1:1 or a leftover stepper ratio. */
     applyClosestBox(box) {
         if (!box) {
@@ -2370,7 +2370,7 @@ class MCreate {
         let aspect = MState.closestAspect(box.ratio);
         mState.setParam('aspectratio', aspect);
         mState.customRatio = 0;
-        if (typeof MFramePrep != 'undefined' && MFramePrep.isLowResAspectContext()) {
+        if (typeof MFramePrep != 'undefined' && MFramePrep.isLowResAspectContext() && !MFramePrep.is360OrbitPreset()) {
             let side = MFramePrep.sideLengthForClosest(aspect, box.w, box.h, MState.AspectReferences, MState.ExtraAspects);
             mState.setParam('sidelength', `${side}`);
         }
@@ -2404,7 +2404,7 @@ class MCreate {
     /** Sets the aspect ratio from the primary prompt image, or the start frame for MiniMax hybrid / FL2VA.
      * Exact keeps the image's real ratio (sent as Custom with computed pixels, and still scaled by whatever
      * the Size setting says). Closest snaps to the nearest ratio in the picker. For MiniMax hybrid / FL2VA
-     * that snap also sets the side length from the image, floored at 768 (x32) instead of the 1024 res floor.
+     * outside 360_Orbit, that snap also sets the side length from the image, floored at 768 (x32).
      * Setting a start frame calls applyClosestBox on its own, so this button stays an override. */
     applyImageRatio(exact) {
         this.noteAspectOverride();
@@ -2760,7 +2760,15 @@ class MCreate {
         mState.changed();
     }
 
-    /** The rungs the size stepper walks, as stored-state strings. Whatever the state currently holds and the
+    /** Size shown and stepped from, using the 360-orbit preset default until Size is edited. */
+    currentSideLength() {
+        if (typeof MFramePrep != 'undefined' && MFramePrep.is360OrbitPreset() && !mState.userTouched.has('sidelength')) {
+            return mState.presetParam('sidelength') ?? mState.params['sidelength'];
+        }
+        return mState.params['sidelength'];
+    }
+
+    /** The rungs the size stepper walks, as stored-state strings. Whatever the current size holds and the
      * ladder does not - Auto (''), or a side length reused from an older image - is carried as an extra rung
      * in sorted position so reuse reproduces that image, and drops off once stepped away from. */
     sideLengthLadder() {
@@ -2775,7 +2783,7 @@ class MCreate {
             ladder.push(Math.min(max, Math.max(min, lengths[0])));
         }
         let rungs = ladder.map(v => `${v}`);
-        let current = mState.params['sidelength'];
+        let current = this.currentSideLength();
         if (current != null && !rungs.includes(`${current}`)) {
             // '' parses to NaN -> 0, which lands Auto below every concrete rung. That is the right place for
             // it: stepping down from the smallest size hands back the model's own native resolution.
@@ -2791,7 +2799,7 @@ class MCreate {
     adjustSideLength(direction) {
         this.noteAspectOverride();
         let rungs = this.sideLengthLadder();
-        let at = rungs.indexOf(`${mState.params['sidelength'] ?? ''}`);
+        let at = rungs.indexOf(`${this.currentSideLength() ?? ''}`);
         if (at < 0) {
             at = Math.max(0, rungs.indexOf('1024'));
         }
@@ -3040,7 +3048,7 @@ class MCreate {
         this.aspectValue.textContent = mState.params['aspectratio'] != 'Custom' ? mState.params['aspectratio']
             : (mState.customRatio ? 'Matched' : 'Custom');
         this.markOverridden(this.aspectValue, 'aspectratio', mState.params['aspectratio']);
-        let side = `${mState.params['sidelength'] ?? ''}`;
+        let side = `${this.currentSideLength() ?? ''}`;
         this.sizeValue.textContent = side == '' ? 'Auto' : side;
         this.markOverridden(this.sizeValue, 'sidelength', side);
         // Read from previewResolution, not from a local recomputation: it derives from a real buildGenInput,
