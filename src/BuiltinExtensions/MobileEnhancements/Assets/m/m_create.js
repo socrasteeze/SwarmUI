@@ -22,6 +22,8 @@ class MCreate {
         this.currentRequest = null;
         /** The Generate or Stop action awaiting a response, or null. */
         this.actionLock = null;
+        /** Backend switch awaiting an API response and list refresh, or null. */
+        this.pendingBackendToggle = null;
         /** Selected job shown when the preview canvas has no live tiles. */
         this.trackedJob = null;
         /** Whether the server's job status is temporarily unknown. */
@@ -1096,12 +1098,42 @@ class MCreate {
         this.genTargetButton.classList.toggle('m-gen-target-down', down);
     }
 
-    /** Backend picker for the Generate split button. The hub's own GPU comes first - it is the default and
-     * the common case - then each connected spoke, then Automatic.
-     *
-     * A spoke that is not up is shown greyed and unselectable rather than hidden: a row that vanishes looks
-     * like a bug when you know the machine exists, whereas a disabled row with its status underneath says
-     * plainly that the peer is down. */
+    /** Creates a switch for the configured backend while the rest of the row selects a generation target. */
+    backendSwitch(row, label) {
+        let control = mUI.el('button', 'm-backend-switch');
+        control.type = 'button';
+        control.dataset.backendId = row.toggleId;
+        control.setAttribute('role', 'switch');
+        control.setAttribute('aria-label', `Enable ${label}`);
+        let pending = this.pendingBackendToggle;
+        let enabled = pending?.backend_id == row.toggleId ? pending.enabled : row.enabled;
+        control.setAttribute('aria-checked', `${enabled}`);
+        let permitted = typeof permissions != 'undefined' && permissions.hasPermission('toggle_backends');
+        control.setAttribute('aria-disabled', `${!permitted || !!pending}`);
+        control.appendChild(mUI.el('span', 'm-backend-switch-track'));
+        control.addEventListener('click', event => {
+            event.stopPropagation();
+            if (!permitted || this.pendingBackendToggle) {
+                return;
+            }
+            this.pendingBackendToggle = { 'backend_id': row.toggleId, 'enabled': !row.enabled };
+            this.renderGenTargetRows();
+            genericRequest('ToggleBackend', { ...this.pendingBackendToggle }, () => {
+                mState.refreshBackendTargets(() => {
+                    this.pendingBackendToggle = null;
+                    this.renderGenTargetRows?.();
+                    this.renderGenTarget();
+                });
+            }, 0, error => {
+                this.pendingBackendToggle = null;
+                this.renderGenTargetRows?.();
+                mUI.error(typeof error == 'string' ? error : 'Could not update backend.');
+            });
+        });
+        return control;
+    }
+
+    /** Backend picker for the Generate split button. Shows the hub, configured spokes, and Automatic. */
     openGenTargetSheet() {
         let content = mUI.el('div', 'm-lora-sheet');
         content.appendChild(mUI.el('div', 'm-sheet-title', 'Generate on'));
@@ -1135,9 +1167,11 @@ class MCreate {
             close();
         };
         let renderRows = () => {
+            let focusedSwitch = results.contains(document.activeElement) ? document.activeElement.dataset.backendId : null;
+            let focusAfterRender = null;
             results.innerHTML = '';
             let rows = mState.backendTargets;
-            let add = (target, label, sub, usable) => {
+            let add = (target, label, sub, usable, row = null) => {
                 let item = mUI.el('div', 'm-model-result');
                 let text = mUI.el('div', 'm-model-text');
                 text.appendChild(mUI.el('div', 'm-model-name', label));
@@ -1154,6 +1188,13 @@ class MCreate {
                 else {
                     item.classList.add('m-row-disabled');
                 }
+                if (row?.toggleId != null) {
+                    let control = this.backendSwitch(row, label);
+                    item.appendChild(control);
+                    if (control.dataset.backendId == focusedSwitch) {
+                        focusAfterRender = control;
+                    }
+                }
                 results.appendChild(item);
             };
             let locals = rows.filter(row => row.kind == 'local');
@@ -1164,7 +1205,7 @@ class MCreate {
                 add({ 'kind': 'local' }, 'This machine (hub)', '', true);
             }
             for (let row of locals) {
-                add({ 'kind': 'local' }, `${row.label} (hub)`, row.sub, row.usable);
+                add({ 'kind': 'local' }, `${row.label} (hub)`, row.sub, row.usable, row);
             }
             // Deduped by parent: a spoke with several GPUs reports one child each, but the target names the
             // spoke, and whichever of its workers is free resolves at generate time.
@@ -1174,13 +1215,14 @@ class MCreate {
                     continue;
                 }
                 seen[row.parent] = true;
-                let usable = remotes.some(r => r.parent == row.parent && r.usable);
-                add({ 'kind': 'remote', 'parent': row.parent }, row.label, usable ? row.sub : 'Not available', usable);
+                let worker = remotes.find(r => r.parent == row.parent && r.usable);
+                add({ 'kind': 'remote', 'parent': row.parent }, row.label, worker?.sub || row.sub || 'Not available', !!worker, row);
             }
             if (remotes.length == 0) {
                 results.appendChild(mUI.el('div', 'm-strip-empty', 'No peer backends connected.'));
             }
             add({ 'kind': 'auto' }, 'Automatic', '', true);
+            focusAfterRender?.focus({ preventScroll: true });
         };
         this.renderGenTargetRows = renderRows;
         renderRows();

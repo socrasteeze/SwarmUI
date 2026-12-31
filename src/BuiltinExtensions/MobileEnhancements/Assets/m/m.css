@@ -1723,8 +1723,48 @@ details[open] > summary > .m-caret,
 /* A picker row that cannot be chosen - a spoke that is down. Shown rather than hidden so a machine you know
    exists does not appear to have vanished. */
 .m-row-disabled {
-    opacity: 0.45;
     pointer-events: none;
+}
+.m-row-disabled .m-model-text {
+    opacity: 0.45;
+}
+.m-backend-switch {
+    flex: 0 0 var(--m-touch);
+    display: grid;
+    place-items: center;
+    width: var(--m-touch);
+    height: var(--m-touch);
+    padding: 0;
+    border: 0;
+    border-radius: var(--m-radius);
+    background: transparent;
+    pointer-events: auto;
+}
+.m-backend-switch-track {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    width: 36px;
+    height: 20px;
+    padding: 2px;
+    border: var(--m-line);
+    border-radius: 999px;
+    background: var(--button-background);
+}
+.m-backend-switch-track::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-soft);
+}
+.m-backend-switch[aria-checked="true"] .m-backend-switch-track {
+    justify-content: flex-end;
+    border-color: var(--m-selected-line);
+    background: var(--m-primary);
+}
+.m-backend-switch[aria-checked="true"] .m-backend-switch-track::before {
+    background: var(--m-primary-text);
 }
 .m-interrupt-button {
     flex: 0 0 var(--m-action);

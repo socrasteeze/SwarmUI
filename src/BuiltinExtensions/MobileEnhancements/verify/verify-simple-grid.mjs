@@ -1624,6 +1624,86 @@ check('an unavailable grid backend falls back to Auto with a warning and keeps i
 check('a prepared control image keeps its own backend pin',
     gridBackends.controlPinned.sent && `${gridBackends.controlPinned.pin}` == '-555', JSON.stringify(gridBackends.controlPinned));
 
+// Backend switches use a fake inventory and never send a server request.
+const backendSwitches = await page.evaluate(() => {
+    let request = window.genericRequest;
+    let hasPermission = permissions.hasPermission;
+    let fixtures = {
+        hub: { id: 0, title: 'Local GPU', enabled: false, status: 'disabled' },
+        spoke: { id: 7, title: 'Peer GPU', type: 'swarmswarmbackend', enabled: true, status: 'running', can_load_models: false },
+        worker: { id: -1, parent: 7, enabled: true, status: 'running' }
+    };
+    let reads = 0;
+    let toggles = [];
+    let reply, reject;
+    window.genericRequest = (route, args, success, depth, failure) => {
+        if (route == 'ListBackends') {
+            reads++;
+            success(fixtures);
+        }
+        else if (route == 'ToggleBackend') {
+            toggles.push(args);
+            reply = success;
+            reject = failure;
+        }
+        else {
+            throw new Error(`Unexpected request: ${route}`);
+        }
+    };
+    let control = name => __sheet().querySelector(`[role="switch"][aria-label="Enable ${name}"]`);
+    let status = elem => elem.closest('.m-model-result').querySelector('.m-model-sub').textContent;
+    let checked = elem => elem.getAttribute('aria-checked');
+    try {
+        mGrid.setActive(false);
+        mCreate.openGenTargetSheet();
+        let peer = () => control('Peer GPU');
+        let hub = () => control('Local GPU (hub)');
+        let before = { peer: checked(peer()), hub: checked(hub()), count: __sheet().querySelectorAll('[role="switch"]').length,
+            width: peer().offsetWidth, height: peer().offsetHeight, right: peer().offsetLeft >= peer().previousElementSibling.offsetLeft
+                + peer().previousElementSibling.offsetWidth };
+        peer().focus();
+        peer().click();
+        peer().click();
+        let pending = { count: toggles.length, off: checked(peer()) == 'false', focused: document.activeElement == peer(),
+            open: mCreate.genTargetButton.getAttribute('aria-expanded'), target: mState.genTarget.kind };
+        delete fixtures.worker;
+        Object.assign(fixtures.spoke, { enabled: false, status: 'disabled' });
+        reply({ result: 'Success.' });
+        let disabled = { checked: checked(peer()), status: status(peer()), available: !!mState.findBackendTarget({ kind: 'remote', parent: '7' }) };
+        peer().click();
+        reject('Settings are locked.');
+        let refused = { checked: checked(peer()), error: mUI.errorBar().line.textContent };
+        peer().click();
+        Object.assign(fixtures.spoke, { enabled: true, status: 'loading' });
+        reply({ result: 'Success.' });
+        let enabled = { checked: checked(peer()), status: status(peer()) };
+        permissions.hasPermission = permission => permission != 'toggle_backends';
+        mCreate.renderGenTargetRows();
+        peer().click();
+        return { before, pending, disabled, refused, enabled, toggles, reads };
+    }
+    finally {
+        __sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        window.genericRequest = request;
+        permissions.hasPermission = hasPermission;
+        mUI.clearError();
+        mGrid.setActive(true);
+    }
+});
+check('configured backends get right-side switches with 44px targets, and Automatic has none',
+    backendSwitches.before.peer == 'true' && backendSwitches.before.hub == 'false'
+    && backendSwitches.before.count == 2 && backendSwitches.before.right
+    && backendSwitches.before.width >= 44 && backendSwitches.before.height >= 44);
+check('toggling a usable spoke keeps the sheet, keyboard focus and generation target, and sends once',
+    backendSwitches.pending.count == 1 && backendSwitches.pending.off && backendSwitches.pending.focused
+    && backendSwitches.pending.open == 'true' && backendSwitches.pending.target == 'local');
+check('the parent ID controls the spoke, refreshes visibility and availability, and permission gates requests',
+    JSON.stringify(backendSwitches.toggles) == '[{"backend_id":7,"enabled":false},{"backend_id":7,"enabled":true},{"backend_id":7,"enabled":true}]'
+    && backendSwitches.reads == 3 && backendSwitches.disabled.checked == 'false' && backendSwitches.disabled.status == 'disabled'
+    && !backendSwitches.disabled.available && backendSwitches.enabled.checked == 'true' && backendSwitches.enabled.status == 'loading');
+check('a refused switch restores the state and uses the Simple error strip',
+    backendSwitches.refused.checked == 'false' && backendSwitches.refused.error == 'Settings are locked.');
+
 // Saved values come back after a reload, and a damaged entry cannot break the page.
 const saved = await page.evaluate(() => {
     for (let elem of document.querySelectorAll('.m-sheet, .m-sheet-backdrop')) {

@@ -263,10 +263,9 @@ class MState {
     /** Turns a raw ListBackends response into the rows the picker offers.
      *
      * Three shapes come back and only two are usable. Real local backends (id >= 0, not a Swarm-API backend)
-     * are this machine. A Swarm-API backend is a PROXY - it reports can_load_models false and cannot run a
-     * generation itself - so it is never offered directly; it contributes only its title, used to name the
-     * spoke. Its nonreal children (id < 0, `parent` pointing back at it) are the actual remote GPUs, and are
-     * what a remote target resolves to.
+     * are this machine. A Swarm-API backend is a proxy. Its ID and enabled state drive the spoke switch.
+     * Its nonreal children (id < 0, `parent` pointing back at it) are the actual remote GPUs, and are
+     * what a remote target resolves to. A proxy with no workers stays visible for backend controls.
      *
      * `parent` is read from the API rather than parsed out of the child's "[Remote from 18: G18-API]" title,
      * because that string is display text and would be a fragile contract. */
@@ -284,29 +283,37 @@ class MState {
         }
         for (let key of Object.keys(data || {})) {
             let backend = data[key];
-            if (!backend || backend.id == null || backend.can_load_models === false) {
+            if (!backend || backend.id == null || backend.can_load_models === false || proxies[backend.id]) {
                 continue;
             }
-            let usable = backend.enabled !== false && backend.status == 'running';
-            if (backend.parent != null) {
-                let proxy = proxies[`${backend.parent}`];
+            let remote = backend.parent != null;
+            let control = remote ? proxies[backend.parent] : backend;
+            let enabled = control?.enabled !== false;
+            let workerEnabled = enabled && backend.enabled !== false;
+            let status = workerEnabled ? backend.status : 'disabled';
+            let usable = status == 'running';
+            rows.push({
+                'kind': remote ? 'remote' : 'local',
+                'parent': remote ? `${backend.parent}` : null,
+                'id': `${backend.id}`,
+                'label': remote ? control?.title || `Remote ${backend.parent}` : backend.title,
+                'sub': usable && backend.current_model ? mUI.modelName(backend.current_model) : status,
+                'usable': usable,
+                'toggleId': control?.id,
+                'enabled': enabled
+            });
+        }
+        for (let proxy of Object.values(proxies)) {
+            if (!rows.some(row => row.parent == `${proxy.id}`)) {
                 rows.push({
                     'kind': 'remote',
-                    'parent': `${backend.parent}`,
-                    'id': `${backend.id}`,
-                    'label': proxy ? proxy.title : `Remote ${backend.parent}`,
-                    'sub': backend.current_model ? mUI.modelName(backend.current_model) : backend.status,
-                    'usable': usable
-                });
-            }
-            else if (backend.type != 'swarmswarmbackend') {
-                rows.push({
-                    'kind': 'local',
-                    'parent': null,
-                    'id': `${backend.id}`,
-                    'label': backend.title,
-                    'sub': backend.current_model ? mUI.modelName(backend.current_model) : backend.status,
-                    'usable': usable
+                    'parent': `${proxy.id}`,
+                    'id': null,
+                    'label': proxy.title,
+                    'sub': proxy.enabled === false ? 'disabled' : proxy.status,
+                    'usable': false,
+                    'toggleId': proxy.id,
+                    'enabled': proxy.enabled !== false
                 });
             }
         }
